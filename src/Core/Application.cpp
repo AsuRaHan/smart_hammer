@@ -1,4 +1,7 @@
 #include "Core/Application.h"
+#include "Systems/HttpServer.h"
+#include "Systems/WebSocketServer.h"
+#include "Systems/AgentSystem.h"
 
 #include <spdlog/spdlog.h>
 
@@ -42,6 +45,8 @@ bool Application::Init()
     // --- Systems ---
     m_systems = std::make_unique<SystemManager>(*m_config, m_events);
     m_systems->Add<SHam::Systems::HttpServer>();
+    m_systems->Add<SHam::Systems::WebSocketServer>();
+    m_systems->Add<SHam::Systems::AgentSystem>();
     // Здесь позже будут регистрироваться серверы и другие системы:
     //   m_systems->Add<HttpServer>();
     //   m_systems->Add<WebSocketServer>();
@@ -107,7 +112,7 @@ void Application::Tick(double dt)
 
 void Application::Render()
 {
-    if (m_frameCount % 60 == 0) {
+    if (m_frameCount % 6000 == 0) {
         const auto uptime = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - m_startTime).count();
         spdlog::info("[Core] frame {}  uptime {:.2f} s", m_frameCount, uptime);

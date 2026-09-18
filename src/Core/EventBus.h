@@ -53,9 +53,10 @@ public:
     template<typename T>
     void Emit(T event)
     {
-        QueuedEvent qe;
-        qe.type    = std::type_index(typeid(T));
-        qe.payload = std::make_shared<T>(std::move(event));
+        QueuedEvent qe{
+            std::type_index(typeid(T)),
+            std::make_shared<T>(std::move(event))
+        };
 
         std::lock_guard lock(m_queueMutex);
         m_queue.push_back(std::move(qe));

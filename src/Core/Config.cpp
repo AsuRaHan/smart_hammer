@@ -24,10 +24,27 @@ void Config::ApplyDefaults()
             {"tick_hz",      60},
             {"max_frame_ms", 250}
         }},
+        {"llm", {
+            {"enabled",       true},
+            {"base_url",      "http://localhost:8080"},  // Ollama по умолчанию
+            {"api_key",       ""},
+            {"model",         "ani"},
+            {"timeout_sec",   120},
+            {"max_tokens",    2048},
+            {"temperature",   0.7},
+            {"system_prompt", "Ты — SHam, полезный AI-ассистент. Отвечай кратко и по делу."}
+        }},
+        {"ws", {
+            {"enabled", true},
+            {"host",    "0.0.0.0"},
+            {"port",    8091},      // отдельный порт от HTTP
+            {"path",    "/ws"}      // путь для WebSocket-эндпоинта
+        }},
         {"http", {
             {"enabled", true},
             {"host",    "0.0.0.0"},
-            {"port",    8080}
+            {"port",    8090},
+            {"root",    "web"}
         }}
     };
 }

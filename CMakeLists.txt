@@ -32,6 +32,10 @@ add_executable(${APP_NAME} ${SOURCES})
 
 target_include_directories(${APP_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src")
 
+target_compile_definitions(${APP_NAME} PRIVATE
+    CPPHTTPLIB_WEBSOCKET_SUPPORT
+)
+
 target_link_libraries(${APP_NAME} PRIVATE
     spdlog::spdlog
     nlohmann_json::nlohmann_json
