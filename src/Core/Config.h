@@ -1,0 +1,78 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+namespace Core {
+
+class Config {
+public:
+    // Путь к файлу. Если файла нет — будет создан с дефолтами при Load().
+    explicit Config(std::filesystem::path path);
+
+    bool Load();
+    bool Save() const;
+
+    // Точечный путь: "http.port", "realtime.tick_hz", "app.name".
+    // Если ключа нет — вернёт defaultValue и запишет его в дерево.
+    // Если тип не совпал — предупредит и тоже вернёт defaultValue.
+    template <typename T>
+    T Get(const std::string& key, const T& defaultValue);
+
+    template <typename T>
+    void Set(const std::string& key, const T& value);
+
+    // Проверка наличия ключа. Ничего не создаёт.
+    bool Has(const std::string& key) const;
+
+    // Прямой доступ к дереву — для нетривиальных случаев.
+    nlohmann::json&       Raw()       { return m_data; }
+    const nlohmann::json& Raw() const { return m_data; }
+
+    const std::filesystem::path& Path() const { return m_path; }
+
+private:
+    // Заполняет m_data значениями по умолчанию.
+    void ApplyDefaults();
+
+    // Ищет узел по точечному пути. nullptr, если не найден.
+    const nlohmann::json* Find(const std::string& key) const;
+
+    // Ищет или создаёт узел по точечному пути. Промежуточные объекты создаются.
+    nlohmann::json& Resolve(const std::string& key);
+
+private:
+    std::filesystem::path m_path;
+    nlohmann::json        m_data;
+};
+
+// --- Реализации шаблонов ---
+
+template <typename T>
+T Config::Get(const std::string& key, const T& defaultValue)
+{
+    if (const auto* node = Find(key)) {
+        try {
+            return node->get<T>();
+        } catch (const nlohmann::json::exception& e) {
+            spdlog::warn("[Config] Key '{}' has wrong type: {}. Using default.",
+                         key, e.what());
+        }
+    } else {
+        spdlog::debug("[Config] Key '{}' missing. Writing default.", key);
+    }
+
+    Resolve(key) = defaultValue;
+    return defaultValue;
+}
+
+template <typename T>
+void Config::Set(const std::string& key, const T& value)
+{
+    Resolve(key) = value;
+}
+
+} // namespace Core

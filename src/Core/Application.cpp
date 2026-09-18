@@ -1,6 +1,7 @@
 #include "Core/Application.h"
 
-#include <iostream>
+#include <spdlog/spdlog.h>
+
 #include <thread>
 
 namespace Core {
@@ -12,29 +13,64 @@ bool Application::Init()
 {
     if (m_initialized) return true;
 
-    std::cout << "[Cere] Init...\n";
+    // --- Config ---
+    m_config = std::make_unique<Config>("config.json");
+    if (!m_config->Load()) {
+        spdlog::critical("[Core] Config load failed");
+        return false;
+    }
 
-    // Здесь позже: загрузка конфигов, открытие портов, ресурсы и т.п.
+    // --- Log level ---
+    try {
+        const auto level = m_config->Get<std::string>("log.level", "info");
+        spdlog::set_level(spdlog::level::from_str(level));
+    } catch (const std::exception& e) {
+        spdlog::warn("[Core] Invalid log.level: {}", e.what());
+    }
+
+    // --- Realtime ---
+    const int tickHz = m_config->Get<int>("realtime.tick_hz", 60);
+    if (tickHz <= 0) {
+        spdlog::error("[Core] Invalid realtime.tick_hz: {}", tickHz);
+        return false;
+    }
+    kFixedDt = 1.0 / tickHz;
+
+    const int maxFrameMs = m_config->Get<int>("realtime.max_frame_ms", 250);
+    kMaxFrameTime = maxFrameMs / 1000.0;
+
+    // --- Systems ---
+    m_systems = std::make_unique<SystemManager>(*m_config, m_events);
+    m_systems->Add<SHam::Systems::HttpServer>();
+    // Здесь позже будут регистрироваться серверы и другие системы:
+    //   m_systems->Add<HttpServer>();
+    //   m_systems->Add<WebSocketServer>();
+
+    if (!m_systems->InitAll()) {
+        spdlog::critical("[Core] Systems init failed");
+        return false;
+    }
 
     m_startTime   = std::chrono::steady_clock::now();
     m_frameCount  = 0;
     m_initialized = true;
     m_running     = true;
 
-    std::cout << "[Cere] Ready. Fixed step = " << kFixedDt << " s\n";
+    spdlog::info("[Core] Ready. tick_hz={} max_frame_ms={} systems={}",
+                 tickHz, maxFrameMs, m_systems->Count());
     return true;
 }
 
 int Application::Run()
 {
     if (!m_initialized) {
-        std::cerr << "[Cere] Run() called before Init()\n";
+        spdlog::error("[Core] Run() called before Init()");
         return 1;
     }
 
     using clock = std::chrono::steady_clock;
 
-    auto prev       = clock::now();
+    auto   prev        = clock::now();
     double accumulator = 0.0;
 
     while (m_running) {
@@ -42,11 +78,9 @@ int Application::Run()
         double frameTime = std::chrono::duration<double>(now - prev).count();
         prev = now;
 
-        // Защита от больших пауз (breakpoint, своп и т.п.)
         if (frameTime > kMaxFrameTime) frameTime = kMaxFrameTime;
         accumulator += frameTime;
 
-        // Фиксированный шаг логики — стабильная симуляция независимо от FPS
         while (accumulator >= kFixedDt) {
             Tick(kFixedDt);
             accumulator -= kFixedDt;
@@ -61,32 +95,33 @@ int Application::Run()
     return 0;
 }
 
-void Application::Tick(double /*dt*/)
+void Application::Tick(double dt)
 {
-    // Пока пусто — здесь будет логика realtime-приложения.
-    // Пример: опрос ввода/сети, обновление состояния.
+    // 1. Сначала разгребаем события — возможно, какое-то из них уже просит
+    //    систему выключиться, а мы ещё даже не тикнули.
+    m_events.Dispatch();
+
+    // 2. Тикаем системы с фиксированным шагом.
+    m_systems->TickAll(dt);
 }
 
 void Application::Render()
 {
-    // Заглушка. В реальном приложении — отрисовка/вывод.
     if (m_frameCount % 60 == 0) {
         const auto uptime = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - m_startTime).count();
-        std::cout << "[Cere] frame " << m_frameCount
-                  << "  uptime " << uptime << " s\n";
+        spdlog::info("[Core] frame {}  uptime {:.2f} s", m_frameCount, uptime);
     }
-
-    // Не жжём CPU на 100%: спим до следующего кадра.
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Application::Shutdown()
 {
     if (!m_initialized) return;
-    std::cout << "[Cere] Shutdown. Frames: " << m_frameCount << "\n";
+    if (m_systems) m_systems->ShutdownAll();
+    spdlog::info("[Core] Shutdown. Frames: {}", m_frameCount);
     m_running     = false;
     m_initialized = false;
 }
 
-} // namespace Cere
+} // namespace Core
