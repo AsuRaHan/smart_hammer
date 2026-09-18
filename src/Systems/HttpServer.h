@@ -34,6 +34,7 @@ public:
     int                Port() const { return m_port; }
 
 private:
+    Core::SystemManager* m_systems = nullptr;
     std::unique_ptr<httplib::Server, HttpServerDeleter> m_server;
     std::jthread                                        m_thread;
     std::filesystem::path                               m_root;

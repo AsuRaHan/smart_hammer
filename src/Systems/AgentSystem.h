@@ -3,6 +3,7 @@
 #include "Core/System.h"
 #include "Core/EventBus.h"
 #include "Events/ChatEvents.h"
+#include "Systems/ChatStore.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -37,7 +38,12 @@ private:
 
     // Запрос к LLM со стримингом.
     // Возвращает финальный текст или сообщение об ошибке (isError).
-    std::string ThinkStreaming(const Events::ChatMessage& ev, bool& isError);
+    // Возвращает полный сгенерированный текст.
+    // Если произошла ошибка — isError = true, а возвращённая строка содержит
+    // человекочитаемое сообщение об ошибке.
+    std::string ThinkStreaming(const Events::ChatMessage& ev,
+                            const std::vector<StoredMessage>& history,
+                            bool& isError);
 
     // Парсер SSE-строки из потока ответа LLM.
     void ProcessSSEChunk(const char* data, std::size_t len,
@@ -62,6 +68,7 @@ private:
     int         m_timeoutSec   = 120;
     int         m_maxTokens    = 2048;
     double      m_temperature  = 0.7;
+    ChatStore* m_store = nullptr;
 };
 
 } // namespace SHam::Systems

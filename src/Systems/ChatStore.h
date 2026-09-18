@@ -1,0 +1,70 @@
+#pragma once
+
+#include "Core/System.h"
+
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace SHam::Systems {
+
+struct StoredMessage {
+    std::string role;      // "user" | "assistant"
+    std::string content;
+    std::string ts;        // ISO8601 UTC
+};
+
+struct ChatData {
+    std::string id;
+    std::string title;
+    std::string created_at;
+    std::string updated_at;
+    std::vector<StoredMessage> messages;
+};
+
+struct ChatSummary {
+    std::string id;
+    std::string title;
+    std::string updated_at;
+    std::size_t message_count = 0;
+};
+
+// Потокобезопасное хранилище чатов. Пишет per-chat JSON в data/chats/.
+// Все методы можно звать из любых потоков.
+class ChatStore final : public Core::System {
+public:
+    std::string_view Name() const override { return "ChatStore"; }
+
+    bool Init(Core::SystemContext& ctx) override;
+    void Shutdown() override {}
+
+    std::string                Create(const std::string& title = "Новый чат");
+    bool                       Delete(const std::string& id);
+    std::optional<ChatData>    Get(const std::string& id) const;
+    std::vector<ChatSummary>   List() const;
+
+    bool AppendMessage(const std::string& chatId,
+                       const std::string& role,
+                       const std::string& content);
+
+    bool SetTitle(const std::string& chatId, const std::string& title);
+
+    // Ставит заголовок из первого сообщения, если он ещё дефолтный.
+    bool AutoTitle(const std::string& chatId, const std::string& firstMessage);
+
+private:
+    std::filesystem::path ChatPath(const std::string& id) const;
+    static std::string    NowIso();
+    static std::string    GenerateId();
+    bool                  SaveChatLocked(const ChatData& c) const;
+    void                  LoadFromDisk();
+
+    mutable std::mutex                          m_mtx;
+    std::filesystem::path                       m_dir;
+    std::unordered_map<std::string, ChatData>   m_chats;
+};
+
+} // namespace SHam::Systems

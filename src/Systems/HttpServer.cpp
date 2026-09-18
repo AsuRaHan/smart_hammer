@@ -1,6 +1,8 @@
 #include "Systems/HttpServer.h"
-
 #include "Core/Config.h"
+#include "Systems/ChatStore.h"
+#include "Core/SystemManager.h"
+#include "Systems/ChatStore.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -23,6 +25,8 @@ HttpServer::~HttpServer()
 
 bool HttpServer::Init(Core::SystemContext& ctx)
 {
+    m_systems = &ctx.systems;
+
     if (!ctx.config.Get<bool>("http.enabled", true)) {
         spdlog::info("[HttpServer] Disabled in config");
         return true;
@@ -62,9 +66,87 @@ bool HttpServer::Init(Core::SystemContext& ctx)
 
     m_server->Get("/api/health", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j = {{"status", "ok"}};
-        res.set_content(j.dump(), "application/json");
+        res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
     });
+#include "Systems/ChatStore.h"
+// ...
 
+// --- GET /api/chats ---
+m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
+    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+    if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}", "application/json"); return; }
+
+    nlohmann::json arr = nlohmann::json::array();
+    for (auto& c : store->List()) {
+        arr.push_back({
+            {"id", c.id}, {"title", c.title},
+            {"updated_at", c.updated_at}, {"message_count", c.message_count}
+        });
+    }
+    res.set_content(nlohmann::json{{"chats", arr}}.dump(), "application/json");
+});
+
+// --- POST /api/chats ---
+m_server->Post("/api/chats", [this](const httplib::Request& req, httplib::Response& res) {
+    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+    if (!store) { res.status = 500; return; }
+
+    std::string title = "Новый чат";
+    if (!req.body.empty()) {
+        try {
+            auto j = nlohmann::json::parse(req.body);
+            title = j.value("title", title);
+        } catch (...) {}
+    }
+    std::string id = store->Create(title);
+    auto chat = store->Get(id);
+    nlohmann::json out = {{"id", id}, {"title", chat ? chat->title : title}};
+    res.status = 201;
+    res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+});
+
+// --- GET /api/chats/:id ---
+m_server->Get(R"(/api/chats/([^/]+))",
+    [this](const httplib::Request& req, httplib::Response& res)
+{
+    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+    if (!store) { res.status = 500; return; }
+
+    std::string id = req.matches[1];
+    auto chat = store->Get(id);
+    if (!chat) {
+        res.status = 404;
+        res.set_content("{\"error\":\"not_found\"}", "application/json");
+        return;
+    }
+    nlohmann::json msgs = nlohmann::json::array();
+    for (auto& m : chat->messages) {
+        msgs.push_back({{"role", m.role}, {"content", m.content}, {"ts", m.ts}});
+    }
+    nlohmann::json out = {
+        {"id", chat->id}, {"title", chat->title},
+        {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
+        {"messages", msgs}
+    };
+    res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+});
+
+// --- DELETE /api/chats/:id ---
+m_server->Delete(R"(/api/chats/([^/]+))",
+    [this](const httplib::Request& req, httplib::Response& res)
+{
+    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+    if (!store) { res.status = 500; return; }
+
+    std::string id = req.matches[1];
+    bool ok = store->Delete(id);
+    res.status = ok ? 200 : 404;
+    res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+});
     m_server->set_error_handler([](const httplib::Request& req, httplib::Response& res) {
         if (res.status != 404) return;
 
@@ -73,7 +155,8 @@ bool HttpServer::Init(Core::SystemContext& ctx)
                 {"error", "not_found"},
                 {"path",  req.path}
             };
-            res.set_content(j.dump(), "application/json");
+            res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
         } else {
             res.set_content("404 Not Found: " + req.path + "\n", "text/plain");
         }

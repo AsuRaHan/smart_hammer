@@ -6,12 +6,14 @@ namespace Core {
 
 class Config;
 class EventBus;
+class SystemManager;
 
 // То, что система получает на Init.
 // Позже сюда можно добавить Logger, TaskScheduler и т.п.
 struct SystemContext {
     Config&   config;
     EventBus& events;
+    SystemManager& systems;
 };
 
 class System {

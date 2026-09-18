@@ -11,7 +11,7 @@ SystemManager::~SystemManager() = default;
 
 bool SystemManager::InitAll()
 {
-    SystemContext ctx{ m_config, m_events };
+    SystemContext ctx{ m_config, m_events, *this };
 
     for (auto& sys : m_systems) {
         spdlog::info("[SysMgr] Init '{}'", sys->Name());

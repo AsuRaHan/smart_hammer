@@ -1,0 +1,127 @@
+[2026-09-19 01:01:51.770] [info] [t:22972] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:01:51.770] [info] [t:22972] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:01:51.771] [info] [t:22972] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:01:51.772] [info] [t:22972] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:01:51.772] [info] [t:22972] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:01:51.773] [info] [t:22972] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:01:51.774] [info] [t:19840] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:22:33.845] [info] [t:3144] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:23:15.810] [info] [t:6024] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:23:42.299] [info] [t:6024] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:23:43.045] [info] [t:6024] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:23:50.811] [info] [t:6024] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:24:00.900] [info] [t:6024] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:24:04.854] [info] [t:6024] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:25:57.850] [info] [t:15392] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:26:06.781] [info] [t:15392] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:26:07.121] [info] [t:15392] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:26:08.624] [info] [t:15392] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:26:09.157] [info] [t:15392] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:26:10.651] [info] [t:15392] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:26:10.651] [info] [t:19572] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:28:01.488] [info] [t:6620] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:28:05.906] [info] [t:6620] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:28:05.908] [info] [t:6620] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:28:05.908] [info] [t:6620] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:28:05.909] [info] [t:6620] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:28:05.912] [info] [t:6620] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:28:05.913] [info] [t:17440] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:29:25.375] [info] [t:13856] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:29:25.376] [info] [t:13856] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:29:25.378] [info] [t:13856] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:29:25.379] [info] [t:13856] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:29:25.379] [info] [t:13856] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:29:25.383] [info] [t:13856] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:35:08.798] [info] [t:21040] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:35:08.800] [info] [t:21040] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:35:08.802] [info] [t:21040] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=0
+[2026-09-19 01:35:08.802] [info] [t:21040] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:35:08.806] [info] [t:21040] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:35:08.811] [info] [t:21040] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:35:08.811] [info] [t:23076] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:35:39.864] [info] [t:20068] [WebSocketServer] Listening on ws://0.0.0.0:8091/ws
+[2026-09-19 01:35:39.876] [info] [t:21040] [SysMgr] Init 'AgentSystem'
+[2026-09-19 01:35:51.618] [info] [t:21040] [AgentSystem] LLM enabled: base_url='http://localhost:8080' model='ani' (streaming)
+[2026-09-19 01:35:52.958] [info] [t:21040] [AgentSystem] Ready
+[2026-09-19 01:36:08.459] [info] [t:21040] [Core] Ready. tick_hz=60 max_frame_ms=250 systems=4
+[2026-09-19 01:36:13.553] [info] [t:21040] SHam started
+[2026-09-19 01:36:15.702] [info] [t:21040] [Core] frame 0  uptime 9.45 s
+[2026-09-19 01:37:13.428] [info] [t:3724] [WebSocketServer] c1 connected from 127.0.0.1
+[2026-09-19 01:37:29.330] [info] [t:9660] [AgentSystem] <- client=c1 chat=c2e4af1a229f8 text='привет'
+[2026-09-19 01:37:29.374] [debug] [t:9660] [AgentSystem] POST http://localhost:8080/v1/chat/completions model='ani' messages=2 stream=true
+[2026-09-19 01:37:33.141] [debug] [t:9660] [AgentSystem] Stream done. chars=43
+[2026-09-19 01:37:40.290] [info] [t:9660] [AgentSystem] <- client=c1 chat=c2e4af1a229f8 text='кто ты'
+[2026-09-19 01:37:40.293] [debug] [t:9660] [AgentSystem] POST http://localhost:8080/v1/chat/completions model='ani' messages=4 stream=true
+[2026-09-19 01:37:42.492] [debug] [t:9660] [AgentSystem] Stream done. chars=179
+[2026-09-19 01:37:49.716] [info] [t:21040] [Core] frame 6000  uptime 103.54 s
+[2026-09-19 01:38:22.300] [info] [t:9660] [AgentSystem] <- client=c1 chat=c66fe072ae9a9 text='придумай рассказ про себя'
+[2026-09-19 01:38:40.638] [info] [t:20076] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:38:40.641] [info] [t:20076] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:38:40.748] [warning] [t:20076] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c66fe072ae9a9.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:38:40.749] [info] [t:20076] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=1
+[2026-09-19 01:38:40.749] [info] [t:20076] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:38:40.750] [info] [t:20076] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:38:40.753] [info] [t:20076] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:38:40.753] [info] [t:20652] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:38:45.706] [info] [t:20076] [SysMgr] Init 'AgentSystem'
+[2026-09-19 01:38:45.708] [info] [t:11008] [WebSocketServer] Listening on ws://0.0.0.0:8091/ws
+[2026-09-19 01:38:49.550] [info] [t:20076] [AgentSystem] LLM enabled: base_url='http://localhost:8080' model='ani' (streaming)
+[2026-09-19 01:38:49.554] [info] [t:20076] [AgentSystem] Ready
+[2026-09-19 01:38:49.554] [info] [t:16740] [WebSocketServer] c1 connected from 127.0.0.1
+[2026-09-19 01:38:49.554] [info] [t:20076] [Core] Ready. tick_hz=60 max_frame_ms=250 systems=4
+[2026-09-19 01:38:49.557] [info] [t:20076] SHam started
+[2026-09-19 01:38:49.600] [info] [t:20076] [Core] frame 0  uptime 0.00 s
+[2026-09-19 01:38:58.368] [info] [t:16740] [WebSocketServer] c1 disconnected
+[2026-09-19 01:38:58.490] [info] [t:6960] [WebSocketServer] c2 connected from 127.0.0.1
+[2026-09-19 01:39:06.718] [info] [t:13256] [AgentSystem] <- client=c2 chat=c895f5bbfb847 text='поклдод'
+[2026-09-19 01:39:06.722] [debug] [t:13256] [AgentSystem] POST http://localhost:8080/v1/chat/completions model='ani' messages=2 stream=true
+[2026-09-19 01:39:17.176] [debug] [t:13256] [AgentSystem] Stream done. chars=123
+[2026-09-19 01:39:49.082] [info] [t:13256] [AgentSystem] <- client=c2 chat=c2d6e55ed29b4 text='придумай про себя рассказ'
+[2026-09-19 01:42:23.378] [info] [t:12088] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:42:23.379] [info] [t:12088] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:42:23.384] [warning] [t:12088] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c2d6e55ed29b4.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:42:23.387] [warning] [t:12088] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c66fe072ae9a9.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:42:23.388] [info] [t:12088] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=2
+[2026-09-19 01:42:23.389] [info] [t:12088] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:42:23.390] [info] [t:12088] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:42:23.396] [info] [t:12088] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:42:23.396] [info] [t:4276] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:42:23.400] [info] [t:12088] [SysMgr] Init 'AgentSystem'
+[2026-09-19 01:42:23.400] [info] [t:22696] [WebSocketServer] Listening on ws://0.0.0.0:8091/ws
+[2026-09-19 01:42:23.401] [info] [t:12088] [AgentSystem] LLM enabled: base_url='http://localhost:8080' model='ani' (streaming)
+[2026-09-19 01:42:23.405] [info] [t:12088] [AgentSystem] Ready
+[2026-09-19 01:42:23.406] [info] [t:12088] [Core] Ready. tick_hz=60 max_frame_ms=250 systems=4
+[2026-09-19 01:42:23.407] [info] [t:12088] SHam started
+[2026-09-19 01:42:23.407] [info] [t:12088] [Core] frame 0  uptime 0.00 s
+[2026-09-19 01:42:29.151] [info] [t:5904] [WebSocketServer] c1 connected from 127.0.0.1
+[2026-09-19 01:42:34.193] [info] [t:5904] [WebSocketServer] c1 disconnected
+[2026-09-19 01:42:34.331] [info] [t:17852] [WebSocketServer] c2 connected from 127.0.0.1
+[2026-09-19 01:42:50.345] [info] [t:23424] [AgentSystem] <- client=c2 chat=c8ed7778d52a2 text='придумай о себе рассказ'
+[2026-09-19 01:43:31.140] [info] [t:23152] [Log] Initialized. level='trace' file='log.txt'
+[2026-09-19 01:43:31.142] [info] [t:23152] [SysMgr] Init 'ChatStore'
+[2026-09-19 01:43:31.145] [warning] [t:23152] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c2d6e55ed29b4.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:43:31.148] [warning] [t:23152] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c66fe072ae9a9.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:43:31.150] [warning] [t:23152] [ChatStore] Skip bad file 'E:\my_proj\SmartHam\data\chats\c8ed7778d52a2.json': [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+[2026-09-19 01:43:31.150] [info] [t:23152] [ChatStore] Ready. dir='E:\my_proj\SmartHam\data\chats' chats=2
+[2026-09-19 01:43:31.151] [info] [t:23152] [SysMgr] Init 'HttpServer'
+[2026-09-19 01:43:31.151] [info] [t:23152] [HttpServer] Serving static from E:\my_proj\SmartHam\web
+[2026-09-19 01:43:31.155] [info] [t:23152] [SysMgr] Init 'WebSocketServer'
+[2026-09-19 01:43:31.155] [info] [t:15796] [HttpServer] Listening on 0.0.0.0:8090
+[2026-09-19 01:43:31.159] [info] [t:23152] [SysMgr] Init 'AgentSystem'
+[2026-09-19 01:43:31.159] [info] [t:1460] [WebSocketServer] Listening on ws://0.0.0.0:8091/ws
+[2026-09-19 01:43:31.160] [info] [t:23152] [AgentSystem] LLM enabled: base_url='http://localhost:8080' model='ani' (streaming)
+[2026-09-19 01:43:31.162] [info] [t:23152] [AgentSystem] Ready
+[2026-09-19 01:43:31.162] [info] [t:23152] [Core] Ready. tick_hz=60 max_frame_ms=250 systems=4
+[2026-09-19 01:43:31.162] [info] [t:23152] SHam started
+[2026-09-19 01:43:31.162] [info] [t:23152] [Core] frame 0  uptime 0.00 s
+[2026-09-19 01:43:31.608] [info] [t:16044] [WebSocketServer] c1 connected from 127.0.0.1
+[2026-09-19 01:43:40.850] [info] [t:16044] [WebSocketServer] c1 disconnected
+[2026-09-19 01:43:40.973] [info] [t:18072] [WebSocketServer] c2 connected from 127.0.0.1
+[2026-09-19 01:43:49.194] [info] [t:17932] [AgentSystem] <- client=c2 chat=ce95edcfa3bf8 text='привет'
+[2026-09-19 01:43:49.200] [debug] [t:17932] [AgentSystem] POST http://localhost:8080/v1/chat/completions model='ani' messages=2 stream=true
+[2026-09-19 01:43:50.859] [debug] [t:17932] [AgentSystem] Stream done. chars=43
+[2026-09-19 01:43:59.456] [info] [t:17932] [AgentSystem] <- client=c2 chat=ce95edcfa3bf8 text='придумай о себе рассказ'
+[2026-09-19 01:43:59.457] [debug] [t:17932] [AgentSystem] POST http://localhost:8080/v1/chat/completions model='ani' messages=4 stream=true
+[2026-09-19 01:44:11.274] [debug] [t:17932] [AgentSystem] Stream done. chars=1654
+[2026-09-19 01:45:05.352] [info] [t:23152] [Core] frame 6000  uptime 94.19 s
+[2026-09-19 01:45:22.038] [info] [t:17932] [AgentSystem] <- client=c2 chat=c9b45d706b59d text='придумай о себе рассказ'

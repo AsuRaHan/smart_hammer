@@ -1,18 +1,35 @@
 #include "Core/Application.h"
-
+#include "Core/Log.h"
 #include <spdlog/spdlog.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 int main()
 {
-    // [%t] — id потока, сразу видно, что пишет сетевой поток, а что главный.
-    spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] [t:%t] %v");
-
-    spdlog::info("SHam starting...");
-
-    Core::Application app;
-    if (!app.Init()) {
-        spdlog::critical("Failed to initialize");
-        return 1;
+    setlocale(LC_ALL, ".UTF8");
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8); // Устанавливаем кодовую страницу для ВВОДА
+#endif
+    try {
+        Core::Application app;
+        if (!app.Init()) {
+            spdlog::critical("Failed to initialize");
+            Core::Log::Flush();
+            return 1;
+        }
+        spdlog::info("SHam started");
+        int code = app.Run();
+        Core::Log::Flush();
+        return code;
+    } catch (const std::exception& e) {
+        spdlog::critical("Unhandled exception: {}", e.what());
+        Core::Log::Flush();
+        return 2;
+    } catch (...) {
+        spdlog::critical("Unhandled unknown exception");
+        Core::Log::Flush();
+        return 3;
     }
-    return app.Run();
 }

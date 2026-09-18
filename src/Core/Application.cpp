@@ -1,7 +1,10 @@
 #include "Core/Application.h"
+
+#include "Systems/ChatStore.h"
 #include "Systems/HttpServer.h"
 #include "Systems/WebSocketServer.h"
 #include "Systems/AgentSystem.h"
+#include "Core/Log.h"
 
 #include <spdlog/spdlog.h>
 
@@ -26,7 +29,8 @@ bool Application::Init()
     // --- Log level ---
     try {
         const auto level = m_config->Get<std::string>("log.level", "info");
-        spdlog::set_level(spdlog::level::from_str(level));
+        const auto file  = m_config->Get<std::string>("log.file",  "logs/sham.log");
+        Core::Log::Init(file, level);
     } catch (const std::exception& e) {
         spdlog::warn("[Core] Invalid log.level: {}", e.what());
     }
@@ -44,6 +48,8 @@ bool Application::Init()
 
     // --- Systems ---
     m_systems = std::make_unique<SystemManager>(*m_config, m_events);
+
+    m_systems->Add<SHam::Systems::ChatStore>();       // <-- первым
     m_systems->Add<SHam::Systems::HttpServer>();
     m_systems->Add<SHam::Systems::WebSocketServer>();
     m_systems->Add<SHam::Systems::AgentSystem>();

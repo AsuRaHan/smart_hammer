@@ -18,11 +18,15 @@ void Config::ApplyDefaults()
             {"version", "0.1.0"}
         }},
         {"log", {
-            {"level", "info"}
+            {"level", "trace"},
+            {"file",  "log.txt"}
         }},
         {"realtime", {
             {"tick_hz",      60},
             {"max_frame_ms", 250}
+        }},
+        {"storage", {
+            {"chats_dir", "data/chats"}
         }},
         {"llm", {
             {"enabled",       true},

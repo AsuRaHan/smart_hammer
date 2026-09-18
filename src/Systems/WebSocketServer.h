@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include "Core/System.h"
 
 namespace httplib {
     class Server;
@@ -65,8 +66,17 @@ private:
                    httplib::ws::WebSocket& ws);
 
     static std::string MakeClientId();
+    
+    void OnChatListChanged(const Events::ChatListChanged& ev);
+    void OnClientMessage(const std::string& clientId, const std::string& raw);
+    void SendChatList(const std::string& clientId);
+    void SendChatHistory(const std::string& clientId, const std::string& chatId);
 
 private:
+    Core::SystemManager*  m_systems     = nullptr;
+
+    Core::EventBus::Token m_listToken   = 0;
+
     std::unique_ptr<httplib::Server, WebSocketServerDeleter> m_server;
     std::jthread                                             m_thread;
 
