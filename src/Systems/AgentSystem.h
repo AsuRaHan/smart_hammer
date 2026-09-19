@@ -5,6 +5,7 @@
 #include "Events/ChatEvents.h"
 #include "Systems/ChatStore.h"
 #include "Systems/McpClient.h"
+#include "Systems/ToolRegistry.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -42,6 +43,13 @@ private:
     ThinkResult ThinkStreaming(const Events::ChatMessage& ev,
                                const std::vector<StoredMessage>& history);
 
+    // Выполняет один вызов инструмента: эмитит UI-события (tool_call/tool_result),
+    // выбирает реализацию — локальную (приоритет) или MCP — и возвращает результат.
+    std::string RunToolCall(const Events::ChatMessage& ev,
+                            const std::string&        callId,
+                            const std::string&        name,
+                            const std::string&        arguments);
+
     Core::EventBus*       m_events   = nullptr;
     Core::EventBus::Token m_subToken = 0;
     ChatStore*            m_store    = nullptr;
@@ -51,6 +59,7 @@ private:
     std::condition_variable         m_tasksCv;
     std::queue<Events::ChatMessage> m_tasks;
     std::unique_ptr<McpClient>      m_mcpClient;
+    ToolRegistry                    m_tools;
     bool        m_llmEnabled   = false;
     std::string m_baseUrl;
     std::string m_apiKey;

@@ -7,6 +7,12 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 namespace SHam::Systems {
 
 AgentSystem::~AgentSystem()
@@ -32,6 +38,114 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     m_timeoutSec   = ctx.config.Get<int>("llm.timeout_sec", 120);
     m_maxTokens    = ctx.config.Get<int>("llm.max_tokens", 2048);
     m_temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
+
+// --- Локальные инструменты (реестр) ---
+// Свое — быстро, без доп. процессов, полный контроль. Используются всегда.
+m_tools.Register({
+    "get_time",
+    "Возвращает текущее время сервера в формате ISO8601 (UTC). Аргументы не нужны.",
+    { {"type", "object"}, {"properties", nlohmann::json::object()},
+      {"required", nlohmann::json::array()} }
+}, [](const nlohmann::json&) -> std::string {
+    auto t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    std::ostringstream o;
+    o << std::put_time(&tm, "%Y-%m-%dT%H:%M:%SZ");
+    return o.str();
+});
+
+// Чтение текстового файла из папки проекта (текущая директория).
+m_tools.Register({
+    "read_file",
+    "Читает содержимое текстового файла из корня проекта.",
+    { {"type", "object"},
+      {"properties", { {"path", {"type", "string"},
+                            {"description", "Путь относительно корня проекта"}} } },
+      {"required", nlohmann::json::array({"path"})} }
+}, [](const nlohmann::json& args) -> std::string {
+    std::string path = args.value("path", "");
+    if (path.empty()) return "Error: empty path";
+
+    const std::filesystem::path root = std::filesystem::current_path();
+    std::error_code ec;
+    auto abs = (root / path).lexically_normal();
+    if (abs != root && abs.parent_path() != root)
+        return "Error: path escapes the project root: '" + path + "'";
+    if (!std::filesystem::is_regular_file(abs, ec))
+        return "Error: not a file: " + abs.string();
+
+    std::ifstream f(abs, std::ios::binary);
+    if (!f) return "Error: cannot open " + abs.string();
+    std::stringstream ss; ss << f.rdbuf();
+    return ss.str();
+});
+
+// Запись (перезапись) текстового файла в папку проекта.
+m_tools.Register({
+    "write_file",
+    "Пишет (перезаписывает) текстовый файл в корень проекта.",
+    { {"type", "object"},
+      {"properties", {
+          {"path",   {"type", "string"},  {"description", "Путь относительно корня"}},
+          {"content", {"type", "string"}, {"description", "Содержимое файла"}}
+      } },
+      {"required", nlohmann::json::array({"path", "content"})} }
+}, [](const nlohmann::json& args) -> std::string {
+    std::string path  = args.value("path", "");
+    std::string content = args.value("content", "");
+    if (path.empty()) return "Error: empty path";
+
+    const std::filesystem::path root = std::filesystem::current_path();
+    std::error_code ec;
+    auto abs = (root / path).lexically_normal();
+    if (abs != root && abs.parent_path() != root)
+        return "Error: path escapes the project root: '" + path + "'";
+    if (abs.has_parent_path())
+        std::filesystem::create_directories(abs.parent_path(), ec);
+    if (ec) return "Error: cannot create dirs for " + abs.string();
+
+    std::ofstream f(abs, std::ios::binary | std::ios::trunc);
+    if (!f) return "Error: cannot write " + abs.string();
+    f << content;
+    return "OK: wrote " + abs.string() + " (" + std::to_string(content.size()) + " bytes)";
+});
+
+// Перечисление содержимого директории (текущая директория).
+m_tools.Register({
+    "list_dir",
+    "Перечисляет имена файлов и папок в директории проекта.",
+    { {"type", "object"},
+      {"properties", { {"path", {"type", "string"},
+                            {"description", "Путь относительно корня проекта"}} } },
+      {"required", nlohmann::json::array({"path"})} }
+}, [](const nlohmann::json& args) -> std::string {
+    std::string path = args.value("path", "");
+    if (path.empty()) return "Error: empty path";
+
+    const std::filesystem::path root = std::filesystem::current_path();
+    std::error_code ec;
+    auto abs = (root / path).lexically_normal();
+    if (abs != root && abs.parent_path() != root)
+        return "Error: path escapes the project root: '" + path + "'";
+
+    std::vector<std::string> names;
+    for (auto& e : std::filesystem::directory_iterator(abs, ec)) {
+        if (ec) break;
+        names.push_back(e.path().filename().string());
+    }
+    std::sort(names.begin(), names.end());
+    if (names.empty())
+        return "Error: directory empty or not found: " + abs.string();
+
+    std::string out = abs.string() + "\n";
+    for (auto& n : names) out += "  " + n + "\n";
+    return out;
+});
 
 // после чтения конфига:
 const bool mcpEnabled = ctx.config.Get<bool>("mcp.enabled", false);
@@ -148,212 +262,13 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     }
 }
 
-// первая без мыслий версия
-// AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
-//     const Events::ChatMessage& ev,
-//     const std::vector<StoredMessage>& history)
-// {
-//     ThinkResult out;
 
-//     // --- Разбор base_url ---
-//     std::string scheme = "http", host, pathPrefix;
-//     int port = 80;
-//     std::string url = m_baseUrl;
-//     if (auto p = url.find("://"); p != std::string::npos) {
-//         scheme = url.substr(0, p); url = url.substr(p + 3);
-//     }
-//     if (auto s = url.find('/'); s != std::string::npos) {
-//         pathPrefix = url.substr(s); url = url.substr(0, s);
-//     }
-//     if (auto c = url.find(':'); c != std::string::npos) {
-//         host = url.substr(0, c);
-//         try { port = std::stoi(url.substr(c + 1)); }
-//         catch (...) { out.isError = true; out.content = "Некорректный llm.base_url"; return out; }
-//     } else {
-//         host = url; port = (scheme == "https") ? 443 : 80;
-//     }
-
-//     httplib::Client cli(scheme + "://" + host + ":" + std::to_string(port));
-//     cli.set_connection_timeout(10, 0);
-//     cli.set_read_timeout(m_timeoutSec, 0);
-//     cli.set_write_timeout(30, 0);
-
-//     httplib::Headers headers;
-//     headers.emplace("Content-Type", "application/json");
-//     if (!m_apiKey.empty()) headers.emplace("Authorization", "Bearer " + m_apiKey);
-
-//     // --- Начальная история ---
-//     nlohmann::json messages = nlohmann::json::array();
-//     if (!m_systemPrompt.empty())
-//         messages.push_back({{"role", "system"}, {"content", m_systemPrompt}});
-
-//     for (const auto& m : history) {
-//         if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
-//         messages.push_back({{"role", m.role}, {"content", m.content}});
-//     }
-//     if (messages.empty() ||
-//         (messages.size() == 1 && messages[0].value("role", "") == "system"))
-//     {
-//         messages.push_back({{"role", "user"}, {"content", ev.text}});
-//     }
-
-//     // --- Инструменты из MCP (если подключены) ---
-//     nlohmann::json tools_array = nlohmann::json::array();
-//     if (m_mcpClient) {
-//         for (const auto& tool : m_mcpClient->GetTools()) {
-//             tools_array.push_back({
-//                 {"type", "function"},
-//                 {"function", {
-//                     {"name",        tool.name},
-//                     {"description", tool.description},
-//                     {"parameters",  tool.input_schema}
-//                 }}
-//             });
-//         }
-//     }
-
-//     const std::string endpoint = pathPrefix + "/v1/chat/completions";
-
-//     // --- Цикл вызова инструментов ---
-//     constexpr int kMaxIterations = 10;
-//     std::string finalContent;
-//     std::string finalReasoning;
-
-//     for (int iter = 0; iter < kMaxIterations; ++iter) {
-//         nlohmann::json body = {
-//             {"model",       m_model},
-//             {"messages",    messages},
-//             {"temperature", m_temperature},
-//             {"max_tokens",  m_maxTokens},
-//             {"stream",      false}   // без стриминга — так проще с tool_calls
-//         };
-//         if (!tools_array.empty()) body["tools"] = tools_array;
-
-//         spdlog::debug("[AgentSystem] Iter {}: POST {} (messages={}, tools={})",
-//                       iter, endpoint, messages.size(), tools_array.size());
-
-//         auto res = cli.Post(endpoint, headers, body.dump(), "application/json");
-//         if (!res) {
-//             out.isError = true;
-//             out.content = std::string("Ошибка связи с моделью: ")
-//                         + httplib::to_string(res.error());
-//             return out;
-//         }
-//         if (res->status != 200) {
-//             out.isError = true;
-//             out.content = "Модель вернула HTTP " + std::to_string(res->status)
-//                         + ": " + res->body.substr(0, 300);
-//             return out;
-//         }
-
-//         nlohmann::json j;
-//         try { j = nlohmann::json::parse(res->body); }
-//         catch (const std::exception& e) {
-//             out.isError = true;
-//             out.content = std::string("Ошибка разбора ответа: ") + e.what();
-//             return out;
-//         }
-
-//         if (!j.contains("choices") || j["choices"].empty()) {
-//             out.isError = true;
-//             out.content = "Пустой ответ от модели";
-//             return out;
-//         }
-//         auto& message = j["choices"][0]["message"];
-
-//         // --- Есть вызовы инструментов? ---
-//         if (message.contains("tool_calls") && message["tool_calls"].is_array()
-//             && !message["tool_calls"].empty())
-//         {
-//             // 1. Кладём ответ модели в историю (обязательно! там tool_calls)
-//             messages.push_back(message);
-
-//             // 2. Выполняем каждый вызов
-//             for (auto& tc : message["tool_calls"]) {
-//                 std::string callId   = tc.value("id", "");
-//                 std::string name     = tc["function"].value("name", "");
-//                 std::string argsStr  = tc["function"].value("arguments", "{}");
-
-//                 spdlog::info("[AgentSystem] Tool call: {} ({})", name, argsStr);
-
-//                 // Событие в UI
-//                 Events::ChatToolCall evCall;
-//                 evCall.clientId  = ev.clientId;
-//                 evCall.chatId    = ev.chatId;
-//                 evCall.callId    = callId;
-//                 evCall.name      = name;
-//                 evCall.arguments = argsStr;
-//                 if (m_events) m_events->Emit(std::move(evCall));
-
-//                 // Сам вызов
-//                 std::string resultStr;
-//                 if (m_mcpClient) {
-//                     nlohmann::json argsJson;
-//                     try { argsJson = nlohmann::json::parse(argsStr); }
-//                     catch (...) { argsJson = nlohmann::json::object(); }
-//                     resultStr = m_mcpClient->CallTool(name, argsJson);
-//                 } else {
-//                     resultStr = "Error: MCP client not connected";
-//                 }
-
-//                 // Событие с результатом
-//                 Events::ChatToolResult evRes;
-//                 evRes.clientId = ev.clientId;
-//                 evRes.chatId   = ev.chatId;
-//                 evRes.callId   = callId;
-//                 evRes.name     = name;
-//                 evRes.result   = resultStr;
-//                 if (m_events) m_events->Emit(std::move(evRes));
-
-//                 // 3. Результат в историю с ролью "tool"
-//                 messages.push_back({
-//                     {"role",         "tool"},
-//                     {"tool_call_id", callId},
-//                     {"content",      resultStr}
-//                 });
-//             }
-
-//             // Крутим цикл ещё раз — отправим результаты модели
-//             continue;
-//         }
-
-//         // --- Нет вызовов — финальный ответ ---
-//         finalContent   = message.value("content", "");
-//         finalReasoning = message.value("reasoning_content",
-//                           message.value("reasoning", ""));
-
-//         // Эмитим как одну большую дельту, чтобы UI ожил
-//         if (!finalContent.empty()) {
-//             Events::ChatDelta d;
-//             d.clientId = ev.clientId;
-//             d.chatId   = ev.chatId;
-//             d.text     = finalContent;
-//             d.kind     = Events::DeltaKind::Content;
-//             if (m_events) m_events->Emit(std::move(d));
-//         }
-//         if (!finalReasoning.empty()) {
-//             Events::ChatDelta d;
-//             d.clientId = ev.clientId;
-//             d.chatId   = ev.chatId;
-//             d.text     = finalReasoning;
-//             d.kind     = Events::DeltaKind::Reasoning;
-//             if (m_events) m_events->Emit(std::move(d));
-//         }
-
-//         out.content   = finalContent;
-//         out.reasoning = finalReasoning;
-//         return out;
-//     }
-
-//     out.isError = true;
-//     out.content = "Превышен лимит вызовов инструментов (10 итераций)";
-//     return out;
-// }
 AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
     const Events::ChatMessage& ev,
     const std::vector<StoredMessage>& history)
 {
     ThinkResult out;
+    try {
 
     // --- Разбор base_url (без изменений) ---
     std::string scheme = "http", host, pathPrefix;
@@ -397,16 +312,30 @@ AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
         messages.push_back({{"role", "user"}, {"content", ev.text}});
     }
 
-    // --- Инструменты ---
+    // --- Инструменты: локальные (приоритет) + MCP ---
     nlohmann::json tools_array = nlohmann::json::array();
+
+    // 1. Локальные — всегда видны модели и выполняются первым по имени.
+    for (const auto& def : m_tools.AllDefs()) {
+        tools_array.push_back({
+            {"type", "function"},
+            {"function", {
+                {"name",        def.name},
+                {"description", def.description},
+                {"parameters",  def.input_schema}
+            }}
+        });
+    }
+
+    // 2. MCP — тот же формат, но младший приоритет (локальный переопределяет).
     if (m_mcpClient) {
-        for (const auto& tool : m_mcpClient->GetTools()) {
+        for (const auto& t : m_mcpClient->GetTools()) {
             tools_array.push_back({
                 {"type", "function"},
                 {"function", {
-                    {"name",        tool.name},
-                    {"description", tool.description},
-                    {"parameters",  tool.input_schema}
+                    {"name",        t.name},
+                    {"description", t.description},
+                    {"parameters",  t.input_schema}
                 }}
             });
         }
@@ -568,23 +497,9 @@ AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
             for (auto& [idx, acc] : toolCalls) {
                 spdlog::info("[AgentSystem] Tool call: {} ({})", acc.name, acc.arguments);
 
-                Events::ChatToolCall evCall;
-                evCall.clientId  = ev.clientId;
-                evCall.chatId    = ev.chatId;
-                evCall.callId    = acc.id;
-                evCall.name      = acc.name;
-                evCall.arguments = acc.arguments;
-                if (m_events) m_events->Emit(std::move(evCall));
-
-                std::string resultStr;
-                if (m_mcpClient) {
-                    nlohmann::json argsJson;
-                    try { argsJson = nlohmann::json::parse(acc.arguments); }
-                    catch (...) { argsJson = nlohmann::json::object(); }
-                    resultStr = m_mcpClient->CallTool(acc.name, argsJson);
-                } else {
-                    resultStr = "Error: MCP client not connected";
-                }
+                // Выбор реализации + UI-события (tool_call/tool_result) —
+                // генерирует сам RunToolCall, чтобы не дублировать эмиты.
+                std::string resultStr = RunToolCall(ev, acc.id, acc.name, acc.arguments);
 
                 Events::ChatToolResult evRes;
                 evRes.clientId = ev.clientId;
@@ -618,7 +533,60 @@ AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
 
     out.isError = true;
     out.content = "Превышен лимит вызовов инструментов (10 итераций)";
+} // <- закрытие try (лимит-итерации «выпал» из цикла, без return)
+catch (const std::exception& e) {
+    spdlog::error("[AgentSystem] ThinkStreaming выбросил исключение: {}", e.what());
+    // Не убит весь сервер из-за одного чанка/тула:
+    // сбрасываем в isError — HandleTask сам эмитит ChatResponse(error) клиенту.
+    out.isError = true;
+    out.content = std::string("Ошибка модели/тула: ") + e.what();
+    out.reasoning.clear();
     return out;
+}
+return out;
+}
+std::string AgentSystem::RunToolCall(const Events::ChatMessage& ev,
+                                     const std::string&        callId,
+                                     const std::string&        name,
+                                     const std::string&        arguments)
+{
+    spdlog::info("[AgentSystem] Tool call: {} ({})", name, arguments);
+
+    // --- UI: показать клиенту, что инструмент вызван ---
+    Events::ChatToolCall evCall;
+    evCall.clientId  = ev.clientId;
+    evCall.chatId    = ev.chatId;
+    evCall.callId    = callId.empty() ? name : callId;
+    evCall.name      = name;
+    evCall.arguments = arguments;
+    if (m_events) m_events->Emit(std::move(evCall));
+
+    // --- Выбор реализации: локальный (приоритет) → MCP ---
+    std::string resultStr;
+    if (m_tools.Has(name)) {
+        nlohmann::json argsJson;
+        try { argsJson = nlohmann::json::parse(arguments); }
+        catch (...) { argsJson = nlohmann::json::object(); }
+        resultStr = m_tools.Execute(name, argsJson);
+    } else if (m_mcpClient) {
+        nlohmann::json argsJson;
+        try { argsJson = nlohmann::json::parse(arguments); }
+        catch (...) { argsJson = nlohmann::json::object(); }
+        resultStr = m_mcpClient->CallTool(name, argsJson);
+    } else {
+        resultStr = "Error: tool '" + name + "' not found (no local tool, no MCP)";
+    }
+
+    // --- UI: результат ---
+    Events::ChatToolResult evRes;
+    evRes.clientId = ev.clientId;
+    evRes.chatId   = ev.chatId;
+    evRes.callId   = evCall.callId;
+    evRes.name     = name;
+    evRes.result   = resultStr;
+    if (m_events) m_events->Emit(std::move(evRes));
+
+    return resultStr;
 }
 
 } // namespace SHam::Systems
