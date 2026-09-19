@@ -160,7 +160,7 @@ function appendMessage({ role, text }) {
     `;
     el.querySelector('.msg__author').textContent = authorName;
     el.querySelector('.msg__time').textContent   = nowTime();
-    el.querySelector('.msg__text').textContent   = text ?? '';
+    el.querySelector('.msg__text').textContent   = text  ?? 'text отсутствует проверь баг';
     inner.appendChild(el);
     scrollToBottom();
     return el;
@@ -184,6 +184,27 @@ function appendReasoningBlock() {
     inner.appendChild(el);
     scrollToBottom();
     return el;
+}
+
+// Утилита для экранирования HTML, чтобы логи и символы не ломали верстку
+function escapeHTML(str) {
+    return str?.replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+}
+
+// Создаёт предупреждающий баннер, если markdown не удалось отформатировать.
+// Так мы гарантируем, что ответ всё равно покажется (хотя бы как текст).
+function parseErrorBanner(errorMessage) {
+    const banner = document.createElement('div');
+    banner.className = 'text-xs text-amber-400 bg-amber-900/30 border border-amber-700 rounded my-2 px-3 py-1.5';
+    const msg = (errorMessage || 'markdown').toString().slice(0, 200);
+    banner.innerHTML =
+        '<span>⚠️ Не удалось отформатировать часть ответа (markdown). Показан текст как есть:</span>' +
+        '<span class="text-gray-400">' + escapeHTML(msg) + '</span>';
+    return banner.outerHTML;
 }
 
 function renderMarkdown(text) {

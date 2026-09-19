@@ -9,6 +9,7 @@
 #include "Systems/Tools/ReadFileTool.h"
 #include "Systems/Tools/WriteFileTool.h"
 #include "Systems/Tools/ListDirTool.h"
+#include "Systems/Tools/EditFileTool.h"
 
 namespace SHam::Systems {
 
@@ -42,8 +43,9 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
 m_localTools = {
     std::make_shared<GetTimeTool>(),
     std::make_shared<ReadFileTool>(),
-    std::make_shared<WriteFileTool>(),
-    std::make_shared<ListDirTool>()
+    std::make_shared<EditFileTool>(),
+    std::make_shared<ListDirTool>(),
+    std::make_shared<WriteFileTool>()
 };
 
     // --- MCP (если включён в конфиге) ---
@@ -133,6 +135,7 @@ void AgentSystem::WorkerLoop(std::stop_token st)
 
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
+    spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
     spdlog::info("[AgentSystem] <- client={} chat={} text='{}'",
                  ev.clientId, ev.chatId, ev.text);
 
