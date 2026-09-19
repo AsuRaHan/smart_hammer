@@ -49,19 +49,19 @@ public:
     using ToolCallHandler   = std::function<void(const Events::ChatToolCall&)>;
     using ToolResultHandler = std::function<void(const Events::ChatToolResult&)>;
 
-    // cfg — настройки; tools — локальные тулы (движение, ownership);
+    // cfg — настройки; tools — локальные тулы (ownership);
     // mcpClient — клиент MCP (по желанию): схема + выполнение;
     // stop — токен остановки воркера, чтобы прервать длинный стрим при Shutdown.
-    LlmClient(const LlmConfig&            cfg,
-          std::vector<std::shared_ptr<ITool>>&& tools,
-          McpClient*                  mcpClient = nullptr,
-          std::stop_token             stop = std::stop_token());
+    LlmClient(const LlmConfig&               cfg,
+              std::vector<std::shared_ptr<ITool>>&& tools,
+              McpClient*                     mcpClient = nullptr,
+              std::stop_token                stop = std::stop_token());
 
     // Присваивает обработчики UI-событий. Если какой-то не задан,
     // соответствующие события просто не публикуются.
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
 
-    // Итоговый результат одного запроса (коонтракт Chat()).
+    // Итоговый результат одного запроса (контракт Chat()).
     struct ThinkResult {
         std::string content;
         std::string reasoning;
@@ -69,9 +69,16 @@ public:
     };
 
     // Единая точка входа: история + новый запрос пользователя.
+    //
+    // Контракт по `history`: она ДОЛЖНА уже содержать текущее сообщение
+    // пользователя (`input.text`) как последний user-turn. Если history пуста
+    // (или содержит только system), текст подставится автоматически — это
+    // аварийный путь, основной сценарий — history с уже добавленным user-turn
+    // (см. AgentSystem::HandleTask: AppendMessage -> Get -> Chat).
+    //
     // Запускает SSE-стрим, выполняет tool_calls, повторяет до финального ответа.
-    // Возвращает итоговый результат — AgentSystem сам добавляет сообщение в хранилище
-    // и эмитит ChatResponse.
+    // Возвращает итоговый результат — AgentSystem сам добавляет сообщение в
+    // хранилище и эмитит ChatResponse.
     ThinkResult Chat(const Events::ChatMessage&       input,
                      const std::vector<StoredMessage>& history);
 
@@ -89,26 +96,30 @@ private:
         std::map<int, ToolCallAcc> toolCalls;
     };
 
-    LlmConfig             m_cfg;
-    std::vector<std::shared_ptr<ITool>>  m_localTools;
-    std::vector<ToolSpec>       m_specs;
-    McpClient*                  m_mcp = nullptr;
-    DeltaHandler                m_onDelta      = nullptr;
-    ToolCallHandler             m_onToolCall   = nullptr;
-    ToolResultHandler           m_onToolResult = nullptr;
-    std::stop_token            m_stop;
-    static constexpr int       kMaxIterations = 1000;
+    LlmConfig                           m_cfg;
+    std::vector<std::shared_ptr<ITool>> m_localTools;
+    std::vector<ToolSpec>               m_specs;
+    McpClient*                          m_mcp = nullptr;
+    DeltaHandler                        m_onDelta      = nullptr;
+    ToolCallHandler                     m_onToolCall   = nullptr;
+    ToolResultHandler                   m_onToolResult = nullptr;
+    std::stop_token                     m_stop;
 
     bool ParseBaseUrl(const std::string& url, std::string& scheme, std::string& host,
-                             int& port, std::string& pathPrefix) const;
+                      int& port, std::string& pathPrefix) const;
+
+    // Один проход по m_localTools: возвращает указатель или nullptr.
+    ITool* FindLocalTool(const std::string& name) const;
+
     std::string ExecuteToolCall(const Events::ChatMessage& ev, const std::string& callId,
-                                       const std::string& name, const std::string& arguments);
-    bool HasLocalTool(const std::string& name) const;
-    std::string ExecuteRawTool(const std::string& name, const nlohmann::json& args);
+                                const std::string& name, const std::string& arguments);
+
+    // Чистое исполнение уже найденного инструмента (без UI, без поиска).
+    std::string ExecuteRawTool(ITool& tool, const nlohmann::json& args);
+
     void ConsumeSse(std::string& buffer,
-                SseAccumulator& acc,
-                const std::function<void(const std::string&, Events::DeltaKind)>& emitDelta,
-                bool& done);
+                    SseAccumulator& acc,
+                    const std::function<void(const std::string&, Events::DeltaKind)>& emitDelta);
 };
 
 } // namespace SHam::Systems

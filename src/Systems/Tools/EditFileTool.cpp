@@ -23,14 +23,22 @@ nlohmann::json EditFileTool::getParameters() const {
     return {
         {"type", "object"},
         {"properties", {
-            {"path",        {"type", "string"},
-                            {"description", "Относительный путь от корня проекта."}},
-            {"old_string",  {"type", "string"},
-                            {"description", "Точный фрагмент для замены (включая отступы)."}},
-            {"new_string",  {"type", "string"},
-                            {"description", "Чем заменить. Пустая строка — удалить."}},
-            {"replace_all", {"type", "boolean"},
-                            {"description", "Заменить все вхождения. По умолчанию false."}}
+            {"path", {
+                {"type", "string"},
+                {"description", "Относительный путь от корня проекта."}
+            }},
+            {"old_string", {
+                {"type", "string"},
+                {"description", "Точный фрагмент для замены (включая отступы)."}
+            }},
+            {"new_string", {
+                {"type", "string"},
+                {"description", "Чем заменить. Пустая строка — удалить."}
+            }},
+            {"replace_all", {
+                {"type", "boolean"},
+                {"description", "Заменить все вхождения. По умолчанию false."}
+            }}
         }},
         {"required", nlohmann::json::array({"path", "old_string", "new_string"})}
     };
@@ -58,15 +66,21 @@ std::string EditFileTool::execute(const nlohmann::json& args) const {
     if (!fs::is_regular_file(abs, ec))
         return "Error: not a regular file: " + abs.string();
 
-    // читаем целиком
-    std::ifstream in(abs, std::ios::binary);
-    if (!in)
-        return "Error: cannot open file: " + abs.string();
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    std::string content = ss.str();
+    // --- Читаем целиком в отдельной области видимости: ifstream должен быть
+    //     закрыт ДО fs::rename. На Windows открытый handle без FILE_SHARE_DELETE
+    //     не даёт переименовать файл поверх — иначе rename вернёт
+    //     ERROR_SHARING_VIOLATION ("failed to replace file"). ---
+    std::string content;
+    {
+        std::ifstream in(abs, std::ios::binary);
+        if (!in)
+            return "Error: cannot open file: " + abs.string();
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        content = ss.str();
+    }   // ← in закрывается здесь
 
-    // считаем вхождения
+    // --- Считаем вхождения. ---
     std::size_t count = 0;
     for (std::size_t pos = content.find(old_string); pos != std::string::npos;
          pos = content.find(old_string, pos + old_string.size()))
@@ -78,7 +92,7 @@ std::string EditFileTool::execute(const nlohmann::json& args) const {
         return "Error: 'old_string' matches " + std::to_string(count) +
                " times in " + path + "; make it unique or set replace_all=true";
 
-    // заменяем
+    // --- Заменяем. ---
     std::size_t made = 0;
     std::string result;
     result.reserve(content.size() + new_string.size());
@@ -99,20 +113,29 @@ std::string EditFileTool::execute(const nlohmann::json& args) const {
         }
     }
 
-    // пишем атомарно: temp рядом + rename
+    // --- Пишем атомарно: temp рядом + rename. ---
     const fs::path tmp = abs.string() + ".tmp_edit";
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out)
             return "Error: cannot write temp file: " + tmp.string();
         out.write(result.data(), static_cast<std::streamsize>(result.size()));
-        if (!out)
+        if (!out) {
+            out.close();
+            std::error_code rmec;
+            fs::remove(tmp, rmec);
             return "Error: failed writing to " + tmp.string();
-    }
+        }
+    }   // ← out закрывается здесь
+
     fs::rename(tmp, abs, ec);
     if (ec) {
-        fs::remove(tmp, ec);
-        return "Error: failed to replace file: " + abs.string();
+        // Снимок ошибки rename: remove(tmp) ниже затрёт ec.
+        const std::error_code renameErr = ec;
+        std::error_code rmec;
+        fs::remove(tmp, rmec);
+        return "Error: failed to replace file: " + abs.string()
+             + " (" + renameErr.message() + ")";
     }
 
     return "OK: " + std::to_string(made) + " replacement(s) in " + path;

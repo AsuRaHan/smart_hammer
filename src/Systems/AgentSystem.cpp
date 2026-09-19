@@ -10,6 +10,7 @@
 #include "Systems/Tools/WriteFileTool.h"
 #include "Systems/Tools/ListDirTool.h"
 #include "Systems/Tools/EditFileTool.h"
+#include "Systems/Tools/DeleteDirTool.h"
 
 namespace SHam::Systems {
 
@@ -30,7 +31,7 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     m_llmConfig.api_key      = ctx.config.Get<std::string>("llm.api_key", "");
     m_llmConfig.model        = ctx.config.Get<std::string>("llm.model", "llama3");
     m_llmConfig.system_prompt = ctx.config.Get<std::string>("llm.system_prompt",
-                        "Ты — SmaHamAI, полезный AI-ассистент. Отвечай кратко и по делу.");
+                        "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
     m_llmConfig.timeout_sec  = ctx.config.Get<int>("llm.timeout_sec", 120);
     m_llmConfig.max_tokens   = ctx.config.Get<int>("llm.max_tokens", 2048);
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
@@ -45,7 +46,8 @@ m_localTools = {
     std::make_shared<ReadFileTool>(),
     std::make_shared<EditFileTool>(),
     std::make_shared<ListDirTool>(),
-    std::make_shared<WriteFileTool>()
+    std::make_shared<WriteFileTool>(),
+    std::make_shared<DeleteDirTool>()
 };
 
     // --- MCP (если включён в конфиге) ---
@@ -136,8 +138,6 @@ void AgentSystem::WorkerLoop(std::stop_token st)
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
     spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
-    spdlog::info("[AgentSystem] <- client={} chat={} text='{}'",
-                 ev.clientId, ev.chatId, ev.text);
 
     m_store->AppendMessage(ev.chatId, "user", ev.text);
     m_store->AutoTitle(ev.chatId, ev.text);

@@ -11,7 +11,7 @@ cpp-httplib.
 Core (Application, Config, EventBus, System, SystemManager, Log), Systems (ChatStore, HttpServer, WebSocketServer, AgentSystem, LlmClient, McpClient, Tools/*), 
 Events (ChatEvents).
 - Агентная петля: LlmClient::Chat шлёт запрос к OpenAI-совместимому API со stream=true, парсит SSE, поддерживает reasoning_content (Ornith-1.5, DeepSeek-R1), выполняет tool_calls, повторяет до финального ответа.- UI: ванильный JS + CSS, общается с бэкендом через WebSocket, стриминг reasoning отдельным серым блоком.
-- Локальные тулы: get_time, read_file, write_file, list_dir — только внутри корня проекта, без выхода наружу.
+- Локальные тулы: get_time, read_file, write_file, list_dir, edit_file, delete_file — только внутри корня проекта, без выхода наружу.
 - MCP: SSE-транспорт, инструменты MCP автоматически подмешиваются к локальным (локальные приоритетнее при конфликте имён).
 
 Как работать:

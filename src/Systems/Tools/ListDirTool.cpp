@@ -16,7 +16,7 @@ std::string ListDirTool::getDescription() const {
            "С ИНСТРУКЦИЯМИ РАБОТЫ:\n"
            "1) ОБЯЗАТЕЛЬНО передай путь параметра path — имя папки относительно корня. "
            "Примеры вызова: {\"path\": \"web\"}, {\"path\": \"src\"}, {\"path\": \"src/Systems\"}. "
-           "Не передавай пустой объект {} — тогда вернётся корень проекта, а не нужная папка.\n"
+           "Путь ОБЯЗАТЕЛЕН — пустой объект {} = ОШИБКА (для просмотра корня отправляй path='.').\n"
            "2) Если путь ведёт выше корня (например \"..\"), вернётся ошибка.\n"
            "3) Формат ответа:\n"
            "   <путь>/\n"
@@ -32,8 +32,10 @@ nlohmann::json ListDirTool::getParameters() const {
     return {
         {"type", "object"},
         {"properties", {
-            {"path", {"type", "string"},
-                   {"description", "Путь к папке относительно корня проекта. Например: \"web\", \"src\" или \"src/Systems\"."}}
+            {"path", {
+                {"type", "string"},
+                {"description", "Путь к папке относительно корня проекта. Например: \"web\", \"src\" или \"src/Systems\"."}
+            }}
         }},
         {"required", nlohmann::json::array({"path"})}
     };
@@ -48,12 +50,13 @@ std::string ListDirTool::execute(const nlohmann::json& args) const {
         return "Error: arguments must be an object.";
     }
 
-    // --- Проверка 2: path опционален. Нет ключа / не строка / пусто —
-    //     молча работаем с корнем проекта. ---
-    std::string path = ".";
-    if (args.contains("path") && args.at("path").is_string()) {
-        std::string p = args.at("path").get<std::string>();
-        if (!p.empty()) path = p;
+    // --- Проверка 2: path ОБЯЗАТЕЛЕН. Корень — явно задаётся через path='.'. Пустой объект {} = ОШИБКА. ---
+    std::string path = "";
+    if (args.is_object() && args.contains("path") && args.at("path").is_string()) {
+        path = args.at("path").get<std::string>();
+    }
+    if (path.empty()) {
+        return "Error: path is required, use path='.' to list root";
     }
 
     const std::filesystem::path root = std::filesystem::current_path();
