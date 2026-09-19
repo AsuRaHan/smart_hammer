@@ -69,6 +69,34 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
     m_listToken = m_events->Subscribe<Events::ChatListChanged>(
         [this](const Events::ChatListChanged& ev) { OnChatListChanged(ev); });
 
+m_events->Subscribe<Events::ChatToolCall>(
+    [this](const Events::ChatToolCall& ev) {
+        nlohmann::json j = {
+            {"type", "tool_call"},
+            {"payload", {
+                {"chatId",    ev.chatId},
+                {"callId",    ev.callId},
+                {"name",      ev.name},
+                {"arguments", ev.arguments}
+            }}
+        };
+        Enqueue(ev.clientId, j.dump());
+    });
+
+m_events->Subscribe<Events::ChatToolResult>(
+    [this](const Events::ChatToolResult& ev) {
+        nlohmann::json j = {
+            {"type", "tool_result"},
+            {"payload", {
+                {"chatId", ev.chatId},
+                {"callId", ev.callId},
+                {"name",   ev.name},
+                {"result", ev.result}
+            }}
+        };
+        Enqueue(ev.clientId, j.dump());
+    });
+    
     // --- HTTP-сервер с WebSocket-эндпоинтом ---
     m_server.reset(new httplib::Server());
 
@@ -189,34 +217,6 @@ void WebSocketServer::RunClient(const std::string&  clientId,
 
         if (res == httplib::ws::ReadResult::Text) {
             OnClientMessage(clientId, msg);
-            // try {
-            //     auto j    = nlohmann::json::parse(msg);
-            //     auto type = j.value("type", std::string{});
-
-            //     if (type == "chat") {
-            //         std::string text = j.value("payload", nlohmann::json::object())
-            //                              .value("text", std::string{});
-            //         if (!text.empty()) {
-            //             Events::ChatMessage ev;
-            //             ev.clientId = clientId;
-            //             ev.text     = std::move(text);
-            //             m_events->Emit(std::move(ev));
-            //         }
-            //     } else if (type == "ping") {
-            //         // Мгновенный ответ pong из этого же потока — можно,
-            //         // sender не занят, а очередь под mutex.
-            //         nlohmann::json pong = {{"type", "pong"}, {"payload", {}}};
-            //         std::lock_guard lk(client->mtx);
-            //         client->outgoing.push(pong.dump());
-            //         client->cv.notify_one();
-            //     } else {
-            //         spdlog::debug("[WebSocketServer] {} unknown type '{}'",
-            //                       clientId, type);
-            //     }
-            // } catch (const std::exception& e) {
-            //     spdlog::warn("[WebSocketServer] {} bad message: {}",
-            //                  clientId, e.what());
-            // }
         }
         // Binary игнорируем.
     }
@@ -267,7 +267,12 @@ void WebSocketServer::Enqueue(const std::string& clientId, const std::string& te
 void WebSocketServer::OnClientMessage(const std::string& clientId, const std::string& raw)
 {
     try {
-        auto j    = nlohmann::json::parse(raw);
+        // auto j    = nlohmann::json::parse(raw);
+        auto j = nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
+        if (j.is_discarded()) {
+            spdlog::warn("[WebSocketServer] {} bad JSON, ignored", clientId);
+            return;
+        }//==>
         auto type = j.value("type", std::string{});
         auto payload = j.value("payload", nlohmann::json::object());
 
@@ -300,16 +305,24 @@ void WebSocketServer::OnChatDelta(const Events::ChatDelta& ev)
 {
     nlohmann::json j = {
         {"type", "assistant_delta"},
-        {"payload", {{"chatId", ev.chatId}, {"text", ev.text}}}
+        {"payload", {
+            {"chatId", ev.chatId},
+            {"text",   ev.text},
+            {"kind",   ev.kind == Events::DeltaKind::Reasoning ? "reasoning" : "content"}
+        }}
     };
-    Enqueue(ev.clientId, SafeDump(j));
+    Enqueue(ev.clientId, j.dump());
 }
 
 void WebSocketServer::OnChatResponse(const Events::ChatResponse& ev)
 {
     nlohmann::json j = {
         {"type", ev.isError ? "error" : "assistant"},
-        {"payload", {{"chatId", ev.chatId}, {"text", ev.text}}}
+        {"payload", {
+            {"chatId",    ev.chatId},
+            {"text",      ev.text},
+            {"reasoning", ev.reasoning}
+        }}
     };
     Enqueue(ev.clientId, j.dump());
 }

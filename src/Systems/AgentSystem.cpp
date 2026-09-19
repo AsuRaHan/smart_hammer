@@ -1,8 +1,7 @@
 #include "Systems/AgentSystem.h"
 #include "Events/ChatEvents.h"
-#include "Core/SystemManager.h"
-
 #include "Core/Config.h"
+#include "Core/SystemManager.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -24,7 +23,6 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
         return false;
     }
 
-
     m_llmEnabled   = ctx.config.Get<bool>("llm.enabled", false);
     m_baseUrl      = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
     m_apiKey       = ctx.config.Get<std::string>("llm.api_key", "");
@@ -35,10 +33,23 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     m_maxTokens    = ctx.config.Get<int>("llm.max_tokens", 2048);
     m_temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
 
+// после чтения конфига:
+const bool mcpEnabled = ctx.config.Get<bool>("mcp.enabled", false);
+const std::string mcpUrl = ctx.config.Get<std::string>("mcp.server_url", "");
+if (mcpEnabled && !mcpUrl.empty()) {
+    m_mcpClient = std::make_unique<McpClient>();
+    if (m_mcpClient->Connect(mcpUrl)) {
+        spdlog::info("[AgentSystem] MCP connected: {} tools", 
+                     m_mcpClient->GetTools().size());
+    } else {
+        spdlog::warn("[AgentSystem] MCP connection failed, continuing without tools");
+        m_mcpClient.reset();
+    }
+}
+
     m_subToken = m_events->Subscribe<Events::ChatMessage>(
         [this](const Events::ChatMessage& ev) { OnChatMessage(ev); });
 
-    // --- Worker ---
     m_worker = std::jthread([this](std::stop_token st) { WorkerLoop(st); });
 
     if (m_llmEnabled) {
@@ -53,14 +64,11 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
 
 void AgentSystem::Shutdown()
 {
-    // 1. Останавливаем worker — он может держать m_events.
     if (m_worker.joinable()) {
         m_worker.request_stop();
         m_tasksCv.notify_all();
         m_worker.join();
     }
-
-    // 2. Теперь безопасно отписаться.
     if (m_events && m_subToken) {
         m_events->Unsubscribe(m_subToken);
         m_subToken = 0;
@@ -99,13 +107,12 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     spdlog::info("[AgentSystem] <- client={} chat={} text='{}'",
                  ev.clientId, ev.chatId, ev.text);
 
-    // 1. Сохраняем сообщение пользователя и, если нужно, ставим заголовок.
     if (m_store) {
         m_store->AppendMessage(ev.chatId, "user", ev.text);
         m_store->AutoTitle(ev.chatId, ev.text);
     }
 
-    // 2. Сигнал «начал» — пустой дельта, клиент создаст живой пузырь.
+    // Сигнал «начал» — пустой delta, клиент создаст живой пузырь.
     if (m_events) {
         Events::ChatDelta start;
         start.clientId = ev.clientId;
@@ -113,277 +120,418 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         m_events->Emit(std::move(start));
     }
 
-    // 3. Забираем историю.
     std::vector<StoredMessage> history;
     if (m_store) {
         if (auto c = m_store->Get(ev.chatId)) history = c->messages;
     }
 
-    // 4. Запрос к LLM.
-    bool isError = false;
-    std::string reply;
+    ThinkResult result;
     if (!m_llmEnabled) {
-        reply = "Эхо от SHam: " + ev.text;
+        result.content = "Эхо от SHam: " + ev.text;
     } else {
-        reply = ThinkStreaming(ev, history, isError);
+        result = ThinkStreaming(ev, history);
     }
 
-    // 5. Сохраняем ответ (только успешный).
-    if (m_store && !isError && !reply.empty()) {
-        m_store->AppendMessage(ev.chatId, "assistant", reply);
+    if (m_store && !result.isError && !result.content.empty()) {
+        m_store->AppendMessage(ev.chatId, "assistant", result.content);
     }
 
-    // 6. Финальное событие + обновление списка чатов.
     Events::ChatResponse resp;
-    resp.clientId = ev.clientId;
-    resp.chatId   = ev.chatId;
-    resp.text     = std::move(reply);
-    resp.isError  = isError;
+    resp.clientId  = ev.clientId;
+    resp.chatId    = ev.chatId;
+    resp.text      = std::move(result.content);
+    resp.reasoning = std::move(result.reasoning);
+    resp.isError   = result.isError;
     if (m_events) {
         m_events->Emit(std::move(resp));
         m_events->Emit(Events::ChatListChanged{});
     }
 }
 
-std::string AgentSystem::ThinkStreaming(const Events::ChatMessage& ev,
-                                        const std::vector<StoredMessage>& history,
-                                        bool& isError)
+// AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
+//     const Events::ChatMessage& ev,
+//     const std::vector<StoredMessage>& history)
+// {
+//     ThinkResult out;
+
+//     // --- Разбираем base_url ---
+//     std::string scheme = "http";
+//     std::string host;
+//     std::string pathPrefix;
+//     int         port = 80;
+
+//     std::string url = m_baseUrl;
+//     if (auto p = url.find("://"); p != std::string::npos) {
+//         scheme = url.substr(0, p);
+//         url    = url.substr(p + 3);
+//     }
+//     if (auto s = url.find('/'); s != std::string::npos) {
+//         pathPrefix = url.substr(s);
+//         url        = url.substr(0, s);
+//     }
+//     if (auto c = url.find(':'); c != std::string::npos) {
+//         host = url.substr(0, c);
+//         try {
+//             port = std::stoi(url.substr(c + 1));
+//         } catch (...) {
+//             out.isError = true;
+//             out.content = "Некорректный llm.base_url: '" + m_baseUrl + "'";
+//             return out;
+//         }
+//     } else {
+//         host = url;
+//         port = (scheme == "https") ? 443 : 80;
+//     }
+
+//     if (host.empty()) {
+//         out.isError = true;
+//         out.content = "Пустой host в llm.base_url: '" + m_baseUrl + "'";
+//         return out;
+//     }
+
+//     httplib::Client cli(scheme + "://" + host + ":" + std::to_string(port));
+//     cli.set_connection_timeout(10, 0);
+//     cli.set_read_timeout(m_timeoutSec, 0);
+//     cli.set_write_timeout(30, 0);
+//     cli.set_follow_location(true);
+
+//     httplib::Headers headers;
+//     headers.emplace("Accept", "text/event-stream");
+//     if (!m_apiKey.empty()) {
+//         headers.emplace("Authorization", "Bearer " + m_apiKey);
+//     }
+
+//     nlohmann::json messages = nlohmann::json::array();
+//     if (!m_systemPrompt.empty()) {
+//         messages.push_back({{"role", "system"}, {"content", m_systemPrompt}});
+//     }
+//     for (const auto& m : history) {
+//         if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
+//         messages.push_back({{"role", m.role}, {"content", m.content}});
+//     }
+//     if (messages.empty() ||
+//         (messages.size() == 1 && messages[0].value("role", "") == "system"))
+//     {
+//         messages.push_back({{"role", "user"}, {"content", ev.text}});
+//     }
+
+//     nlohmann::json body = {
+//         {"model",       m_model},
+//         {"messages",    messages},
+//         {"max_tokens",  m_maxTokens},
+//         {"temperature", m_temperature},
+//         {"stream",      true}
+//     };
+
+//     const std::string endpoint = pathPrefix + "/v1/chat/completions";
+//     spdlog::debug("[AgentSystem] POST {}{} model='{}' messages={} stream=true",
+//                   m_baseUrl, endpoint, m_model, messages.size());
+
+//     std::string buffer;
+//     std::string fullContent;
+//     std::string fullReasoning;
+//     bool        aborted = false;
+
+//     auto emitDelta = [&](const std::string& chunk, Events::DeltaKind kind) {
+//         if (chunk.empty()) return;
+//         if (kind == Events::DeltaKind::Content) fullContent += chunk;
+//         else                                    fullReasoning += chunk;
+
+//         Events::ChatDelta d;
+//         d.clientId = ev.clientId;
+//         d.chatId   = ev.chatId;
+//         d.text     = chunk;
+//         d.kind     = kind;
+//         if (m_events) m_events->Emit(std::move(d));
+//     };
+
+//     auto receiver = [&](const char* data, std::size_t len) -> bool {
+//         if (m_worker.get_stop_token().stop_requested()) {
+//             aborted = true;
+//             return false;
+//         }
+
+//         buffer.append(data, len);
+
+//         std::size_t pos;
+//         while ((pos = buffer.find('\n')) != std::string::npos) {
+//             std::string line = buffer.substr(0, pos);
+//             buffer.erase(0, pos + 1);
+//             if (!line.empty() && line.back() == '\r') line.pop_back();
+//             if (line.empty()) continue;
+//             if (line.rfind("data:", 0) != 0) continue;
+
+//             std::string payload = line.substr(5);
+//             if (!payload.empty() && payload.front() == ' ') payload.erase(0, 1);
+//             if (payload == "[DONE]") return true;
+
+//             try {
+//                 auto j = nlohmann::json::parse(payload);
+//                 if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty())
+//                     continue;
+
+//                 const auto& choice = j["choices"][0];
+//                 if (!choice.contains("delta") || !choice["delta"].is_object()) continue;
+
+//                 const auto& delta = choice["delta"];
+
+//                 // 1. Обычный контент
+//                 if (delta.contains("content") && delta["content"].is_string()) {
+//                     std::string chunk = delta["content"].get<std::string>();
+//                     if (!chunk.empty()) emitDelta(chunk, Events::DeltaKind::Content);
+//                 }
+//                 // 2. Reasoning-контент (Ornith-1.5, DeepSeek-R1 и др.)
+//                 else if (delta.contains("reasoning_content")
+//                          && delta["reasoning_content"].is_string())
+//                 {
+//                     std::string chunk = delta["reasoning_content"].get<std::string>();
+//                     if (!chunk.empty()) emitDelta(chunk, Events::DeltaKind::Reasoning);
+//                 }
+//                 // 3. Альтернативное имя поля
+//                 else if (delta.contains("reasoning") && delta["reasoning"].is_string()) {
+//                     std::string chunk = delta["reasoning"].get<std::string>();
+//                     if (!chunk.empty()) emitDelta(chunk, Events::DeltaKind::Reasoning);
+//                 }
+//             } catch (const std::exception& e) {
+//                 spdlog::debug("[AgentSystem] SSE chunk parse skip: {} | '{}'",
+//                               e.what(), payload.substr(0, 200));
+//             }
+//         }
+//         return true;
+//     };
+
+//     auto res = cli.Post(endpoint, headers, body.dump(), "application/json", receiver);
+
+//     if (!res) {
+//         out.isError = true;
+//         out.content = std::string("Не удалось связаться с моделью (")
+//                     + httplib::to_string(res.error())
+//                     + "). Проверьте llm.base_url и доступность сервера модели.";
+//         return out;
+//     }
+//     if (res->status != 200) {
+//         out.isError = true;
+//         std::string body = res->body;
+//         if (body.size() > 500) body = body.substr(0, 500) + "…";
+//         out.content = "Модель вернула HTTP " + std::to_string(res->status)
+//                     + ": " + body;
+//         return out;
+//     }
+//     if (aborted) {
+//         out.content = fullContent;
+//         out.reasoning = fullReasoning;
+//         return out;
+//     }
+//     if (fullContent.empty()) {
+//         spdlog::warn("[AgentSystem] Empty stream. body len={}", res->body.size());
+//         out.content = "(модель не прислала ответа)";
+//         out.reasoning = fullReasoning;
+//         return out;
+//     }
+
+//     out.content = fullContent;
+//     out.reasoning = fullReasoning;
+//     return out;
+// }
+AgentSystem::ThinkResult AgentSystem::ThinkStreaming(
+    const Events::ChatMessage& ev,
+    const std::vector<StoredMessage>& history)
 {
-    isError = false;
+    ThinkResult out;
 
-    // ============================================================
-    // 1. Разбираем base_url на scheme / host / port / pathPrefix
-    // ============================================================
-    std::string scheme = "http";
-    std::string host;
-    std::string pathPrefix;
-    int         port = 80;
-
+    // --- Разбор base_url ---
+    std::string scheme = "http", host, pathPrefix;
+    int port = 80;
     std::string url = m_baseUrl;
-
     if (auto p = url.find("://"); p != std::string::npos) {
-        scheme = url.substr(0, p);
-        url    = url.substr(p + 3);
+        scheme = url.substr(0, p); url = url.substr(p + 3);
     }
     if (auto s = url.find('/'); s != std::string::npos) {
-        pathPrefix = url.substr(s);       // например "/v1" или "/api"
-        url        = url.substr(0, s);
+        pathPrefix = url.substr(s); url = url.substr(0, s);
     }
     if (auto c = url.find(':'); c != std::string::npos) {
         host = url.substr(0, c);
-        try {
-            port = std::stoi(url.substr(c + 1));
-        } catch (...) {
-            isError = true;
-            return "Некорректный llm.base_url: '" + m_baseUrl + "'";
-        }
+        try { port = std::stoi(url.substr(c + 1)); }
+        catch (...) { out.isError = true; out.content = "Некорректный llm.base_url"; return out; }
     } else {
-        host = url;
-        port = (scheme == "https") ? 443 : 80;
+        host = url; port = (scheme == "https") ? 443 : 80;
     }
 
-    if (host.empty()) {
-        isError = true;
-        return "Пустой host в llm.base_url: '" + m_baseUrl + "'";
-    }
-
-    // ============================================================
-    // 2. HTTP-клиент и таймауты
-    // ============================================================
     httplib::Client cli(scheme + "://" + host + ":" + std::to_string(port));
-    cli.set_connection_timeout(10, 0);          // 10 сек на TCP-коннект
-    cli.set_read_timeout(m_timeoutSec, 0);      // ответ модели — до m_timeoutSec
+    cli.set_connection_timeout(10, 0);
+    cli.set_read_timeout(m_timeoutSec, 0);
     cli.set_write_timeout(30, 0);
-    cli.set_follow_location(true);
 
-    // Для HTTPS: если OpenSSL не включён в сборке cpp-httplib,
-    // запрос упадёт — предупредим об этом в логе.
-    if (scheme == "https") {
-        spdlog::debug("[AgentSystem] HTTPS scheme — требуется OpenSSL support в cpp-httplib");
-    }
-
-    // ============================================================
-    // 3. Заголовки
-    // ============================================================
     httplib::Headers headers;
-    headers.emplace("Accept", "text/event-stream");
-    if (!m_apiKey.empty()) {
-        headers.emplace("Authorization", "Bearer " + m_apiKey);
-    }
+    headers.emplace("Content-Type", "application/json");
+    if (!m_apiKey.empty()) headers.emplace("Authorization", "Bearer " + m_apiKey);
 
-    // ============================================================
-    // 4. Тело запроса: system + вся история диалога
-    // ============================================================
+    // --- Начальная история ---
     nlohmann::json messages = nlohmann::json::array();
+    if (!m_systemPrompt.empty())
+        messages.push_back({{"role", "system"}, {"content", m_systemPrompt}});
 
-    // 4.1. Системный промпт (если задан).
-    if (!m_systemPrompt.empty()) {
-        messages.push_back({
-            {"role",    "system"},
-            {"content", m_systemPrompt}
-        });
-    }
-
-    // 4.2. История чата.
-    //      history уже содержит и последнее сообщение пользователя —
-    //      ChatStore::AppendMessage("user", ...) был вызван до нас в HandleTask.
-    //      Поэтому вручную добавлять ev.text НЕ нужно.
     for (const auto& m : history) {
-        // Защита от странных ролей (вдруг в файле что-то не то).
-        if (m.role != "user" && m.role != "assistant" && m.role != "system") {
-            continue;
-        }
-        messages.push_back({
-            {"role",    m.role},
-            {"content", m.content}
-        });
+        if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
+        messages.push_back({{"role", m.role}, {"content", m.content}});
     }
-
-    // 4.3. Страховка: если по какой-то причине истории нет —
-    //      хотя бы текущее сообщение не потеряем.
     if (messages.empty() ||
         (messages.size() == 1 && messages[0].value("role", "") == "system"))
     {
-        messages.push_back({
-            {"role",    "user"},
-            {"content", ev.text}
-        });
+        messages.push_back({{"role", "user"}, {"content", ev.text}});
     }
 
-    nlohmann::json body = {
-        {"model",       m_model},
-        {"messages",    messages},
-        {"max_tokens",  m_maxTokens},
-        {"temperature", m_temperature},
-        {"stream",      true}
-    };
+    // --- Инструменты из MCP (если подключены) ---
+    nlohmann::json tools_array = nlohmann::json::array();
+    if (m_mcpClient) {
+        for (const auto& tool : m_mcpClient->GetTools()) {
+            tools_array.push_back({
+                {"type", "function"},
+                {"function", {
+                    {"name",        tool.name},
+                    {"description", tool.description},
+                    {"parameters",  tool.input_schema}
+                }}
+            });
+        }
+    }
 
     const std::string endpoint = pathPrefix + "/v1/chat/completions";
-    spdlog::debug("[AgentSystem] POST {}{} model='{}' messages={} stream=true",
-                  m_baseUrl, endpoint, m_model, messages.size());
 
-    // ============================================================
-    // 5. Буфер для парсинга SSE
-    // ============================================================
-    std::string buffer;      // накопитель сетевых чанков
-    std::string fullText;    // всё, что собрали из дельт
-    bool        aborted = false;
+    // --- Цикл вызова инструментов ---
+    constexpr int kMaxIterations = 10;
+    std::string finalContent;
+    std::string finalReasoning;
 
-    auto emitDelta = [&](const std::string& chunk) {
-        if (chunk.empty()) return;
-        fullText += chunk;
+    for (int iter = 0; iter < kMaxIterations; ++iter) {
+        nlohmann::json body = {
+            {"model",       m_model},
+            {"messages",    messages},
+            {"temperature", m_temperature},
+            {"max_tokens",  m_maxTokens},
+            {"stream",      false}   // без стриминга — так проще с tool_calls
+        };
+        if (!tools_array.empty()) body["tools"] = tools_array;
 
-        Events::ChatDelta d;
-        d.clientId = ev.clientId;
-        d.chatId   = ev.chatId;
-        d.text     = chunk;
-        if (m_events) m_events->Emit(std::move(d));
-    };
+        spdlog::debug("[AgentSystem] Iter {}: POST {} (messages={}, tools={})",
+                      iter, endpoint, messages.size(), tools_array.size());
 
-    // ============================================================
-    // 6. ContentReceiver — вызывается httplib на каждый сетевой чанк
-    // ============================================================
-    auto receiver = [&](const char* data, std::size_t len) -> bool {
-        // Если основной поток просит остановки — прерываем стрим.
-        if (m_worker.get_stop_token().stop_requested()) {
-            aborted = true;
-            return false;
+        auto res = cli.Post(endpoint, headers, body.dump(), "application/json");
+        if (!res) {
+            out.isError = true;
+            out.content = std::string("Ошибка связи с моделью: ")
+                        + httplib::to_string(res.error());
+            return out;
+        }
+        if (res->status != 200) {
+            out.isError = true;
+            out.content = "Модель вернула HTTP " + std::to_string(res->status)
+                        + ": " + res->body.substr(0, 300);
+            return out;
         }
 
-        buffer.append(data, len);
-
-        // SSE-строки разделены \n, поля вида "data: {...}".
-        std::size_t pos;
-        while ((pos = buffer.find('\n')) != std::string::npos) {
-            std::string line = buffer.substr(0, pos);
-            buffer.erase(0, pos + 1);
-
-            // Отрезаем \r (Windows-серверы).
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-
-            // Пустые строки — разделители событий, пропускаем.
-            if (line.empty()) continue;
-
-            // Нас интересуют только строки "data: ..."
-            if (line.rfind("data:", 0) != 0) {
-                // Прочие поля (event:, id:, retry:) — пока игнорируем.
-                continue;
-            }
-
-            std::string payload = line.substr(5);
-            if (!payload.empty() && payload.front() == ' ') payload.erase(0, 1);
-
-            // Конец стрима.
-            if (payload == "[DONE]") {
-                return true;
-            }
-
-            try {
-                auto j = nlohmann::json::parse(payload);
-
-                if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) {
-                    continue;
-                }
-                const auto& choice = j["choices"][0];
-
-                // OpenAI-совместимый формат: choices[0].delta.content
-                if (choice.contains("delta") && choice["delta"].is_object()) {
-                    const auto& delta = choice["delta"];
-                    if (delta.contains("content") && delta["content"].is_string()) {
-                        std::string chunk = delta["content"].get<std::string>();
-                        emitDelta(chunk);
-                    }
-                    // role:"assistant" в первом чанке — просто сигнал, пропускаем.
-                }
-
-                // Некоторые серверы дублируют финальный текст в finish_reason,
-                // иногда с choices[0].message.content — не наш случай при stream=true.
-
-            } catch (const std::exception& e) {
-                // Не роняем стрим из-за одного плохого чанка.
-                spdlog::debug("[AgentSystem] SSE chunk parse skip: {} | '{}'",
-                              e.what(), payload.substr(0, 200));
-            }
+        nlohmann::json j;
+        try { j = nlohmann::json::parse(res->body); }
+        catch (const std::exception& e) {
+            out.isError = true;
+            out.content = std::string("Ошибка разбора ответа: ") + e.what();
+            return out;
         }
-        return true;
-    };
 
-    // ============================================================
-    // 7. Отправка запроса
-    // ============================================================
-    auto res = cli.Post(endpoint, headers, body.dump(), "application/json", receiver);
+        if (!j.contains("choices") || j["choices"].empty()) {
+            out.isError = true;
+            out.content = "Пустой ответ от модели";
+            return out;
+        }
+        auto& message = j["choices"][0]["message"];
 
-    if (!res) {
-        isError = true;
-        const auto err = res.error();
-        spdlog::error("[AgentSystem] LLM request failed: {} ({})",
-                      httplib::to_string(err), static_cast<int>(err));
-        return std::string("Не удалось связаться с моделью (")
-             + httplib::to_string(err)
-             + "). Проверьте llm.base_url и доступность сервера модели.";
+        // --- Есть вызовы инструментов? ---
+        if (message.contains("tool_calls") && message["tool_calls"].is_array()
+            && !message["tool_calls"].empty())
+        {
+            // 1. Кладём ответ модели в историю (обязательно! там tool_calls)
+            messages.push_back(message);
+
+            // 2. Выполняем каждый вызов
+            for (auto& tc : message["tool_calls"]) {
+                std::string callId   = tc.value("id", "");
+                std::string name     = tc["function"].value("name", "");
+                std::string argsStr  = tc["function"].value("arguments", "{}");
+
+                spdlog::info("[AgentSystem] Tool call: {} ({})", name, argsStr);
+
+                // Событие в UI
+                Events::ChatToolCall evCall;
+                evCall.clientId  = ev.clientId;
+                evCall.chatId    = ev.chatId;
+                evCall.callId    = callId;
+                evCall.name      = name;
+                evCall.arguments = argsStr;
+                if (m_events) m_events->Emit(std::move(evCall));
+
+                // Сам вызов
+                std::string resultStr;
+                if (m_mcpClient) {
+                    nlohmann::json argsJson;
+                    try { argsJson = nlohmann::json::parse(argsStr); }
+                    catch (...) { argsJson = nlohmann::json::object(); }
+                    resultStr = m_mcpClient->CallTool(name, argsJson);
+                } else {
+                    resultStr = "Error: MCP client not connected";
+                }
+
+                // Событие с результатом
+                Events::ChatToolResult evRes;
+                evRes.clientId = ev.clientId;
+                evRes.chatId   = ev.chatId;
+                evRes.callId   = callId;
+                evRes.name     = name;
+                evRes.result   = resultStr;
+                if (m_events) m_events->Emit(std::move(evRes));
+
+                // 3. Результат в историю с ролью "tool"
+                messages.push_back({
+                    {"role",         "tool"},
+                    {"tool_call_id", callId},
+                    {"content",      resultStr}
+                });
+            }
+
+            // Крутим цикл ещё раз — отправим результаты модели
+            continue;
+        }
+
+        // --- Нет вызовов — финальный ответ ---
+        finalContent   = message.value("content", "");
+        finalReasoning = message.value("reasoning_content",
+                          message.value("reasoning", ""));
+
+        // Эмитим как одну большую дельту, чтобы UI ожил
+        if (!finalContent.empty()) {
+            Events::ChatDelta d;
+            d.clientId = ev.clientId;
+            d.chatId   = ev.chatId;
+            d.text     = finalContent;
+            d.kind     = Events::DeltaKind::Content;
+            if (m_events) m_events->Emit(std::move(d));
+        }
+        if (!finalReasoning.empty()) {
+            Events::ChatDelta d;
+            d.clientId = ev.clientId;
+            d.chatId   = ev.chatId;
+            d.text     = finalReasoning;
+            d.kind     = Events::DeltaKind::Reasoning;
+            if (m_events) m_events->Emit(std::move(d));
+        }
+
+        out.content   = finalContent;
+        out.reasoning = finalReasoning;
+        return out;
     }
 
-    if (res->status != 200) {
-        isError = true;
-        spdlog::error("[AgentSystem] LLM HTTP {}: {}", res->status, res->body);
-        std::string body = res->body;
-        if (body.size() > 500) body = body.substr(0, 500) + "…";
-        return "Модель вернула HTTP " + std::to_string(res->status)
-             + ": " + body;
-    }
-
-    // Прервано пользователем/шатдауном — не считаем это ошибкой.
-    if (aborted) {
-        spdlog::info("[AgentSystem] Streaming aborted by request");
-        return fullText;
-    }
-
-    if (fullText.empty()) {
-        spdlog::warn("[AgentSystem] Model returned empty stream");
-        return "(модель не прислала ответа)";
-    }
-
-    spdlog::debug("[AgentSystem] Stream done. chars={}", fullText.size());
-    return fullText;
+    out.isError = true;
+    out.content = "Превышен лимит вызовов инструментов (10 итераций)";
+    return out;
 }
+
 } // namespace SHam::Systems

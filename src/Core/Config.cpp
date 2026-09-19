@@ -25,6 +25,10 @@ void Config::ApplyDefaults()
             {"tick_hz",      60},
             {"max_frame_ms", 250}
         }},
+        {"mcp", {
+            {"enabled",    true},
+            {"server_url", "http://localhost:5050/sse"}   // URL твоего MCP-сервера
+        }},
         {"storage", {
             {"chats_dir", "data/chats"}
         }},

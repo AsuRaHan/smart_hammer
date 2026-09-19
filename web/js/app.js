@@ -26,6 +26,7 @@ const state = {
     activeChatId: null,
     activeMessages: [],
     streamingMsg: null,
+    streamingReasoningEl: null,
     ws: null,
     reconnectDelay: 1000,
     reconnectTimer: null,
@@ -165,9 +166,30 @@ function appendMessage({ role, text }) {
     return el;
 }
 
+function appendReasoningBlock() {
+    const inner = ensureInner();
+    const el = document.createElement('div');
+    el.className = 'msg msg--reasoning';
+    el.innerHTML = `
+        <div class="msg__avatar">R</div>
+        <div class="msg__body">
+            <div class="msg__head">
+                <span class="msg__author">Размышления</span>
+                <span class="msg__time"></span>
+            </div>
+            <div class="reasoning__text"></div>
+        </div>
+    `;
+    el.querySelector('.msg__time').textContent = nowTime();
+    inner.appendChild(el);
+    scrollToBottom();
+    return el;
+}
+
 function renderMessages(messages) {
     messagesEl.innerHTML = '';
     state.streamingMsg = null;
+    state.streamingReasoningEl = null;
     if (!messages || messages.length === 0) { showWelcome(); return; }
     ensureInner();
     for (const m of messages) {
@@ -266,44 +288,134 @@ function handleServerMessage(raw) {
             renderMessages(state.activeMessages);
             break;
 
-        case 'assistant_delta': {
-            if (payload?.chatId !== state.activeChatId) break;
-            if (!state.streamingMsg) {
-                state.streamingMsg = appendMessage({ role: 'assistant', text: '' });
-                state.streamingMsg.classList.add('streaming');
-            }
-            const chunk = payload?.text ?? '';
-            if (chunk) {
-                state.streamingMsg.querySelector('.msg__text').textContent += chunk;
-            }
-            scrollToBottom();
-            break;
+case 'tool_call': {
+    if (payload?.chatId !== state.activeChatId) break;
+    appendToolCallBlock(payload.name, payload.arguments);
+    break;
+}
+case 'tool_result': {
+    if (payload?.chatId !== state.activeChatId) break;
+    appendToolResultBlock(payload.name, payload.result);
+    break;
+}
+
+case 'assistant_delta': {
+    if (payload?.chatId !== state.activeChatId) break;
+    const kind  = payload?.kind || 'content';
+    const chunk = payload?.text ?? '';
+
+    if (kind === 'reasoning') {
+        if (!state.streamingReasoningEl) {
+            state.streamingReasoningEl = appendReasoningBlock();
         }
-        case 'assistant':
-        case 'chat': {
-            if (payload?.chatId && payload.chatId !== state.activeChatId) break;
-            const text = payload?.text ?? '';
-            if (state.streamingMsg) {
-                state.streamingMsg.classList.remove('streaming');
-                if (text) state.streamingMsg.querySelector('.msg__text').textContent = text;
-                state.streamingMsg = null;
-            } else if (text) {
-                appendMessage({ role: 'assistant', text });
-            }
-            state.activeMessages.push({ role: 'assistant', content: text });
-            break;
+        if (chunk) {
+            state.streamingReasoningEl.querySelector('.reasoning__text').textContent += chunk;
         }
-        case 'error': {
-            if (state.streamingMsg) { state.streamingMsg.remove(); state.streamingMsg = null; }
-            appendMessage({ role: 'error', text: payload?.message ?? payload?.text ?? 'Ошибка сервера' });
-            break;
+    } else {
+        if (!state.streamingMsg) {
+            state.streamingMsg = appendMessage({ role: 'assistant', text: '' });
+            state.streamingMsg.classList.add('streaming');
         }
+        if (chunk) {
+            state.streamingMsg.querySelector('.msg__text').textContent += chunk;
+        }
+    }
+    scrollToBottom();
+    break;
+}
+
+case 'assistant':
+case 'chat': {
+    if (payload?.chatId && payload.chatId !== state.activeChatId) break;
+    const text      = payload?.text ?? '';
+    const reasoning = payload?.reasoning ?? '';
+
+    if (state.streamingReasoningEl) {
+        state.streamingReasoningEl.classList.remove('streaming');
+        state.streamingReasoningEl = null;
+    }
+
+    if (state.streamingMsg) {
+        state.streamingMsg.classList.remove('streaming');
+        if (text) state.streamingMsg.querySelector('.msg__text').textContent = text;
+        state.streamingMsg = null;
+    } else if (text) {
+        appendMessage({ role: 'assistant', text });
+    }
+
+    state.activeMessages.push({ role: 'assistant', content: text, reasoning });
+    break;
+}
+case 'error': {
+    if (state.streamingReasoningEl) {
+        state.streamingReasoningEl.remove();
+        state.streamingReasoningEl = null;
+    }
+    if (state.streamingMsg) {
+        state.streamingMsg.remove();
+        state.streamingMsg = null;
+    }
+    appendMessage({
+        role: 'error',
+        text: payload?.message ?? payload?.text ?? 'Ошибка сервера'
+    });
+    break;
+}
         case 'status':
             console.log('[status]', payload);
             break;
         default:
             console.log('[ws] unhandled:', msg);
     }
+}
+
+function appendToolCallBlock(name, args) {
+    const w = messagesEl.querySelector('.welcome');
+    if (w) w.remove();
+
+    const inner = ensureInner();
+    const el = document.createElement('div');
+    el.className = 'msg msg--tool-call';
+    el.innerHTML = `
+        <div class="msg__avatar">🛠</div>
+        <div class="msg__body">
+            <div class="msg__head">
+                <span class="msg__author">Вызов инструмента</span>
+                <span class="msg__time"></span>
+            </div>
+            <div class="tool__name"></div>
+            <pre class="tool__args"></pre>
+        </div>
+    `;
+    el.querySelector('.msg__time').textContent = nowTime();
+    el.querySelector('.tool__name').textContent = name;
+    el.querySelector('.tool__args').textContent = args;
+    inner.appendChild(el);
+    scrollToBottom();
+    return el;
+}
+
+function appendToolResultBlock(name, result) {
+    const inner = ensureInner();
+    const el = document.createElement('div');
+    el.className = 'msg msg--tool-result';
+    el.innerHTML = `
+        <div class="msg__avatar">📥</div>
+        <div class="msg__body">
+            <div class="msg__head">
+                <span class="msg__author">Результат</span>
+                <span class="msg__time"></span>
+            </div>
+            <div class="tool__name"></div>
+            <pre class="tool__result"></pre>
+        </div>
+    `;
+    el.querySelector('.msg__time').textContent = nowTime();
+    el.querySelector('.tool__name').textContent = name;
+    el.querySelector('.tool__result').textContent = result;
+    inner.appendChild(el);
+    scrollToBottom();
+    return el;
 }
 
 // ---------- WS ----------

@@ -384,3 +384,62 @@ button { font: inherit; color: inherit; cursor: pointer; }
     0%, 100% { opacity: 1; }
     50%      { opacity: 0; }
 }
+
+/* Reasoning-блок */
+.msg--reasoning .msg__avatar {
+    background: #2e3440;
+    color: #a0a8b8;
+    font-size: 11px;
+}
+.msg--reasoning .msg__author {
+    color: var(--muted);
+    font-weight: 500;
+}
+.msg--reasoning .reasoning__text {
+    color: var(--muted);
+    font-style: italic;
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    border-left: 2px solid var(--border-2);
+    padding-left: 10px;
+    margin-top: 4px;
+}
+.msg--reasoning.streaming .reasoning__text::after {
+    content: '▊';
+    margin-left: 2px;
+    color: var(--muted-2);
+    animation: blink 1s steps(2, start) infinite;
+}
+
+.msg--tool-call .msg__avatar,
+.msg--tool-result .msg__avatar {
+    background: #2a2f3a;
+    color: #9aa4b8;
+    font-size: 14px;
+}
+.msg--tool-call .msg__author { color: #7c9dd8; font-weight: 600; }
+.msg--tool-result .msg__author { color: #7ec8a3; font-weight: 600; }
+
+.tool__name {
+    font-family: monospace;
+    font-size: 13px;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+.tool__args,
+.tool__result {
+    background: #161a21;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    max-height: 240px;
+    overflow: auto;
+    margin: 0;
+}
