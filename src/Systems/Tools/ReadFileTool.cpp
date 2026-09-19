@@ -1,8 +1,10 @@
 #include "Systems/Tools/ReadFileTool.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -27,7 +29,22 @@ nlohmann::json ReadFileTool::getParameters() const {
 
 std::string ReadFileTool::execute(const nlohmann::json& args) const {
     std::string path = args.value("path", "");
-    if (path.empty()) return "Error: empty path";
+    if (path.empty()) {
+        // пустой path = показать файлы корня проекта, чтобы модель поняла, что читать.
+        // иначе tool-loop: пустой path -> "Error: empty path" -> зацикливание.
+        const std::filesystem::path root = std::filesystem::current_path();
+        std::error_code ec;
+        std::vector<std::string> files;
+        for (auto& e : std::filesystem::directory_iterator(root, ec)) {
+            if (ec) break;
+            if (e.is_regular_file()) files.push_back(e.path().filename().string());
+        }
+        std::sort(files.begin(), files.end());
+        if (files.empty()) return "Error: no files in " + root.string();
+        std::string out = root.string() + "\n";
+        for (auto& n : files) out += "  " + n + "\n";
+        return out;
+    }
 
     const std::filesystem::path root = std::filesystem::current_path();
     std::error_code ec;

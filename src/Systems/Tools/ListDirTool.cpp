@@ -27,7 +27,7 @@ nlohmann::json ListDirTool::getParameters() const {
 
 std::string ListDirTool::execute(const nlohmann::json& args) const {
     std::string path = args.value("path", "");
-    if (path.empty()) return "Error: empty path";
+    if (path.empty()) path = ".";   // по умолчанию — корень проекта
 
     const std::filesystem::path root = std::filesystem::current_path();
     std::error_code ec;

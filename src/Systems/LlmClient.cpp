@@ -232,7 +232,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
     std::string finalReasoning;
 
     try {
-        for (int iter = 0; iter < kMaxIterations; ++iter) {
+        for (int iter = 0; iter < m_cfg.max_tool_iterations; ++iter) {
             std::string buffer;
             std::string iterContent;
             std::string iterReasoning;
@@ -253,13 +253,23 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             };
 
             auto receiver = [&](const char* data, std::size_t len) -> bool {
+                // return false ONLY on an explicit stop (Shutdown). Any other false
+                // would make httplib bail out with Error::Canceled mid-stream.
                 if (m_stop.stop_requested()) { aborted = true; return false; }
                 buffer.append(data, len);
                 bool done = false;
                 // buffer передаём по rvalue-ссылке, но move НЕ делаем: объект
                 // переиспользуется между чанками, а ConsumeSse редактирует его на месте.
                 ConsumeSse(buffer, acc, emitDelta, done);
-                return done;
+                // NOTE: always keep reading here. In cpp-httplib a ContentReceiver
+                // returning false means "abort the request", which the library turns
+                // into error = Canceled ("Connection handling canceled"). Old code
+                // returned `done`, which is true only on a [DONE] marker; OpenAI-style
+                // and most local LLMs (e.g. 'ani' on 8080) send no [DONE] and just
+                // close the connection -> the receiver returned false on the FIRST
+                // content chunk and the agent never answered. `done` is still computed
+                // by ConsumeSse; we simply no longer tie the return value to it.
+                return true;
             };
 
             nlohmann::json body = {

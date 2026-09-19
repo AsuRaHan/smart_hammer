@@ -33,7 +33,8 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     m_llmConfig.timeout_sec  = ctx.config.Get<int>("llm.timeout_sec", 120);
     m_llmConfig.max_tokens   = ctx.config.Get<int>("llm.max_tokens", 2048);
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
-
+    m_llmConfig.max_tool_iterations =
+        ctx.config.Get<int>("llm.max_tool_iterations", 1000);
     // --- Локальные тулы (по одному классу на файл).
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный

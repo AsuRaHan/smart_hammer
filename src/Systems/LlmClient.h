@@ -25,6 +25,7 @@ struct LlmConfig {
     int          timeout_sec  = 120;
     int          max_tokens   = 2048;
     double       temperature  = 0.7;
+    int          max_tool_iterations = 30;
 };
 
 // Клиент-обёртка над чат-моделью: SSE-стрим, парсинг чанков, цикл вызова инструментов.
@@ -96,7 +97,7 @@ private:
     ToolCallHandler             m_onToolCall   = nullptr;
     ToolResultHandler           m_onToolResult = nullptr;
     std::stop_token            m_stop;
-    static constexpr int       kMaxIterations = 10;
+    static constexpr int       kMaxIterations = 1000;
 
     bool ParseBaseUrl(const std::string& url, std::string& scheme, std::string& host,
                              int& port, std::string& pathPrefix) const;

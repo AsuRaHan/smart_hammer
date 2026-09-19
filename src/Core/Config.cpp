@@ -40,6 +40,7 @@ void Config::ApplyDefaults()
             {"timeout_sec",   120},
             {"max_tokens",    2048},
             {"temperature",   0.7},
+            {"max_tool_iterations", 1000},
             {"system_prompt", "Ты — SHam, полезный AI-ассистент. Отвечай кратко и по делу."}
         }},
         {"ws", {

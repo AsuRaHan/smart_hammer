@@ -118,11 +118,11 @@ void Application::Tick(double dt)
 
 void Application::Render()
 {
-    if (m_frameCount % 6000 == 0) {
-        const auto uptime = std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - m_startTime).count();
-        spdlog::info("[Core] frame {}  uptime {:.2f} s", m_frameCount, uptime);
-    }
+    // if (m_frameCount % 6000 == 0) {
+    //     const auto uptime = std::chrono::duration<double>(
+    //         std::chrono::steady_clock::now() - m_startTime).count();
+    //     spdlog::info("[Core] frame {}  uptime {:.2f} s", m_frameCount, uptime);
+    // }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
