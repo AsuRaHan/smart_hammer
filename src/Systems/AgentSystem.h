@@ -4,10 +4,12 @@
 #include "Core/EventBus.h"
 #include "Events/ChatEvents.h"
 #include "Systems/ChatStore.h"
+#include "Systems/LlmClient.h"
 #include "Systems/McpClient.h"
-#include "Systems/ToolRegistry.h"
+#include "Systems/Tools/ITool.h"
 
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -16,6 +18,9 @@
 
 namespace SHam::Systems {
 
+// Координатор чата: подписка на сообщения, очередь задач, воркер, хранилище.
+// Логика модели (стрим + tool calls) вынесена в LlmClient, а сами тулы — в
+// отдельные файлы по src/Systems/Tools/. AgentSystem теперь очень тонкий слой.
 class AgentSystem final : public Core::System {
 public:
     AgentSystem() = default;
@@ -30,44 +35,34 @@ public:
     void Shutdown() override;
 
 private:
-    struct ThinkResult {
-        std::string content;
-        std::string reasoning;
-        bool        isError = false;
-    };
-
     void OnChatMessage(const Events::ChatMessage& ev);
     void WorkerLoop(std::stop_token st);
     void HandleTask(const Events::ChatMessage& ev);
-
-    ThinkResult ThinkStreaming(const Events::ChatMessage& ev,
-                               const std::vector<StoredMessage>& history);
-
-    // Выполняет один вызов инструмента: эмитит UI-события (tool_call/tool_result),
-    // выбирает реализацию — локальную (приоритет) или MCP — и возвращает результат.
-    std::string RunToolCall(const Events::ChatMessage& ev,
-                            const std::string&        callId,
-                            const std::string&        name,
-                            const std::string&        arguments);
 
     Core::EventBus*       m_events   = nullptr;
     Core::EventBus::Token m_subToken = 0;
     ChatStore*            m_store    = nullptr;
 
+    // Настройки LLM (из конфига).
+    LlmConfig             m_llmConfig;
+
+    // Локальные тулы — каждый в отдельном классе. Собраны здесь как член
+    // класса (а не как локальная переменная): на MSVC 14.44 (VS Build Tools
+    // 2022) локальное "std::vector<std::unique_ptr<ITool>>" в теле функции
+    // ломает сборку через сломанный vector(initializer_list). Член движется в
+    // LlmClient (ownership transfer) — после него m_localTools пуст.
+    std::vector<std::shared_ptr<ITool>> m_localTools;
+
+    // Клиент-обёртка над чат-моделью + MCP (если включён).
+    std::unique_ptr<LlmClient>   m_llmClient;
+    std::unique_ptr<McpClient>   m_mcpClient;
+
+    std::stop_source m_stopSource;
+
     std::jthread                    m_worker;
     std::mutex                      m_tasksMtx;
     std::condition_variable         m_tasksCv;
     std::queue<Events::ChatMessage> m_tasks;
-    std::unique_ptr<McpClient>      m_mcpClient;
-    ToolRegistry                    m_tools;
-    bool        m_llmEnabled   = false;
-    std::string m_baseUrl;
-    std::string m_apiKey;
-    std::string m_model;
-    std::string m_systemPrompt;
-    int         m_timeoutSec   = 120;
-    int         m_maxTokens    = 2048;
-    double      m_temperature  = 0.7;
 };
 
 } // namespace SHam::Systems

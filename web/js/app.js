@@ -186,6 +186,60 @@ function appendReasoningBlock() {
     return el;
 }
 
+function renderMarkdown(text) {
+    if (!text) return '';
+
+    let markdownHtml;
+    try {
+        // Используем библиотеку marked для генерации HTML
+        markdownHtml = marked.parse(text);
+    } catch (parseError) {
+        // marked упал на каком-то символе (таблица, code fence, спецсимволы и т.д.).
+        // Без try/catch это ломало ВЕСЬ рендер сообщения (uncaught exception).
+        // Теперь: показываем "сырой" текст (без markdown), но безопасно экранируем HTML,
+        // и докладываем пользователю причину через баннер.
+        const errText = (parseError?.message || parseError || 'markdown').toString();
+        console.error('[renderMarkdown] marked.parse() упал:', errText);
+        markdownHtml = parseErrorBanner(errText) + escapeHTML(text);
+    }
+
+    const rawHtml = escapeHTML(text); // Сырой (неотформатированный) текст
+
+    // ДВЕ КОЛОНКИ: слева — отформатированный markdown, справа — сырой текст.
+    // Так пользователь всегда видит и то, и другое (на мобильных — друг под другом).
+    const wrapper = document.createElement('div');
+    wrapper.className = 'flex flex-col md:flex-row gap-3 w-full';
+    wrapper.innerHTML = `
+        <div class="flex-grow min-w-0 markdown-col">${markdownHtml}</div>
+        
+    `;
+
+    // Добавляем красивую обертку с кнопкой «Копировать» для блоков кода <pre>
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = wrapper.innerHTML;
+
+    const preBlocks = tempDiv.querySelectorAll('pre');
+    preBlocks.forEach((pre, index) => {
+        const codeElement = pre.querySelector('code');
+        const cleanCode = codeElement ? codeElement.innerText : pre.innerText;
+
+        // Создаем контейнер по вашему CSS-дизайну
+        const wrapper = document.createElement('div');
+        wrapper.className = 'relative my-3 rounded-lg overflow-hidden border border-gray-700 bg-gray-950 font-mono text-sm';
+        
+        wrapper.innerHTML = `
+            <div class="flex items-center justify-between px-4 py-1.5 bg-gray-900 text-xs text-gray-400 border-b border-gray-800">
+                <span>CODE / LOGS</span>
+                <button onclick="navigator.clipboard.writeText(this.parentElement.nextElementSibling.innerText); this.textContent='Скопировано!'; setTimeout(()=>this.textContent='Копировать', 2000)" class="hover:text-white transition-colors cursor-pointer">Копировать</button>
+            </div>
+            <pre class="p-4 overflow-x-auto text-gray-200"><code class="whitespace-pre">${cleanCode}</code></pre>
+        `;
+        
+        pre.parentNode.replaceChild(wrapper, pre);
+    });
+
+    return tempDiv.innerHTML;
+}
 function renderMessages(messages) {
     messagesEl.innerHTML = '';
     state.streamingMsg = null;

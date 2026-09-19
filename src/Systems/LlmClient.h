@@ -1,0 +1,113 @@
+#pragma once
+
+#include "Events/ChatEvents.h"
+#include "Systems/ChatStore.h"
+#include "Systems/Tools/ITool.h"
+#include "Systems/McpClient.h"
+
+#include <functional>
+#include <memory>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace SHam::Systems {
+
+// Настройки чат-модели. Читается из конфига в AgentSystem::Init и передаётся клиенту.
+struct LlmConfig {
+    bool         enabled      = false;
+    std::string  base_url;
+    std::string  api_key;
+    std::string  model;
+    std::string  system_prompt;
+    int          timeout_sec  = 120;
+    int          max_tokens   = 2048;
+    double       temperature  = 0.7;
+};
+
+// Клиент-обёртка над чат-моделью: SSE-стрим, парсинг чанков, цикл вызова инструментов.
+//
+// Всё, что раньше было в AgentSystem (EventBus, воркер, хранилище, RunToolCall),
+// вынесено сюда — теперь это изолированный «LLM-движок», которому AgentSystem
+// говорит только «сделай ответ по истории». UI-события (delta / tool_call /
+// tool_result) клиент публикует через переданные хендлеры, финальный ChatResponse
+// остаётся за AgentSystem.
+class LlmClient {
+public:
+    // Единая схема инструментов (локальные + MCP), которую отдаём модели.
+    struct ToolSpec {
+        std::string    name;
+        std::string    description;
+        nlohmann::json parameters;
+    };
+
+    // UI-события. Все вызовы происходят с воркера клиента.
+    using DeltaHandler      = std::function<void(const Events::ChatDelta&)>;
+    using ToolCallHandler   = std::function<void(const Events::ChatToolCall&)>;
+    using ToolResultHandler = std::function<void(const Events::ChatToolResult&)>;
+
+    // cfg — настройки; tools — локальные тулы (движение, ownership);
+    // mcpClient — клиент MCP (по желанию): схема + выполнение;
+    // stop — токен остановки воркера, чтобы прервать длинный стрим при Shutdown.
+    LlmClient(const LlmConfig&            cfg,
+          std::vector<std::shared_ptr<ITool>>&& tools,
+          McpClient*                  mcpClient = nullptr,
+          std::stop_token             stop = std::stop_token());
+
+    // Присваивает обработчики UI-событий. Если какой-то не задан,
+    // соответствующие события просто не публикуются.
+    void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
+
+    // Итоговый результат одного запроса (коонтракт Chat()).
+    struct ThinkResult {
+        std::string content;
+        std::string reasoning;
+        bool        isError = false;
+    };
+
+    // Единая точка входа: история + новый запрос пользователя.
+    // Запускает SSE-стрим, выполняет tool_calls, повторяет до финального ответа.
+    // Возвращает итоговый результат — AgentSystem сам добавляет сообщение в хранилище
+    // и эмитит ChatResponse.
+    ThinkResult Chat(const Events::ChatMessage&       input,
+                     const std::vector<StoredMessage>& history);
+
+    // Доступ к схемам инструментов (в основном для диагностики/тестов).
+    std::vector<ToolSpec> ToolSpecs() const { return m_specs; }
+
+private:
+    // Типы внутренней обработки SSE (не часть публичного API).
+    struct ToolCallAcc {
+        std::string id;
+        std::string name;
+        std::string arguments;
+    };
+    struct SseAccumulator {
+        std::map<int, ToolCallAcc> toolCalls;
+    };
+
+    LlmConfig             m_cfg;
+    std::vector<std::shared_ptr<ITool>>  m_localTools;
+    std::vector<ToolSpec>       m_specs;
+    McpClient*                  m_mcp = nullptr;
+    DeltaHandler                m_onDelta      = nullptr;
+    ToolCallHandler             m_onToolCall   = nullptr;
+    ToolResultHandler           m_onToolResult = nullptr;
+    std::stop_token            m_stop;
+    static constexpr int       kMaxIterations = 10;
+
+    bool ParseBaseUrl(const std::string& url, std::string& scheme, std::string& host,
+                             int& port, std::string& pathPrefix) const;
+    std::string ExecuteToolCall(const Events::ChatMessage& ev, const std::string& callId,
+                                       const std::string& name, const std::string& arguments);
+    bool HasLocalTool(const std::string& name) const;
+    std::string ExecuteRawTool(const std::string& name, const nlohmann::json& args);
+    void ConsumeSse(std::string& buffer,
+                SseAccumulator& acc,
+                const std::function<void(const std::string&, Events::DeltaKind)>& emitDelta,
+                bool& done);
+};
+
+} // namespace SHam::Systems
