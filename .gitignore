@@ -1,6 +1,6 @@
 # Build
 build/
-
+data/*
 # Output (exe лежит в корне проекта)
 /*.exe
 /*.pdb
@@ -19,4 +19,4 @@ cmake_install.cmake
 
 # Prj
 config.json
-log*
+log.*

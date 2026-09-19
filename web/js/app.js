@@ -312,8 +312,12 @@ case 'assistant_delta': {
             state.streamingReasoningEl.querySelector('.reasoning__text').textContent += chunk;
         }
     } else {
-        if (!state.streamingMsg) {
-            state.streamingMsg = appendMessage({ role: 'assistant', text: '' });
+        // Пузырь создаём только по ПЕРВОМУ непустому чанку.
+        // Раньше пустой «start»-дельта (из AgentSystem::HandleTask) создавал его
+        // в самое начало хода — из-за этого финальный ответ оказывался ВЫШЕ
+        // tool/reasoning-блоков, и приходилось скроллить вверх.
+        if (!state.streamingMsg && chunk.length > 0) {
+            state.streamingMsg = appendMessage({ role: 'assistant', text: chunk });
             state.streamingMsg.classList.add('streaming');
         }
         if (chunk) {
@@ -344,6 +348,7 @@ case 'chat': {
     }
 
     state.activeMessages.push({ role: 'assistant', content: text, reasoning });
+    scrollToBottom();
     break;
 }
 case 'error': {
