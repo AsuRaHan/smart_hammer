@@ -140,7 +140,7 @@ function ensureInner() {
     return inner;
 }
 
-function appendMessage({ role, text, images }) {
+function appendMessage({ role, text, images, attachments }) {
     const w = messagesEl.querySelector('.welcome');
     if (w) w.remove();
 
@@ -161,10 +161,11 @@ function appendMessage({ role, text, images }) {
     `;
     el.querySelector('.msg__author').textContent = authorName;
     el.querySelector('.msg__time').textContent   = nowTime();
-    // Для image-only сообщения не показываем "заглушку" —只显示 картинки.
+    // Для image-only сообщения не показываем "заглушку" — показываем картинки.
     const emptyHint = text ?? (role === 'user' && images && images.length ? '' : 'text отсутствует проверь баг');
     el.querySelector('.msg__text').textContent   = emptyHint;
-    appendUserImages(images);   // превью картинок ниже пузырька
+    appendUserImages(images);    // текущие картинки (data-URL)
+    appendUserImages(attachments); // картинки из истории (paths /uploads/...)
     inner.appendChild(el);
     scrollToBottom();
     return el;
@@ -440,7 +441,11 @@ function renderMessages(messages) {
     if (!messages || messages.length === 0) { showWelcome(); return; }
     ensureInner();
     for (const m of messages) {
-        appendMessage({ role: m.role === 'assistant' ? 'assistant' : 'user', text: m.content });
+        appendMessage({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            text: m.content,
+            attachments: m.attachments,
+        });
     }
 }
 

@@ -26,6 +26,10 @@ struct LlmConfig {
     int          max_tokens   = 2048;
     double       temperature  = 0.7;
     int          max_tool_iterations = 30;
+    // vision=true (по умолчанию) — картинки (data-URL / пути из истории) кладём
+    // в промпт как multimodal content [{type:text},{type:image_url}].
+    // vision=false — явно выключить: картинки игнорируются даже если модель умеет.
+    bool         vision       = true;
 };
 
 // Клиент-обёртка над чат-моделью: SSE-стрим, парсинг чанков, цикл вызова инструментов.
@@ -84,7 +88,7 @@ public:
 
     // Доступ к схемам инструментов (в основном для диагностики/тестов).
     std::vector<ToolSpec> ToolSpecs() const { return m_specs; }
-
+    void SetStore(ChatStore* store) { m_store = store; }
 private:
     // Типы внутренней обработки SSE (не часть публичного API).
     struct ToolCallAcc {
@@ -104,6 +108,10 @@ private:
     ToolCallHandler                     m_onToolCall   = nullptr;
     ToolResultHandler                   m_onToolResult = nullptr;
     std::stop_token                     m_stop;
+
+    // Хранилище: из него читаем bytes картинок из истории (attachments → data-URL).
+    ChatStore*                          m_store = nullptr;
+
 
     bool ParseBaseUrl(const std::string& url, std::string& scheme, std::string& host,
                       int& port, std::string& pathPrefix) const;

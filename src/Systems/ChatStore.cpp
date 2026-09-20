@@ -90,6 +90,26 @@ std::string GuessMime(const std::string& ext)
     return "image/jpeg";
 }
 
+std::string Base64Encode(const std::string& input)
+{
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < input.size(); i += 3) {
+        unsigned int b0 = static_cast<unsigned int>(static_cast<unsigned char>(input[i]));
+        unsigned int b1 = (i + 1 < input.size()) ? static_cast<unsigned int>(static_cast<unsigned char>(input[i + 1])) : 0;
+        unsigned int b2 = (i + 2 < input.size()) ? static_cast<unsigned int>(static_cast<unsigned char>(input[i + 2])) : 0;
+        unsigned int n = (b0 << 16) | (b1 << 8) | b2;
+        out += T[(n >> 18) & 0x3F];
+        out += T[(n >> 12) & 0x3F];
+        if (i + 1 < input.size()) out += T[(n >> 6) & 0x3F];
+        if (i + 2 < input.size()) out += T[n & 0x3F];
+    }
+    size_t mod = input.size() % 3;
+    if (mod == 1) out += "====";
+    else if (mod == 2) out += "==";
+    return out;
+}
+
 std::string ChatStore::NowIso()
 {
     auto now = std::chrono::system_clock::now();
@@ -305,6 +325,29 @@ std::string ChatStore::SaveAttachment(const std::string& chatId, const std::stri
     spdlog::info("[ChatStore] Saved image {} bytes -> '{}'", decoded.size(), path.string());
     // Относительный путь от data/<chats>/uploads, чтобы URL стал "/uploads/<chatId>/<id>.<ext>".
     return chatId + "/" + id + "." + ext;
+}
+
+std::string ChatStore::DataUrlForPath(const std::string& path)
+{
+    std::error_code ec;
+    // Путь из SaveAttachment относительный к data/<chats>/uploads — восстанавливаем тот же префикс.
+    std::filesystem::path p = (m_dir / "uploads") / path;
+    if (!std::filesystem::is_regular_file(p, ec)) return "";
+
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return "";
+
+    std::streamsize size;
+    f.seekg(0, std::ios::end);
+    size = f.tellg();
+    f.seekg(0, std::ios::beg);
+    if (size <= 0) return "";
+
+    std::vector<char> buf(static_cast<size_t>(size));
+    f.read(buf.data(), size);
+    if (!f) return "";
+
+    return "data:" + GuessMime(p.extension().string()) + ";base64," + Base64Encode(std::string(buf.data(), buf.size()));
 }
 
 bool ChatStore::SetTitle(const std::string& chatId, const std::string& title)

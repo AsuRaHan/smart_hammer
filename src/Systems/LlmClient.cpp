@@ -12,6 +12,21 @@ namespace {
 // Жёсткий верхний предел итераций — страховка от зацикливания, даже если
 // конфиг выставит что-то абсурдное. Применяется как min(cfg, cap).
 constexpr int kMaxIterationsHardCap = 1000;
+
+// Формирует поле "content" сообщения:
+//   без картинок — plain строка;
+//   с картинками — массив OpenAI-совместимого формата:
+//   [{"type":"text","text"}, {"type":"image_url","image_url":{"url":data-URL}}, ...].
+// urls — готовые data-URL (из input.images или прочитанные из истории).
+nlohmann::json BuildContent(const std::string& text, const std::vector<std::string>& urls)
+{
+    if (urls.empty()) return text;
+    nlohmann::json arr = nlohmann::json::array();
+    if (!text.empty()) arr.push_back({"type", "text", "text", text});
+    for (const auto& url : urls)
+        arr.push_back({"type", "image_url", "image_url", {"url", url}});
+    return arr;
+}
 } // namespace
 
 LlmClient::LlmClient(const LlmConfig& cfg,
@@ -237,13 +252,37 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
 
     for (const auto& m : history) {
         if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
-        messages.push_back({{"role", m.role}, {"content", m.content}});
+
+        // Картинки этого тёрна (из истории) -> data-URL. Без vision картинки
+        // модель просто проигнорирует/вернёт 400, поэтому ставим safety-флажок.
+        std::vector<std::string> urls;
+        for (const auto& p : m.attachments) {
+            std::string url;
+            if (m_store) url = m_store->DataUrlForPath(p);
+            if (url.empty()) continue;
+            if (!m_cfg.vision) {
+                spdlog::warn("[LlmClient] text-model '{}' got image '{}' — llm.vision off, ignoring",
+                             m_cfg.model, p);
+                continue;
+            }
+            urls.push_back(url);
+        }
+        messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
     }
     // Аварийный путь: если history не содержит user-turn (см. контракт Chat),
     // подставляем текущий текст. В обычном потоке history уже содержит его.
     if (messages.empty() ||
-        (messages.size() == 1 && messages[0].value("role", "") == "system"))
-        messages.push_back({{"role", "user"}, {"content", input.text}});
+        (messages.size() == 1 && messages[0].value("role", "") == "system")) {
+        std::vector<std::string> urls;
+        if (!input.images.empty()) {
+            if (!m_cfg.vision) {
+                spdlog::warn("[LlmClient] text-model '{}' got images — llm.vision off, ignoring", m_cfg.model);
+            } else {
+                urls = input.images;   // уже data-URL из UI
+            }
+        }
+        messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
+    }
 
     // --- Инструменты: локальные (приоритет) + MCP ---
     nlohmann::json tools_array = nlohmann::json::array();

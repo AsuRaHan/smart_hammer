@@ -37,6 +37,8 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
     m_llmConfig.max_tool_iterations =
         ctx.config.Get<int>("llm.max_tool_iterations", 1000);
+    // vision — класть картинки в промпт как multimodal content. По умолчанию включено.
+    m_llmConfig.vision = ctx.config.Get<bool>("llm.vision", true);
     // --- Локальные тулы (по одному классу на файл).
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный
@@ -68,6 +70,9 @@ m_localTools = {
     // Перекладываем тулы в клиента (движение). После этого m_localTools пуст.
     m_llmClient = std::make_unique<LlmClient>(m_llmConfig, std::move(m_localTools),
                                               m_mcpClient.get(), token);
+
+    // LlmClient читает bytes картинок из истории (path -> data-URL) через ChatStore.
+    m_llmClient->SetStore(m_store);
 
     // UI-события: клиент публикует их в EventBus (они прийдут с воркера).
     m_llmClient->SetHandlers(

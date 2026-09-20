@@ -34,9 +34,10 @@ void Config::ApplyDefaults()
         }},
         {"llm", {
             {"enabled",       true},
-            {"base_url",      "http://localhost:8080"},  // Ollama по умолчанию
+            {"base_url",      "http://localhost:8080"},  // llm по умолчанию
             {"api_key",       ""},
             {"model",         "ani"},
+            {"vision",        true},
             {"timeout_sec",   120},
             {"max_tokens",    2048},
             {"temperature",   0.7},

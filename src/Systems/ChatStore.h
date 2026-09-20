@@ -3,6 +3,7 @@
 #include "Core/System.h"
 
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -55,6 +56,10 @@ public:
     // Декодирует data-URL картинки, сохраняет bytes на диск в data/<chats>/uploads/<chatId>/,
     // возвращает относительный путь "<chatId>/<uuid>.<ext>" для mount /uploads (или "" при ошибке).
     std::string SaveAttachment(const std::string& chatId, const std::string& dataUrl);
+
+    // Читает bytes из относительного пути к картинке и возвращает data-URL
+    // "data:<mime>;base64,..." (mime по расширению). Возвращает "" при ошибке чтения.
+    std::string DataUrlForPath(const std::string& path);
 
     bool SetTitle(const std::string& chatId, const std::string& title);
 
