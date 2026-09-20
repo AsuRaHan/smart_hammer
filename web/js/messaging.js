@@ -8,7 +8,7 @@ import {
 import { api, formatSub, scrollToBottom } from './utils.js';
 import {
     appendMessage, appendReasoningBlock, appendToolCallBlock, appendResultInside,
-    appendToolResultBlock, renderMessages, ensureInner,
+    appendToolResultBlock, renderMessages, ensureInner, renderMarkdown,
 } from './render.js';
 import { updateSendState } from './composer.js';
 
@@ -175,7 +175,7 @@ function handleServerMessage(raw) {
 
             if (kind === 'reasoning') {
                 if (!state.streamingReasoningEl) {
-                    state.streamingReasoningEl = appendReasoningBlock();
+                    state.streamingReasoningEl = appendReasoningBlock({ streaming: true });
                 }
                 if (chunk) {
                     state.streamingReasoningEl.querySelector('.reasoning__text').textContent += chunk;
@@ -183,10 +183,10 @@ function handleServerMessage(raw) {
             } else {
                 // Пузырь создаём только по ПЕРВОМУ непустому чанку.
                 if (!state.streamingMsg && chunk.length > 0) {
-                    state.streamingMsg = appendMessage({ role: 'assistant', text: chunk });
+                    state.streamingMsg = appendMessage({ role: 'assistant', text: chunk, streaming: true });
                     state.streamingMsg.classList.add('streaming');
                 }
-                if (chunk) {
+                if (state.streamingMsg) {
                     state.streamingMsg.querySelector('.msg__text').textContent += chunk;
                 }
             }
@@ -202,12 +202,18 @@ function handleServerMessage(raw) {
 
             if (state.streamingReasoningEl) {
                 state.streamingReasoningEl.classList.remove('streaming');
+                if (reasoning) {
+                    state.streamingReasoningEl.querySelector('.reasoning__text').innerHTML = renderMarkdown(reasoning);
+                }
                 state.streamingReasoningEl = null;
             }
 
             if (state.streamingMsg) {
                 state.streamingMsg.classList.remove('streaming');
-                if (text) state.streamingMsg.querySelector('.msg__text').textContent = text;
+                if (text) {
+                    // по завершению стриминга перерисовываем весь ответ как markdown
+                    state.streamingMsg.querySelector('.msg__text').innerHTML = renderMarkdown(text);
+                }
                 const inner = ensureInner();
                 inner.appendChild(state.streamingMsg);
                 state.streamingMsg = null;

@@ -33,7 +33,7 @@ export function appendUserImages(images) {
     scrollToBottom();
 }
 
-export function appendMessage({ role, text, images, attachments }) {
+export function appendMessage({ role, text, images, attachments, streaming = false } = {}) {
     const w = messagesEl.querySelector('.welcome');
     if (w) w.remove();
 
@@ -55,8 +55,14 @@ export function appendMessage({ role, text, images, attachments }) {
     el.querySelector('.msg__author').textContent = authorName;
     el.querySelector('.msg__time').textContent   = nowTime();
     // Для image-only сообщения не показываем "заглушку" — показываем картинки.
-    const emptyHint = text ?? (role === 'user' && images && images.length ? '' : 'text отсутствует проверь баг');
-    el.querySelector('.msg__text').textContent   = emptyHint;
+    const emptyHint = text ?? '';
+    // Ответ (assistant) рисуем как markdown. Во время стриминга и для чужих ролей
+    // (user/error) — обычный текст, чтобы не "вставлять" HTML из ввода пользователя.
+    if (role === 'assistant' && !streaming) {
+        el.querySelector('.msg__text').innerHTML = renderMarkdown(emptyHint);
+    } else {
+        el.querySelector('.msg__text').textContent = emptyHint;
+    }
     appendUserImages(images);       // текущие картинки (data-URL)
     appendUserImages(attachments);  // картинки из истории (paths /uploads/...)
     inner.appendChild(el);
@@ -105,7 +111,7 @@ export function logImages(label) {
     console.log(`[images] ${label}: ${state.pendingImages.length} шт., WS-данных ${(b64Chars / 1024).toFixed(1)} КБ`);
 }
 
-export function appendReasoningBlock() {
+export function appendReasoningBlock({ streaming = false } = {}) {
     const inner = ensureInner();
     const el = document.createElement('div');
     el.className = 'msg msg--reasoning';
@@ -120,6 +126,8 @@ export function appendReasoningBlock() {
         </div>
     `;
     el.querySelector('.msg__time').textContent = nowTime();
+    // Во время стриминга — сырой текст; маркдавн отобразим по завершению.
+    el.querySelector('.reasoning__text').innerHTML = streaming ? '' : renderMarkdown('');
     inner.appendChild(el);
     scrollToBottom();
     return el;
