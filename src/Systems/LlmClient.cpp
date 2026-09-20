@@ -109,7 +109,7 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev, const std:
     spdlog::debug("[LlmClient] ExecuteToolCall name='{}' id='{}' argsEmpty={} argsLen={} first32='{}'",
                   name, resolvedCallId,
                   arguments.empty(), arguments.size(),
-                  arguments.size() <= 32 ? arguments : (arguments.substr(0, 32) + "..."));
+                  arguments.size() <= 320 ? arguments : (arguments.substr(0, 320) + "..."));
 
     // UI: модель выбрала инструмент.
     Events::ChatToolCall evCall;
@@ -191,8 +191,8 @@ void LlmClient::ConsumeSse(std::string& buffer, SseAccumulator& acc,
                     if (tc.contains("id") && tc["id"].is_string()) a.id = tc["id"].get<std::string>();
                     if (tc.contains("function") && tc["function"].is_object()) {
                         const auto& fn = tc["function"];
-                        spdlog::trace("[LlmClient] tool_call#{} fn.name='{}' fn.arguments='{}'",
-                                      idx, fn.value("name", ""), fn.value("arguments", ""));
+                        // spdlog::trace("[LlmClient] tool_call#{} fn.name='{}' fn.arguments='{}'",
+                        //               idx, fn.value("name", ""), fn.value("arguments", ""));
                         if (fn.contains("name") && fn["name"].is_string())
                             a.name = fn["name"].get<std::string>();
 
@@ -392,9 +392,9 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
 
                 // Выполняем каждый инструмент.
                 for (auto& [idx, a] : acc.toolCalls) {
-                    spdlog::info("[LlmClient] Tool call: {} ({})", a.name, a.arguments);
+                    // spdlog::info("[LlmClient] Tool call: {} ({})", a.name, a.arguments);
                     std::string result = ExecuteToolCall(input, a.id, a.name, a.arguments);
-                    spdlog::info("[LlmClient] Tool call result: {}", result);
+                    // spdlog::info("[LlmClient] Tool call result: {}", result);
                     messages.push_back({
                         {"role", "tool"},
                         {"tool_call_id", a.id},

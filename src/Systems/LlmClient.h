@@ -23,7 +23,7 @@ struct LlmConfig {
     std::string  model;
     std::string  system_prompt;
     int          timeout_sec  = 120;
-    int          max_tokens   = 2048;
+    int          max_tokens   = 262144;
     double       temperature  = 0.7;
     int          max_tool_iterations = 30;
     // vision=true (по умолчанию) — картинки (data-URL / пути из истории) кладём

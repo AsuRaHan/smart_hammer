@@ -518,4 +518,67 @@ button { font: inherit; color: inherit; cursor: pointer; }
     max-height: 240px;
     overflow: auto;
     margin: 0;
+    transition: max-height .25s ease;
+}
+
+/* ---------- Сворачиваемые блоки инструментов ---------- */
+.tool__header {
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 4px;
+}
+.tool__toggle {
+    width: 22px; height: 22px; flex-shrink: 0;
+    display: grid; place-items: center;
+    background: transparent; border: 0;
+    border-radius: 6px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background .12s, color .12s, transform .12s;
+}
+.tool__toggle:hover {
+    background: var(--panel-2);
+    color: var(--text);
+}
+.tool__toggle:active { transform: scale(.9); }
+.tool__toggle svg path {
+    transition: transform .2s ease;
+}
+/* Свёрнутый блок почти не занимает место. */
+.tool__args.is-collapsed,
+.tool__result.is-collapsed {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-bottom: 0;
+}
+
+/* ---------- Внутри блока вызова: что/куда + результат ---------- */
+/* По умолчанию свёрнуто — виден только сам вызов (имя). */
+.tool__details {
+    margin-top: 4px;
+}
+.tool__details.is-collapsed {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    overflow: hidden;
+    transition: max-height .25s ease;
+}
+.tool__details.expanded {
+    max-height: 480px;
+}
+.tool__result {
+    margin-top: 8px;
+    padding-left: 12px;
+    border-left: 2px solid var(--accent);
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+/* Стрелочка всегда вниз (▲) — индикатор «показать подробности».
+   Поворотов нет, поэтому треугольник гарантированно виден на блоке
+   и после раскрытия (раньше rotate(180deg) на раскрытых «уезжал»). */
+.msg--tool-call.collapsed .tool__toggle svg path,
+.msg--tool-result.collapsed .tool__toggle svg path {
+    transform: rotate(0deg);
 }

@@ -39,7 +39,7 @@ void Config::ApplyDefaults()
             {"model",         "Ornith-1.5-9B-Q8_0"},
             {"vision",        true},
             {"timeout_sec",   120},
-            {"max_tokens",    2048},
+            {"max_tokens",    262144},
             {"temperature",   0.7},
             {"max_tool_iterations", 1000},
             {"system_prompt", "Ты — SHam, полезный AI-ассистент. Отвечай кратко и по делу."}

@@ -28,6 +28,7 @@ const state = {
     streamingMsg: null,
     streamingReasoningEl: null,
     pendingImages: [],   // массив data-URL сжатых картинок, готовых к отправке
+    pendingToolCalls: [], // неоконченные блоки tool_call, ждущие tool_result
     ws: null,
     reconnectDelay: 1000,
     reconnectTimer: null,
@@ -315,6 +316,11 @@ function bindImageHandlers() {
     document.addEventListener('paste', async e => {
         const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
         if (items.length === 0) return;
+        // Есть текстовый item — не блокируем вставку, Ctrl+V работает как обычно.
+        for (const item of items) {
+            const type = item.type || '';
+            if (type.startsWith('text/')) return;
+        }
         e.preventDefault();
         const MAX_COUNT = 6, LIMIT_PER = 3 * 1024 * 1024;
         const urls = [];
@@ -555,13 +561,21 @@ function handleServerMessage(raw) {
 
 case 'tool_call': {
     if (payload?.chatId !== state.activeChatId) break;
-    appendToolCallBlock(payload.name, payload.arguments);
+    const block = appendToolCallBlock(payload.name, payload.arguments);
+    state.pendingToolCalls.push(block);
     break;
 }
 case 'tool_result': {
     if (payload?.chatId !== state.activeChatId) break;
-    appendToolResultBlock(payload.name, payload.result);
+    // Пара tool_result → встраивается внутрь последнего неоткрытого tool_call.
+    const target = state.pendingToolCalls.pop();
+    if (target) {
+        appendResultInside(target, payload.result);
+    } else {
+        appendToolResultBlock(payload.name, payload.result);
+    }
     break;
+
 }
 
 case 'assistant_delta': {
@@ -607,9 +621,17 @@ case 'chat': {
     if (state.streamingMsg) {
         state.streamingMsg.classList.remove('streaming');
         if (text) state.streamingMsg.querySelector('.msg__text').textContent = text;
+        // Финальный ответ модели — переносим в КОНЕЦ хода в тот же inner-контейнер,
+        // где живут все остальные сообщения, чтобы он:
+        // 1) стоял ПОСЛЕ tool-вызовов и результатов (а не до них),
+        // 2) не "уезжал в сторону" (лежал в .messages__inner, а не в .messages).
+        const inner = ensureInner();
+        inner.appendChild(state.streamingMsg);
         state.streamingMsg = null;
     } else if (text) {
-        appendMessage({ role: 'assistant', text });
+        const finalMsg = appendMessage({ role: 'assistant', text });
+        const inner = ensureInner();
+        inner.appendChild(finalMsg);
     }
 
     state.activeMessages.push({ role: 'assistant', content: text, reasoning });
@@ -645,7 +667,7 @@ function appendToolCallBlock(name, args) {
 
     const inner = ensureInner();
     const el = document.createElement('div');
-    el.className = 'msg msg--tool-call';
+    el.className = 'msg msg--tool-call collapsed';
     el.innerHTML = `
         <div class="msg__avatar">🛠</div>
         <div class="msg__body">
@@ -653,22 +675,52 @@ function appendToolCallBlock(name, args) {
                 <span class="msg__author">Вызов инструмента</span>
                 <span class="msg__time"></span>
             </div>
-            <div class="tool__name"></div>
-            <pre class="tool__args"></pre>
+            <div class="tool__header">
+                <button class="tool__toggle" type="button" title="Раскрыть — что, куда и результат">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none"
+                         stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M6 9l6 6 6-6"/>
+                    </svg>
+                </button>
+                <div class="tool__name"></div>
+            </div>
+            <div class="tool__details is-collapsed">
+                <pre class="tool__args"></pre>
+                <div class="tool__result"></div>
+            </div>
         </div>
     `;
     el.querySelector('.msg__time').textContent = nowTime();
     el.querySelector('.tool__name').textContent = name;
     el.querySelector('.tool__args').textContent = args;
+    el.querySelector('.tool__toggle').addEventListener('click', () => {
+        el.classList.toggle('collapsed');
+        el.classList.toggle('expanded');
+        el.querySelector('.tool__details').classList.toggle('is-collapsed');
+    });
     inner.appendChild(el);
     scrollToBottom();
     return el;
 }
 
+// Встраивает результат внутрь уже созданного блока "Вызов инструмента".
+// ВАЖНО: блок НЕ раскрывает — остаётся СВЁРТУТЫМ по умолчанию (виден только
+// сам вызов). Подробности (что/куда + результат) показывает пользователь
+// по клику на стрелку. Пары tool_call → tool_result подбираются
+// последовательно: берётся последний неоткрытый вызов в очереди.
+function appendResultInside(callBlock, result) {
+    const resultEl = callBlock.querySelector('.tool__result');
+    if (!resultEl) return;
+    resultEl.textContent = result;
+    scrollToBottom();
+}
+
+// Фолбэк: если result пришёл без предшествующего tool_call (например,
+// после переподключения), показываем отдельным блоком.
 function appendToolResultBlock(name, result) {
     const inner = ensureInner();
     const el = document.createElement('div');
-    el.className = 'msg msg--tool-result';
+    el.className = 'msg msg--tool-result collapsed';
     el.innerHTML = `
         <div class="msg__avatar">📥</div>
         <div class="msg__body">
@@ -676,13 +728,26 @@ function appendToolResultBlock(name, result) {
                 <span class="msg__author">Результат</span>
                 <span class="msg__time"></span>
             </div>
-            <div class="tool__name"></div>
-            <pre class="tool__result"></pre>
+            <div class="tool__header">
+                <button class="tool__toggle" type="button" title="Раскрыть подробности">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none"
+                         stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M6 9l6 6 6-6"/>
+                    </svg>
+                </button>
+                <div class="tool__name"></div>
+            </div>
+            <pre class="tool__result is-collapsed"></pre>
         </div>
     `;
     el.querySelector('.msg__time').textContent = nowTime();
     el.querySelector('.tool__name').textContent = name;
     el.querySelector('.tool__result').textContent = result;
+    el.querySelector('.tool__toggle').addEventListener('click', () => {
+        el.classList.toggle('collapsed');
+        el.classList.toggle('expanded');
+        el.querySelector('.tool__result').classList.toggle('is-collapsed');
+    });
     inner.appendChild(el);
     scrollToBottom();
     return el;
