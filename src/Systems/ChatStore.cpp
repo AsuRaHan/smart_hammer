@@ -295,7 +295,9 @@ bool ChatStore::AppendMessage(const std::string& chatId,
 std::string ChatStore::SaveAttachment(const std::string& chatId, const std::string& dataUrl)
 {
     std::string mime, ext, base64, decoded;
-    if (base64.empty()) return "";
+    // Сначала разбираем data-URL -> mime/ext/base64 (раньше строка вызова отсутствовала:
+    // base64 был пустой по умолчанию, и проверка base64.empty() тут же уходила "" — картинки терялись).
+    if (ParseDataUrl(dataUrl, mime, ext, base64).empty() || base64.empty()) return "";
     decoded = Base64Decode(base64);
     if (decoded.empty()) return "";
 

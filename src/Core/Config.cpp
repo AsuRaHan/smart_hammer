@@ -36,7 +36,7 @@ void Config::ApplyDefaults()
             {"enabled",       true},
             {"base_url",      "http://localhost:8080"},  // llm по умолчанию
             {"api_key",       ""},
-            {"model",         "ani"},
+            {"model",         "Ornith-1.5-9B-Q8_0"},
             {"vision",        true},
             {"timeout_sec",   120},
             {"max_tokens",    2048},
