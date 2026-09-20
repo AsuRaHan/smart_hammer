@@ -2,7 +2,7 @@
 
 #include "Events/ChatEvents.h"
 #include "Systems/ChatStore.h"
-#include "Systems/Tools/ITool.h"
+#include "Tools/ITool.h"
 #include "Systems/McpClient.h"
 
 #include <functional>

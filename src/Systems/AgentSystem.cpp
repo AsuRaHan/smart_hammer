@@ -5,12 +5,14 @@
 #include <spdlog/spdlog.h>
 
 // Локальные тулы — по одному классу на файл.
-#include "Systems/Tools/GetTimeTool.h"
-#include "Systems/Tools/ReadFileTool.h"
-#include "Systems/Tools/WriteFileTool.h"
-#include "Systems/Tools/ListDirTool.h"
-#include "Systems/Tools/EditFileTool.h"
-#include "Systems/Tools/DeleteDirTool.h"
+#include "Tools/GetTimeTool.h"
+#include "Tools/ReadFileTool.h"
+#include "Tools/WriteFileTool.h"
+#include "Tools/ListDirTool.h"
+#include "Tools/EditFileTool.h"
+#include "Tools/DeleteDirTool.h"
+#include "Tools/RunCommandTool.h"
+#include "Tools/GitHubTool.h"
 
 namespace SHam::Systems {
 
@@ -24,7 +26,16 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
         spdlog::error("[AgentSystem] ChatStore not found");
         return false;
     }
-
+    m_localTools = {
+        std::make_shared<GetTimeTool>(),
+        std::make_shared<ReadFileTool>(),
+        std::make_shared<EditFileTool>(),
+        std::make_shared<ListDirTool>(),
+        std::make_shared<WriteFileTool>(),
+        std::make_shared<DeleteDirTool>(),
+        std::make_shared<RunCommandTool>(),
+        std::make_shared<GitHubTool>()
+    };
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
     m_llmConfig.base_url     = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
@@ -43,14 +54,6 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный
     //      vector(initializer_list) — компилируется только путь operator=.
-m_localTools = {
-    std::make_shared<GetTimeTool>(),
-    std::make_shared<ReadFileTool>(),
-    std::make_shared<EditFileTool>(),
-    std::make_shared<ListDirTool>(),
-    std::make_shared<WriteFileTool>(),
-    std::make_shared<DeleteDirTool>()
-};
 
     // --- MCP (если включён в конфиге) ---
     const bool mcpEnabled = ctx.config.Get<bool>("mcp.enabled", false);
@@ -149,7 +152,13 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     std::vector<std::string> attachments;
     for (const auto& dataUrl : ev.images) {
         std::string rel = m_store->SaveAttachment(ev.chatId, dataUrl);
-        if (!rel.empty()) attachments.push_back(rel);
+        if (!rel.empty()) {
+            spdlog::trace("[AgentSystem] saved image {} bytes (data-URL {} bytes) -> '{}' (rel={})",
+                          dataUrl.size(), rel.size(), rel, rel);
+            attachments.push_back(rel);
+        } else {
+            spdlog::warn("[AgentSystem] failed to save image: data-URL was {} bytes", dataUrl.size());
+        }
     }
     m_store->AppendMessage(ev.chatId, "user", ev.text, attachments);
     m_store->AutoTitle(ev.chatId, ev.text);

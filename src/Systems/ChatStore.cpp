@@ -301,6 +301,9 @@ std::string ChatStore::SaveAttachment(const std::string& chatId, const std::stri
     decoded = Base64Decode(base64);
     if (decoded.empty()) return "";
 
+    spdlog::trace("[ChatStore] SaveAttachment: base64={} bytes -> decoded={} bytes (mime={}, ext={})",
+                  base64.size(), decoded.size(), mime, ext);
+
     std::error_code ec;
     auto uploads = m_dir / "uploads";        // data/<chats>/uploads
     auto chatDir = uploads / chatId;
@@ -337,9 +340,15 @@ std::string ChatStore::DataUrlForPath(const std::string& path)
     if (!std::filesystem::is_regular_file(p, ec)) return "";
 
     std::ifstream f(p, std::ios::binary);
-    if (!f) return "";
+    if (!f) {
+        spdlog::warn("[ChatStore::DataUrlForPath] DataUrlForPath: cannot open '{}'", p.string());
+        return "";
+    }
 
     std::streamsize size;
+    spdlog::trace("[ChatStore] DataUrlForPath: reading image file {} bytes (path={})",
+                size, p.string());
+
     f.seekg(0, std::ios::end);
     size = f.tellg();
     f.seekg(0, std::ios::beg);

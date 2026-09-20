@@ -2,7 +2,7 @@
 
 #include "Events/ChatEvents.h"
 #include "Systems/LlmClient.h"          // LlmConfig + ITool + McpClient + ChatStore (через него)
-#include "Systems/Tools/ITool.h"
+#include "Tools/ITool.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>

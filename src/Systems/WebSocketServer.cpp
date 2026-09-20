@@ -1,21 +1,21 @@
 #include "Systems/WebSocketServer.h"
 #include "Core/SystemManager.h"
-#include "Systems/ChatStore.h"
-
 #include "Core/Config.h"
+#include "Systems/ChatStore.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 namespace {
+
+// Безопасный дамп JSON: невалидный UTF-8 заменяется, а не бросает исключение.
 inline std::string SafeDump(const nlohmann::json& j, int indent = -1)
 {
     return j.dump(indent, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-// Логирует размер картинок из UI, чтобы видеть нагрузку на WebSocket:
-// сколько шт. и сколько байт total (data-URL ≈ raw-байты × 1.33 из-за base64).
+// Логирует размер картинок из UI: сколько шт. и сколько байт total.
 void logChatImages(const std::string& clientId, const std::string& chatId,
                    const std::vector<std::string>& images)
 {
@@ -24,12 +24,12 @@ void logChatImages(const std::string& clientId, const std::string& chatId,
     spdlog::info("[WS] {} chat={} images={} bytes={}",
                  clientId, chatId, images.size(), bytes);
 }
-} // namespace
-namespace SHam::Systems {
 
-namespace {
 std::atomic<std::uint64_t> g_nextClientId{1};
-}
+
+} // namespace
+
+namespace SHam::Systems {
 
 void WebSocketServerDeleter::operator()(httplib::Server* p) const noexcept
 {
@@ -68,7 +68,7 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
 
     // --- Сохраняем ссылки на контекст ДО первого использования ---
     m_systems = &ctx.systems;
-    m_events = &ctx.events;
+    m_events  = &ctx.events;
 
     // --- Подписки на события ---
     m_subToken = m_events->Subscribe<Events::ChatResponse>(
@@ -80,34 +80,34 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
     m_listToken = m_events->Subscribe<Events::ChatListChanged>(
         [this](const Events::ChatListChanged& ev) { OnChatListChanged(ev); });
 
-m_events->Subscribe<Events::ChatToolCall>(
-    [this](const Events::ChatToolCall& ev) {
-        nlohmann::json j = {
-            {"type", "tool_call"},
-            {"payload", {
-                {"chatId",    ev.chatId},
-                {"callId",    ev.callId},
-                {"name",      ev.name},
-                {"arguments", ev.arguments}
-            }}
-        };
-        Enqueue(ev.clientId, j.dump());
-    });
+    m_toolCallToken = m_events->Subscribe<Events::ChatToolCall>(
+        [this](const Events::ChatToolCall& ev) {
+            nlohmann::json j = {
+                {"type", "tool_call"},
+                {"payload", {
+                    {"chatId",    ev.chatId},
+                    {"callId",    ev.callId},
+                    {"name",      ev.name},
+                    {"arguments", ev.arguments}
+                }}
+            };
+            Enqueue(ev.clientId, SafeDump(j));
+        });
 
-m_events->Subscribe<Events::ChatToolResult>(
-    [this](const Events::ChatToolResult& ev) {
-        nlohmann::json j = {
-            {"type", "tool_result"},
-            {"payload", {
-                {"chatId", ev.chatId},
-                {"callId", ev.callId},
-                {"name",   ev.name},
-                {"result", ev.result}
-            }}
-        };
-        Enqueue(ev.clientId, j.dump());
-    });
-    
+    m_toolResultToken = m_events->Subscribe<Events::ChatToolResult>(
+        [this](const Events::ChatToolResult& ev) {
+            nlohmann::json j = {
+                {"type", "tool_result"},
+                {"payload", {
+                    {"chatId", ev.chatId},
+                    {"callId", ev.callId},
+                    {"name",   ev.name},
+                    {"result", ev.result}
+                }}
+            };
+            Enqueue(ev.clientId, SafeDump(j));
+        });
+
     // --- HTTP-сервер с WebSocket-эндпоинтом ---
     m_server.reset(new httplib::Server());
 
@@ -127,27 +127,24 @@ m_events->Subscribe<Events::ChatToolResult>(
     // --- Поток-слушатель ---
     m_thread = std::jthread([this](std::stop_token) {
         spdlog::info("[WebSocketServer] Listening on ws://{}:{}{}",
-            m_host, m_port, m_path);
+                     m_host, m_port, m_path);
         m_server->listen_after_bind();
         spdlog::info("[WebSocketServer] Listener stopped");
-        });
+    });
 
     return true;
 }
 
 void WebSocketServer::Shutdown()
 {
-    if (m_events && m_subToken) {
-        m_events->Unsubscribe(m_subToken);
-        m_subToken = 0;
-    }
-    if (m_events && m_deltaToken) {
-        m_events->Unsubscribe(m_deltaToken);
-        m_deltaToken = 0;
-    }    
-    if (m_events && m_listToken)  { 
-        m_events->Unsubscribe(m_listToken);  
-        m_listToken  = 0; 
+    // Сначала отписываемся от всех событий — чтобы колбэки не дёрнули
+    // нас после разрушения.
+    if (m_events) {
+        if (m_subToken)        { m_events->Unsubscribe(m_subToken);        m_subToken        = 0; }
+        if (m_deltaToken)      { m_events->Unsubscribe(m_deltaToken);      m_deltaToken      = 0; }
+        if (m_listToken)       { m_events->Unsubscribe(m_listToken);       m_listToken       = 0; }
+        if (m_toolCallToken)   { m_events->Unsubscribe(m_toolCallToken);   m_toolCallToken   = 0; }
+        if (m_toolResultToken) { m_events->Unsubscribe(m_toolResultToken); m_toolResultToken = 0; }
     }
 
     if (m_server) m_server->stop();
@@ -164,6 +161,7 @@ void WebSocketServer::Shutdown()
     if (m_thread.joinable()) m_thread.join();
     m_server.reset();
     m_events = nullptr;
+    m_systems = nullptr;
 }
 
 void WebSocketServer::RunClient(const std::string&  clientId,
@@ -171,8 +169,9 @@ void WebSocketServer::RunClient(const std::string&  clientId,
                                 httplib::ws::WebSocket& ws)
 {
     SendChatList(clientId);
-    auto client    = std::make_shared<Client>();
-    client->ws     = &ws;
+
+    auto client = std::make_shared<Client>();
+    client->ws  = &ws;
 
     {
         std::lock_guard lk(m_clientsMtx);
@@ -192,7 +191,7 @@ void WebSocketServer::RunClient(const std::string&  clientId,
             }}
         };
         std::lock_guard lk(client->mtx);
-        client->outgoing.push(hello.dump());
+        client->outgoing.push(SafeDump(hello));
     }
 
     // --- Sender thread ---
@@ -225,7 +224,6 @@ void WebSocketServer::RunClient(const std::string&  clientId,
     while (client->alive.load(std::memory_order_relaxed)) {
         auto res = ws.read(msg);
         if (res == httplib::ws::ReadResult::Fail) break;
-
         if (res == httplib::ws::ReadResult::Text) {
             OnClientMessage(clientId, msg);
         }
@@ -266,25 +264,32 @@ void WebSocketServer::Enqueue(const std::string& clientId, const std::string& te
     }
 
     for (auto& c : targets) {
+        bool pushed = false;
         {
             std::lock_guard lk(c->mtx);
             if (!c->alive.load(std::memory_order_relaxed)) continue;
+            if (c->outgoing.size() >= kMaxOutgoing) {
+                spdlog::warn("[WebSocketServer] outgoing overflow ({} msgs), dropping",
+                             c->outgoing.size());
+                continue;
+            }
             c->outgoing.push(text);
+            pushed = true;
         }
-        c->cv.notify_one();
+        if (pushed) c->cv.notify_one();
     }
 }
 
 void WebSocketServer::OnClientMessage(const std::string& clientId, const std::string& raw)
 {
     try {
-        // auto j    = nlohmann::json::parse(raw);
         auto j = nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
         if (j.is_discarded()) {
             spdlog::warn("[WebSocketServer] {} bad JSON, ignored", clientId);
             return;
-        }//==>
-        auto type = j.value("type", std::string{});
+        }
+
+        auto type    = j.value("type", std::string{});
         auto payload = j.value("payload", nlohmann::json::object());
 
         if (type == "chat") {
@@ -300,27 +305,26 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
             ev.chatId   = chatId;
             ev.text     = std::move(text);
 
-            // Картинки из UI — массив data-URL. Собираем их в ev.images.
-            if (hasImages && payload["images"].is_array()) {
+            if (hasImages) {
                 for (const auto& img : payload["images"]) {
                     if (img.is_string()) ev.images.push_back(img.get<std::string>());
                 }
             }
-            // Логируем размер — поток данных подтверждён. Сохранять на диск — в шаге 2.
+
             logChatImages(clientId, ev.chatId, ev.images);
+            spdlog::trace("[WS::OnClientMessage] {} chat={} images={} ->", clientId, ev.chatId, ev.images.size());
             m_events->Emit(std::move(ev));
         } else if (type == "chat_load") {
             std::string chatId = payload.value("chatId", std::string{});
             if (!chatId.empty()) SendChatHistory(clientId, chatId);
         } else if (type == "ping") {
-            nlohmann::json pong = {{"type", "pong"}, {"payload", {}}};
-            // Enqueue(clientId, pong.dump());
+            nlohmann::json pong = {{"type", "pong"}, {"payload", nlohmann::json::object()}};
             Enqueue(clientId, SafeDump(pong));
         } else {
-            spdlog::debug("[WebSocketServer] {} unknown type '{}'", clientId, type);
+            spdlog::debug("[WebSocketServer::OnClientMessage] {} unknown type '{}'", clientId, type);
         }
     } catch (const std::exception& e) {
-        spdlog::warn("[WebSocketServer] {} bad message: {}", clientId, e.what());
+        spdlog::warn("[WebSocketServer::OnClientMessage] {} bad message: {}", clientId, e.what());
     }
 }
 
@@ -334,7 +338,7 @@ void WebSocketServer::OnChatDelta(const Events::ChatDelta& ev)
             {"kind",   ev.kind == Events::DeltaKind::Reasoning ? "reasoning" : "content"}
         }}
     };
-    Enqueue(ev.clientId, j.dump());
+    Enqueue(ev.clientId, SafeDump(j));
 }
 
 void WebSocketServer::OnChatResponse(const Events::ChatResponse& ev)
@@ -347,7 +351,7 @@ void WebSocketServer::OnChatResponse(const Events::ChatResponse& ev)
             {"reasoning", ev.reasoning}
         }}
     };
-    Enqueue(ev.clientId, j.dump());
+    Enqueue(ev.clientId, SafeDump(j));
 }
 
 void WebSocketServer::SendChatList(const std::string& clientId)
@@ -366,7 +370,7 @@ void WebSocketServer::SendChatList(const std::string& clientId)
         });
     }
     nlohmann::json j = {{"type", "chat_list"}, {"payload", {{"chats", arr}}}};
-    Enqueue(clientId, j.dump());
+    Enqueue(clientId, SafeDump(j));
 }
 
 void WebSocketServer::SendChatHistory(const std::string& clientId, const std::string& chatId)
@@ -380,20 +384,22 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
     nlohmann::json msgs = nlohmann::json::array();
     for (auto& m : chat->messages) {
         nlohmann::json mobj = {
-            {"role", m.role}, {"content", m.content}, {"ts", m.ts}
+            {"role",    m.role},
+            {"content", m.content},
+            {"ts",      m.ts}
         };
         if (!m.attachments.empty()) {
             nlohmann::json att = nlohmann::json::array();
             for (auto& p : m.attachments) att.push_back("/uploads/" + p);
             mobj["attachments"] = att;
         }
-        msgs.push_back(mobj);
+        msgs.push_back(std::move(mobj));
     }
     nlohmann::json j = {
         {"type", "chat_history"},
         {"payload", {{"chatId", chatId}, {"messages", msgs}}}
     };
-    Enqueue(clientId, j.dump());
+    Enqueue(clientId, SafeDump(j));
 }
 
 void WebSocketServer::OnChatListChanged(const Events::ChatListChanged&)
@@ -405,12 +411,14 @@ void WebSocketServer::OnChatListChanged(const Events::ChatListChanged&)
     nlohmann::json arr = nlohmann::json::array();
     for (auto& c : store->List()) {
         arr.push_back({
-            {"id", c.id}, {"title", c.title},
-            {"updated_at", c.updated_at}, {"message_count", c.message_count}
+            {"id",            c.id},
+            {"title",         c.title},
+            {"updated_at",    c.updated_at},
+            {"message_count", c.message_count}
         });
     }
     nlohmann::json j = {{"type", "chat_list"}, {"payload", {{"chats", arr}}}};
-    Enqueue("", j.dump());   // broadcast всем клиентам
+    Enqueue("", SafeDump(j));   // broadcast всем клиентам
 }
 
 } // namespace SHam::Systems

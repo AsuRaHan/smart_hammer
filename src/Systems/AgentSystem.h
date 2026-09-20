@@ -6,7 +6,7 @@
 #include "Systems/ChatStore.h"
 #include "Systems/LlmClient.h"
 #include "Systems/McpClient.h"
-#include "Systems/Tools/ITool.h"
+#include "Tools/ITool.h"
 
 #include <condition_variable>
 #include <memory>

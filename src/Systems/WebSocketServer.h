@@ -13,7 +13,6 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include "Core/System.h"
 
 namespace httplib {
     class Server;
@@ -58,24 +57,34 @@ private:
         std::atomic<bool>       alive{true};
     };
 
+    // Soft-cap на очередь исходящих. Если клиент не успевает читать —
+    // не даём памяти улететь на длинном reasoning-стриме.
+    static constexpr std::size_t kMaxOutgoing = 1000;
+
     void OnChatResponse(const Events::ChatResponse& ev);
     void OnChatDelta(const Events::ChatDelta& ev);
+    void OnChatListChanged(const Events::ChatListChanged& ev);
+
+    void OnClientMessage(const std::string& clientId, const std::string& raw);
+    void SendChatList(const std::string& clientId);
+    void SendChatHistory(const std::string& clientId, const std::string& chatId);
+
     void Enqueue(const std::string& clientId, const std::string& text);
     void RunClient(const std::string& clientId,
                    const std::string& remoteAddr,
                    httplib::ws::WebSocket& ws);
 
     static std::string MakeClientId();
-    
-    void OnChatListChanged(const Events::ChatListChanged& ev);
-    void OnClientMessage(const std::string& clientId, const std::string& raw);
-    void SendChatList(const std::string& clientId);
-    void SendChatHistory(const std::string& clientId, const std::string& chatId);
 
 private:
-    Core::SystemManager*  m_systems     = nullptr;
+    Core::SystemManager*  m_systems = nullptr;
+    Core::EventBus*       m_events  = nullptr;
 
-    Core::EventBus::Token m_listToken   = 0;
+    Core::EventBus::Token m_subToken         = 0;  // ChatResponse
+    Core::EventBus::Token m_deltaToken       = 0;  // ChatDelta
+    Core::EventBus::Token m_listToken        = 0;  // ChatListChanged
+    Core::EventBus::Token m_toolCallToken    = 0;  // ChatToolCall
+    Core::EventBus::Token m_toolResultToken  = 0;  // ChatToolResult
 
     std::unique_ptr<httplib::Server, WebSocketServerDeleter> m_server;
     std::jthread                                             m_thread;
@@ -83,9 +92,6 @@ private:
     std::mutex                                                m_clientsMtx;
     std::unordered_map<std::string, std::shared_ptr<Client>>  m_clients;
 
-    Core::EventBus*       m_events   = nullptr;
-    Core::EventBus::Token m_subToken = 0;
-    Core::EventBus::Token m_deltaToken = 0;
     std::string m_host;
     std::string m_path;
     int         m_port = 0;
