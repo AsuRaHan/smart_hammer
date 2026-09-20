@@ -64,13 +64,27 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         spdlog::warn("[HttpServer] http.root is empty — static serving disabled");
     }
 
+    // --- Монтируем /uploads -> data/<chats>/uploads (картинки чатов) ---
+    // Путь берём из конфига (тот же, что и у ChatStore), чтобы стороны совпадали.
+    {
+        std::filesystem::path uploads = std::filesystem::absolute(
+            ctx.config.Get<std::string>("storage.chats_dir", "data/chats")).lexically_normal() / "uploads";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(uploads, ec)) {
+            std::filesystem::create_directories(uploads, ec);   // создаём при первом хранении картинки
+        }
+        if (!m_server->set_mount_point("/uploads", uploads.string())) {
+            spdlog::warn("[HttpServer] Failed to mount /uploads at '{}'", uploads.string());
+        } else {
+            spdlog::info("[HttpServer] /uploads -> {} (from config storage.chats_dir)", uploads.string());
+        }
+    }
+
     m_server->Get("/api/health", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j = {{"status", "ok"}};
         res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
                 "application/json");
     });
-#include "Systems/ChatStore.h"
-// ...
 
 // --- GET /api/chats ---
 m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
@@ -123,7 +137,15 @@ m_server->Get(R"(/api/chats/([^/]+))",
     }
     nlohmann::json msgs = nlohmann::json::array();
     for (auto& m : chat->messages) {
-        msgs.push_back({{"role", m.role}, {"content", m.content}, {"ts", m.ts}});
+        nlohmann::json mobj = {
+            {"role", m.role}, {"content", m.content}, {"ts", m.ts}
+        };
+        if (!m.attachments.empty()) {
+            nlohmann::json att = nlohmann::json::array();
+            for (auto& p : m.attachments) att.push_back("/uploads/" + p);   // -> <img src>..
+            mobj["attachments"] = att;
+        }
+        msgs.push_back(mobj);
     }
     nlohmann::json out = {
         {"id", chat->id}, {"title", chat->title},

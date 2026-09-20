@@ -27,6 +27,7 @@ const state = {
     activeMessages: [],
     streamingMsg: null,
     streamingReasoningEl: null,
+    pendingImages: [],   // массив data-URL сжатых картинок, готовых к отправке
     ws: null,
     reconnectDelay: 1000,
     reconnectTimer: null,
@@ -139,7 +140,7 @@ function ensureInner() {
     return inner;
 }
 
-function appendMessage({ role, text }) {
+function appendMessage({ role, text, images }) {
     const w = messagesEl.querySelector('.welcome');
     if (w) w.remove();
 
@@ -160,10 +161,181 @@ function appendMessage({ role, text }) {
     `;
     el.querySelector('.msg__author').textContent = authorName;
     el.querySelector('.msg__time').textContent   = nowTime();
-    el.querySelector('.msg__text').textContent   = text  ?? 'text отсутствует проверь баг';
+    // Для image-only сообщения не показываем "заглушку" —只显示 картинки.
+    const emptyHint = text ?? (role === 'user' && images && images.length ? '' : 'text отсутствует проверь баг');
+    el.querySelector('.msg__text').textContent   = emptyHint;
+    appendUserImages(images);   // превью картинок ниже пузырька
     inner.appendChild(el);
     scrollToBottom();
     return el;
+}
+
+// Лента превью выбранных картинок в composer (из data-URL).
+function renderPreviews() {
+    const wrap = $('#composer-attachments');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    state.pendingImages.forEach((url, i) => {
+        const box = document.createElement('div');
+        box.className = 'attachment';
+        box.dataset.index = i;
+        const img = document.createElement('img');
+        img.alt = 'картинка';
+        img.loading = 'lazy';
+        img.src = url;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'attachment__remove';
+        btn.title = 'Удалить';
+        btn.textContent = '\u00d7';   // символ ×
+        btn.addEventListener('click', () => removeImage(i));
+        box.appendChild(img);
+        box.appendChild(btn);
+        wrap.appendChild(box);
+    });
+    // Показываем/скрываем drag&drop-зону в зависимости от наличия картинок.
+    const dz = $('#dropzone');
+    if (dz) dz.style.display = state.pendingImages.length ? '' : 'none';
+}
+
+// Убирает одну картинку из pendingImages и перерисовывает превью.
+function removeImage(index) {
+    if (index < 0 || index >= state.pendingImages.length) return;
+    state.pendingImages.splice(index, 1);
+    console.log(`[images] удалена 1, осталось ${state.pendingImages.length}`);
+    renderPreviews();
+    updateSendState();
+}
+
+// Лог размера изображений, которые сейчас "лежат" в потоке данных (data-URL).
+function logImages(label) {
+    const b64Chars = state.pendingImages.reduce((a, u) => a + u.length, 0);
+    console.log(`[images] ${label}: ${state.pendingImages.length} шт., WS-dанных ${(b64Chars / 1024).toFixed(1)} КБ`);
+}
+
+// file → data-URL через FileReader.
+function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(file);
+    });
+}
+
+// Сжимает картинку на клиенте (до maxSide по большей стороне, jpeg quality).
+// Делает base64 намного меньше — экономит место в WebSocket-фрейме.
+async function compressImage(file, maxSide = 1024, quality = 0.85) {
+    const bitmap = await createImageBitmap(file);
+    try {
+        const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+        const w = Math.round(bitmap.width * scale);
+        const h = Math.round(bitmap.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', quality);
+    } finally {
+        bitmap.close?.();
+    }
+}
+
+// Приём картинок из FileInput / drag&drop. Хранит уже сжатые data-URL.
+async function handleFiles(files) {
+    if (!files || files.length === 0) return;
+    const MAX_COUNT = 6;
+    const LIMIT_PER = 3 * 1024 * 1024;   // 3 МБ на файл (base64 раздувает в 1.33×)
+
+    const urls = [];
+    for (const f of files) {
+        if (!f || !f.type.startsWith('image/')) continue;
+        if (f.size > LIMIT_PER) {
+            appendMessage({ role: 'error', text: `«${f.name}» слишком большая (> ${Math.round(LIMIT_PER / 1024)} КБ). Сожмите её.` });
+            continue;
+        }
+        try {
+            const url = await compressImage(f, 1024, 0.85);
+            if (url) urls.push(url);
+        } catch (err) {
+            appendMessage({ role: 'error', text: `Не удалось обработать «${f.name}»: ${err?.message || err}` });
+        }
+        if (urls.length >= MAX_COUNT) break;
+    }
+    if (urls.length === 0) return;
+    state.pendingImages.push(...urls);
+    renderPreviews();
+    updateSendState();
+    logImages(`добавлено ${urls.length} шт.`);
+}
+
+// Превью превью (bubble пользователя) с картинками.
+function appendUserImages(images) {
+    if (!images || images.length === 0) return;
+    const inner = ensureInner();
+    const wrap = document.createElement('div');
+    wrap.className = 'msg__attachments';
+    images.forEach((url) => {
+        const img = document.createElement('img');
+        img.className = 'msg__image';
+        img.alt = 'картинка';
+        img.loading = 'lazy';
+        img.src = url;
+        img.addEventListener('click', () => window.open(url, '_blank'));
+        wrap.appendChild(img);
+    });
+    inner.appendChild(wrap);
+    scrollToBottom();
+}
+
+// Привязка всех трёх способов приёма картинок: file input, paste, drag&drop.
+function bindImageHandlers() {
+    const fileInput = $('#file-input');
+    const dz        = $('#dropzone');
+    if (!fileInput) return;
+
+    // 1) Выбор файлов через input (клик по дропзоне открывает диалог).
+    fileInput.addEventListener('change', () => {
+        handleFiles(fileInput.files);
+        fileInput.value = '';   // очищаем, чтобы можно было выбрать тот же файл снова
+    });
+    dz.addEventListener('click', () => fileInput.click());
+
+    // 2) Drag & drop в зону.
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+        e.preventDefault();
+        dz.classList.remove('dragover');
+        if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
+
+    // 3) Paste (Ctrl/Cmd+V) — ловим на document, чтобы работало и вне composer.
+    document.addEventListener('paste', async e => {
+        const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+        if (items.length === 0) return;
+        e.preventDefault();
+        const MAX_COUNT = 6, LIMIT_PER = 3 * 1024 * 1024;
+        const urls = [];
+        for (const item of items) {
+            if (!item || !item.type.startsWith('image/')) continue;
+            const f = item.getAsFile();
+            if (!f || f.size > LIMIT_PER) continue;
+            try { const url = await compressImage(f, 1024, 0.85); if (url) urls.push(url); } catch {}
+        }
+        if (urls.length === 0) return;
+        state.pendingImages.push(...urls);
+        renderPreviews();
+        updateSendState();
+        logImages('вставлено из буфера');
+    });
+
+    // 4) Fallback: drag&drop прямо в composer (если зона сейчас скрыта).
+    window.addEventListener('dragover', e => { e.preventDefault(); });
+    window.addEventListener('drop', e => {
+        e.preventDefault();
+        if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
 }
 
 function appendReasoningBlock() {
@@ -331,13 +503,26 @@ function sendChat(text) {
         return;
     }
 
-    appendMessage({ role: 'user', text: trimmed });
-    state.activeMessages.push({ role: 'user', content: trimmed });
+    appendMessage({ role: 'user', text: trimmed, images: state.pendingImages });
+    state.activeMessages.push({ role: 'user', content: trimmed, images: state.pendingImages });
 
+    // Картинки шлём как data-URL (сохранение на диск и отправка модели — на бэкенде, шаги 2-4).
+    logImages('отправлено');
     state.ws.send(JSON.stringify({
         type: 'chat',
-        payload: { chatId: state.activeChatId, text: trimmed },
+        payload: {
+            chatId: state.activeChatId,
+            text: trimmed,
+            images: state.pendingImages,   // массив data-URL
+        },
     }));
+
+    // Картинки после отправки уже не нужны — текст переиспользуем, превью очистим.
+    state.pendingImages = [];
+    renderPreviews();
+    autoResize();
+    updateSendState();
+    inputEl.focus();
 }
 
 // ---------- Incoming WS ----------
@@ -536,7 +721,8 @@ function autoResize() {
     inputEl.style.height = Math.min(inputEl.scrollHeight, 200) + 'px';
 }
 function updateSendState() {
-    sendBtn.disabled = inputEl.value.trim().length === 0
+    const hasContent = inputEl.value.trim().length > 0 || state.pendingImages.length > 0;
+    sendBtn.disabled = !hasContent
         || !state.ws || state.ws.readyState !== WebSocket.OPEN
         || !state.activeChatId;
 }
@@ -589,8 +775,10 @@ function bindChips(root = document) {
 async function init() {
     showWelcome();
     bindChips();
+    bindImageHandlers();
     autoResize();
     updateSendState();
+    renderPreviews();   // спрятать dropzone, если картинки не добавлялись
     connectWS();
 
     await loadChatList();

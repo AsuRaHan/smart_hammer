@@ -12,9 +12,10 @@
 namespace SHam::Systems {
 
 struct StoredMessage {
-    std::string role;      // "user" | "assistant"
+    std::string role;          // "user" | "assistant"
     std::string content;
-    std::string ts;        // ISO8601 UTC
+    std::string ts;            // ISO8601 UTC
+    std::vector<std::string> attachments;   // относительные пути: "<chatId>/<uuid>.<ext>"
 };
 
 struct ChatData {
@@ -48,7 +49,12 @@ public:
 
     bool AppendMessage(const std::string& chatId,
                        const std::string& role,
-                       const std::string& content);
+                       const std::string& content,
+                       const std::vector<std::string>& attachments = {});
+
+    // Декодирует data-URL картинки, сохраняет bytes на диск в data/<chats>/uploads/<chatId>/,
+    // возвращает относительный путь "<chatId>/<uuid>.<ext>" для mount /uploads (или "" при ошибке).
+    std::string SaveAttachment(const std::string& chatId, const std::string& dataUrl);
 
     bool SetTitle(const std::string& chatId, const std::string& title);
 

@@ -139,7 +139,14 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
     spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
 
-    m_store->AppendMessage(ev.chatId, "user", ev.text);
+    // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
+    // тёрн без картинок идёт как раньше (attachments = {} по умолчанию).
+    std::vector<std::string> attachments;
+    for (const auto& dataUrl : ev.images) {
+        std::string rel = m_store->SaveAttachment(ev.chatId, dataUrl);
+        if (!rel.empty()) attachments.push_back(rel);
+    }
+    m_store->AppendMessage(ev.chatId, "user", ev.text, attachments);
     m_store->AutoTitle(ev.chatId, ev.text);
 
     // Сигнал «начал» — пустой delta, клиент создаст живой пузырь.

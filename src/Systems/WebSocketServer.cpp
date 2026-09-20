@@ -13,6 +13,17 @@ inline std::string SafeDump(const nlohmann::json& j, int indent = -1)
 {
     return j.dump(indent, ' ', false, nlohmann::json::error_handler_t::replace);
 }
+
+// Логирует размер картинок из UI, чтобы видеть нагрузку на WebSocket:
+// сколько шт. и сколько байт total (data-URL ≈ raw-байты × 1.33 из-за base64).
+void logChatImages(const std::string& clientId, const std::string& chatId,
+                   const std::vector<std::string>& images)
+{
+    std::size_t bytes = 0;
+    for (const auto& u : images) bytes += u.size();
+    spdlog::info("[WS] {} chat={} images={} bytes={}",
+                 clientId, chatId, images.size(), bytes);
+}
 } // namespace
 namespace SHam::Systems {
 
@@ -279,12 +290,24 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
         if (type == "chat") {
             std::string chatId = payload.value("chatId", std::string{});
             std::string text   = payload.value("text", std::string{});
-            if (chatId.empty() || text.empty()) return;
+
+            // Разрешаем сообщение без текста, если пришёл хотя бы один кадр (только фото).
+            bool hasImages = payload.contains("images") && payload["images"].is_array();
+            if (chatId.empty() || (text.empty() && !hasImages)) return;
 
             Events::ChatMessage ev;
             ev.clientId = clientId;
             ev.chatId   = chatId;
             ev.text     = std::move(text);
+
+            // Картинки из UI — массив data-URL. Собираем их в ev.images.
+            if (hasImages && payload["images"].is_array()) {
+                for (const auto& img : payload["images"]) {
+                    if (img.is_string()) ev.images.push_back(img.get<std::string>());
+                }
+            }
+            // Логируем размер — поток данных подтверждён. Сохранять на диск — в шаге 2.
+            logChatImages(clientId, ev.chatId, ev.images);
             m_events->Emit(std::move(ev));
         } else if (type == "chat_load") {
             std::string chatId = payload.value("chatId", std::string{});
@@ -356,7 +379,15 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
 
     nlohmann::json msgs = nlohmann::json::array();
     for (auto& m : chat->messages) {
-        msgs.push_back({{"role", m.role}, {"content", m.content}, {"ts", m.ts}});
+        nlohmann::json mobj = {
+            {"role", m.role}, {"content", m.content}, {"ts", m.ts}
+        };
+        if (!m.attachments.empty()) {
+            nlohmann::json att = nlohmann::json::array();
+            for (auto& p : m.attachments) att.push_back("/uploads/" + p);
+            mobj["attachments"] = att;
+        }
+        msgs.push_back(mobj);
     }
     nlohmann::json j = {
         {"type", "chat_history"},

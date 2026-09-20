@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -13,8 +14,80 @@
 
 namespace SHam::Systems {
 
-namespace {
+// Реализация здесь, а не в анонимном namespace, потому что именно тут
+// определяются методы класса ChatStore (в анонимном namespace их нельзя).
 constexpr const char* kDefaultTitle = "Новый чат";
+
+// --- base64 + data-URL для картинок ---
+std::string Base64Decode(const std::string& in)
+{
+    static const int8_t TAB[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    };
+    std::string out;
+    int val = 0, bits = -8;
+    for (unsigned char c : in) {
+        int d = TAB[c];
+        if (d < 0) continue;   // пропускаем служебные символы (\n, \r и т.п.)
+        val = (val << 6) + d;
+        if (val > 0xFFFFu) val &= 0xFFFFu;   // держим 16 бит — не даём int переполниться на больших файлах
+        bits += 6;
+        if (bits >= 0) { out += static_cast<char>((val >> bits) & 0xFF); bits -= 8; }
+    }
+    return out;
+}
+
+// Парсит "data:image/png;base64,<payload>" -> mime, ext, чистый base64.
+std::string ParseDataUrl(const std::string& dataUrl,
+                         std::string& mime, std::string& ext, std::string& base64)
+{
+    auto comma = dataUrl.find(',');
+    if (comma == std::string::npos) return "";   // не data-URL
+
+    std::string prefix = dataUrl.substr(0, comma);
+    std::string payload = dataUrl.substr(comma + 1);
+
+    if (prefix.rfind("data:", 0) == 0) {
+        std::string m = prefix.substr(5);           // "image/png;base64"
+        auto semi = m.find(';');
+        mime = (semi == std::string::npos) ? m : m.substr(0, semi);
+    }
+
+    if (mime.find("png") != std::string::npos)         ext = "png";
+    else if (mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos) ext = "jpg";
+    else if (mime.find("webp") != std::string::npos)   ext = "webp";
+    else if (mime.find("gif") != std::string::npos)    ext = "gif";
+    else                                                ext = "bin";
+
+    if (payload.compare(0, 7, "base64,") == 0) payload = payload.substr(7);
+    else if (payload.compare(0, 6, "base64") == 0) payload = payload.substr(6);
+
+    base64 = payload;
+    return base64;
+}
+
+std::string GuessMime(const std::string& ext)
+{
+    if (ext == "png") return "image/png";
+    if (ext == "jpg" || ext == "jpeg") return "image/jpeg";
+    if (ext == "webp") return "image/webp";
+    if (ext == "gif") return "image/gif";
+    return "image/jpeg";
 }
 
 std::string ChatStore::NowIso()
@@ -94,6 +167,9 @@ void ChatStore::LoadFromDisk()
                     sm.role    = m.value("role", "user");
                     sm.content = m.value("content", "");
                     sm.ts      = m.value("ts", "");
+                    if (m.contains("attachments") && m["attachments"].is_array()) {
+                        for (auto& a : m["attachments"]) if (a.is_string()) sm.attachments.push_back(a.get<std::string>());
+                    }
                     c.messages.push_back(std::move(sm));
                 }
             }
@@ -114,11 +190,9 @@ bool ChatStore::SaveChatLocked(const ChatData& c) const
     j["updated_at"] = c.updated_at;
     j["messages"]   = nlohmann::json::array();
     for (auto& m : c.messages) {
-        j["messages"].push_back({
-            {"role", m.role},
-            {"content", m.content},
-            {"ts", m.ts}
-        });
+        nlohmann::json mobj = { {"role", m.role}, {"content", m.content}, {"ts", m.ts} };
+        if (!m.attachments.empty()) mobj["attachments"] = m.attachments;   // пути -> /uploads
+        j["messages"].push_back(mobj);
     }
 
     auto path = ChatPath(c.id);
@@ -180,7 +254,8 @@ std::vector<ChatSummary> ChatStore::List() const
 
 bool ChatStore::AppendMessage(const std::string& chatId,
                               const std::string& role,
-                              const std::string& content)
+                              const std::string& content,
+                              const std::vector<std::string>& attachments)
 {
     std::lock_guard lk(m_mtx);
     auto it = m_chats.find(chatId);
@@ -190,10 +265,46 @@ bool ChatStore::AppendMessage(const std::string& chatId,
     m.role    = role;
     m.content = content;
     m.ts      = NowIso();
+    m.attachments = attachments;   // дефолт {} — обычный текстовый тёрн
     it->second.messages.push_back(std::move(m));
     it->second.updated_at = NowIso();
     SaveChatLocked(it->second);
     return true;
+}
+
+std::string ChatStore::SaveAttachment(const std::string& chatId, const std::string& dataUrl)
+{
+    std::string mime, ext, base64, decoded;
+    if (base64.empty()) return "";
+    decoded = Base64Decode(base64);
+    if (decoded.empty()) return "";
+
+    std::error_code ec;
+    auto uploads = m_dir / "uploads";        // data/<chats>/uploads
+    auto chatDir = uploads / chatId;
+    std::filesystem::create_directories(chatDir, ec);
+    if (ec) {
+        spdlog::warn("[ChatStore] SaveAttachment: cannot create '{}': {}", chatDir.string(), ec.message());
+        return "";
+    }
+
+    std::string id = GenerateId();
+    auto path = chatDir / (id + "." + ext);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        spdlog::warn("[ChatStore] SaveAttachment: cannot write '{}'", path.string());
+        return "";
+    }
+    out << decoded;
+    out.close();
+    if (!out) {
+        spdlog::warn("[ChatStore] SaveAttachment: write failed for '{}'", path.string());
+        return "";
+    }
+
+    spdlog::info("[ChatStore] Saved image {} bytes -> '{}'", decoded.size(), path.string());
+    // Относительный путь от data/<chats>/uploads, чтобы URL стал "/uploads/<chatId>/<id>.<ext>".
+    return chatId + "/" + id + "." + ext;
 }
 
 bool ChatStore::SetTitle(const std::string& chatId, const std::string& title)

@@ -11,6 +11,8 @@ struct ChatMessage {
     std::string clientId;
     std::string chatId;
     std::string text;
+    // Картинки из UI (Vision): массив data-URL, готовы к отправке в модель.
+    std::vector<std::string> images;
 };
 
 struct ChatDelta {
