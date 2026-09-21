@@ -1,7 +1,9 @@
 // main.js — точка входа. Собирает модули и «верхнюю» проводку UI.
+import { api } from './utils.js';
 import {
     app, inputEl, sendBtn, chatSearchEl,
     btnToggle, btnNewChat, btnClear, btnExport, state,
+    WD_INPUT, WD_GO, WD_HINT,
 } from './store.js';
 import {
     autoResize, updateSendState, submitMessage,
@@ -12,6 +14,7 @@ import {
     loadChatList, createChat, selectChat, exportChat, renderChatList,
 } from './chats.js';
 import { connectWS } from './ws.js';
+import { setWorkingDirUI, showWorkingDir } from './working-dir.js';
 
 async function init() {
     bindImageHandlers();
@@ -25,9 +28,15 @@ async function init() {
     if (state.chats.length === 0) await createChat();
     else                          await selectChat(state.chats[0].id);
 
-    // Показываем текущую рабочую директорию агента.
-    WD_INPUT.value = '';
-    WD_GO.disabled = false;
+    // Показываем текущую рабочую директорию агента (через API /api/working-directory).
+    const wdResp = await api('GET', '/api/working-directory');
+    if (wdResp && wdResp.ok) {
+        showWorkingDir(wdResp.cwd);
+    } else {
+        // API недоступен/ошибка — просто оставляем пустое поле и кнопку активной.
+        WD_INPUT.value = '';
+        WD_GO.disabled = false;
+    }
 
     inputEl.focus();
 }

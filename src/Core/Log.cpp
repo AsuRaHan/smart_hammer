@@ -30,7 +30,7 @@ void Init(const std::string& filePath, const std::string& level)
 
         // Файл без цвета, с датой/временем и потоком.
         auto fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-            filePath, /*truncate=*/false);
+            filePath, /*truncate=*/true);
         fileSink->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [t:%t] %v");
         sinks.push_back(fileSink);
 

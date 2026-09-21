@@ -88,129 +88,146 @@ bool HttpServer::Init(Core::SystemContext& ctx)
                 "application/json");
     });
 
-// --- POST /api/working-directory ---
-// Смена рабочей директории агента из UI. Путь относительный от «дома» (exeDir)
-// либо абсолютный. Работает через ту же защиту, что и в WorkingDirectory::Set.
-m_server->Post("/api/working-directory", [this](const httplib::Request& req, httplib::Response& res) {
-    auto* wd = m_systems ? m_systems->Get<Core::WorkingDirectory>() : nullptr;
-    if (!wd) { res.status = 500; res.set_content("{\"error\":\"no_working_dir\"}", "application/json"); return; }
+    // --- POST /api/working-directory ---
+    // Смена рабочей директории агента из UI. Путь относительный от «дома» (exeDir)
+    // либо абсолютный. Работает через ту же защиту, что и в WorkingDirectory::Set.
+    //
+    // ВАЖНО: WorkingDirectory — это НЕ система (не наследуется от Core::System),
+    // поэтому m_systems->Get<Core::WorkingDirectory>() всегда возвращает nullptr.
+    //
+    // ctx.workingDirectory — это ЧЛЕН ЛОКАЛЬНОЙ переменной ctx из InitAll();
+    // по нему нельзя брать указатель, потому что ctx уничтожается сразу после
+    // возврата из InitAll(), а запросы приходят на другой нить позже.
+    // Вместо этого берём мутный реф-член SystemManager (живёт всё время работы app).
+    auto wd = &m_systems->WorkingDir();
+    m_server->Post("/api/working-directory", [this, wd](const httplib::Request& req, httplib::Response& res) {
+        if (!wd) { res.status = 500; res.set_content("{\"error\":\"no_working_dir\"}", "application/json"); return; }
 
-    std::string target;
-    if (!req.body.empty()) {
-        try {
-            auto j = nlohmann::json::parse(req.body);
-            target = j.value("path", "");
-        } catch (...) {}
-    }
-    if (target.empty()) { res.status = 400; res.set_content("{\"error\":\"empty_path\"}", "application/json"); return; }
+        std::string target;
+        if (!req.body.empty()) {
+            try {
+                auto j = nlohmann::json::parse(req.body);
+                target = j.value("path", "");
+            } catch (...) {}
+        }
+        if (target.empty()) { res.status = 400; res.set_content("{\"error\":\"empty_path\"}", "application/json"); return; }
 
-    const auto home = wd->ExeDir();
-    const bool ok = wd->Set(target, home);
-    if (ok) {
-        res.status = 200;
+        const auto home = wd->ExeDir();
+        const bool ok = wd->Set(target, home);
+        if (ok) {
+            res.status = 200;
+            res.set_content(nlohmann::json{{"ok", true}, {"cwd", wd->ToUtf8()}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                    "application/json");
+        } else {
+            res.status = 400;
+            res.set_content(nlohmann::json{{"ok", false}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                    "application/json");
+        }
+    });
+
+    // --- GET /api/working-directory ---
+    // Возвращает текущую рабочую директорию агента. Используется веб-интерфейсом,
+    // чтобы сразу показать актуальный CWD при открытии страницы.
+    m_server->Get("/api/working-directory", [this, wd](const httplib::Request&, httplib::Response& res) {
+        if (!wd) { res.status = 500; res.set_content("{\"error\":\"no_working_dir\"}", "application/json"); return; }
         res.set_content(nlohmann::json{{"ok", true}, {"cwd", wd->ToUtf8()}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
                 "application/json");
-    } else {
-        res.status = 400;
-        res.set_content(nlohmann::json{{"ok", false}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                "application/json");
-    }
-});
+    });
 
-// --- GET /api/chats ---
-m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
-    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
-    if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}", "application/json"); return; }
+    // --- GET /api/chats ---
+    m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}", "application/json"); return; }
 
-    nlohmann::json arr = nlohmann::json::array();
-    for (auto& c : store->List()) {
-        arr.push_back({
-            {"id", c.id}, {"title", c.title},
-            {"updated_at", c.updated_at}, {"message_count", c.message_count}
-        });
-    }
-    res.set_content(nlohmann::json{{"chats", arr}}.dump(), "application/json");
-});
-
-// --- POST /api/chats ---
-m_server->Post("/api/chats", [this](const httplib::Request& req, httplib::Response& res) {
-    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
-    if (!store) { res.status = 500; return; }
-
-    std::string title = "Новый чат";
-    if (!req.body.empty()) {
-        try {
-            auto j = nlohmann::json::parse(req.body);
-            title = j.value("title", title);
-        } catch (...) {}
-    }
-    std::string id = store->Create(title);
-    auto chat = store->Get(id);
-    nlohmann::json out = {{"id", id}, {"title", chat ? chat->title : title}};
-    res.status = 201;
-    res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                "application/json");
-});
-
-// --- GET /api/chats/:id ---
-m_server->Get(R"(/api/chats/([^/]+))",
-    [this](const httplib::Request& req, httplib::Response& res)
-{
-    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
-    if (!store) { res.status = 500; return; }
-
-    std::string id = req.matches[1];
-    auto chat = store->Get(id);
-    if (!chat) {
-        res.status = 404;
-        res.set_content("{\"error\":\"not_found\"}", "application/json");
-        return;
-    }
-    nlohmann::json msgs = nlohmann::json::array();
-    for (auto& m : chat->messages) {
-        nlohmann::json mobj = {
-            {"role", m.role}, {"content", m.content}, {"ts", m.ts}
-        };
-        if (!m.attachments.empty()) {
-            nlohmann::json att = nlohmann::json::array();
-            for (auto& p : m.attachments) att.push_back("/uploads/" + p);   // -> <img src>..
-            mobj["attachments"] = att;
+        nlohmann::json arr = nlohmann::json::array();
+        for (auto& c : store->List()) {
+            arr.push_back({
+                {"id", c.id}, {"title", c.title},
+                {"updated_at", c.updated_at}, {"message_count", c.message_count}
+            });
         }
-        if (!m.reasoning.empty()) mobj["reasoning"] = m.reasoning;
-        if (!m.tools.empty()) {
-            nlohmann::json arr = nlohmann::json::array();
-            for (const auto& t : m.tools) {
-                arr.push_back({
-                    {"callId", t.callId}, {"name", t.name},
-                    {"arguments", t.arguments}, {"result", t.result}
-                });
+        res.set_content(nlohmann::json{{"chats", arr}}.dump(), "application/json");
+    });
+
+    // --- POST /api/chats ---
+    m_server->Post("/api/chats", [this](const httplib::Request& req, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; return; }
+
+        std::string title = "Новый чат";
+        if (!req.body.empty()) {
+            try {
+                auto j = nlohmann::json::parse(req.body);
+                title = j.value("title", title);
+            } catch (...) {}
+        }
+        std::string id = store->Create(title);
+        auto chat = store->Get(id);
+        nlohmann::json out = {{"id", id}, {"title", chat ? chat->title : title}};
+        res.status = 201;
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                    "application/json");
+    });
+
+    // --- GET /api/chats/:id ---
+    m_server->Get(R"(/api/chats/([^/]+))",
+        [this](const httplib::Request& req, httplib::Response& res)
+    {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; return; }
+
+        std::string id = req.matches[1];
+        auto chat = store->Get(id);
+        if (!chat) {
+            res.status = 404;
+            res.set_content("{\"error\":\"not_found\"}", "application/json");
+            return;
+        }
+        nlohmann::json msgs = nlohmann::json::array();
+        for (auto& m : chat->messages) {
+            nlohmann::json mobj = {
+                {"role", m.role}, {"content", m.content}, {"ts", m.ts}
+            };
+            if (!m.attachments.empty()) {
+                nlohmann::json att = nlohmann::json::array();
+                for (auto& p : m.attachments) att.push_back("/uploads/" + p);   // -> <img src>..
+                mobj["attachments"] = att;
             }
-            mobj["tools"] = arr;
+            if (!m.reasoning.empty()) mobj["reasoning"] = m.reasoning;
+            if (!m.tools.empty()) {
+                nlohmann::json arr = nlohmann::json::array();
+                for (const auto& t : m.tools) {
+                    arr.push_back({
+                        {"callId", t.callId}, {"name", t.name},
+                        {"arguments", t.arguments}, {"result", t.result}
+                    });
+                }
+                mobj["tools"] = arr;
+            }
+            msgs.push_back(mobj);
         }
-        msgs.push_back(mobj);
-    }
-    nlohmann::json out = {
-        {"id", chat->id}, {"title", chat->title},
-        {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
-        {"messages", msgs}
-    };
-    res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                "application/json");
-});
+        nlohmann::json out = {
+            {"id", chat->id}, {"title", chat->title},
+            {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
+            {"messages", msgs}
+        };
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                    "application/json");
+    });
 
-// --- DELETE /api/chats/:id ---
-m_server->Delete(R"(/api/chats/([^/]+))",
-    [this](const httplib::Request& req, httplib::Response& res)
-{
-    auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
-    if (!store) { res.status = 500; return; }
+    // --- DELETE /api/chats/:id ---
+    m_server->Delete(R"(/api/chats/([^/]+))",
+        [this](const httplib::Request& req, httplib::Response& res)
+    {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; return; }
 
-    std::string id = req.matches[1];
-    bool ok = store->Delete(id);
-    res.status = ok ? 200 : 404;
-    res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                "application/json");
-});
+        std::string id = req.matches[1];
+        bool ok = store->Delete(id);
+        res.status = ok ? 200 : 404;
+        res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                    "application/json");
+    });
     m_server->set_error_handler([](const httplib::Request& req, httplib::Response& res) {
         if (res.status != 404) return;
 
@@ -220,7 +237,7 @@ m_server->Delete(R"(/api/chats/([^/]+))",
                 {"path",  req.path}
             };
             res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                "application/json");
+                        "application/json");
         } else {
             res.set_content("404 Not Found: " + req.path + "\n", "text/plain");
         }

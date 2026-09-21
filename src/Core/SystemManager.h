@@ -48,6 +48,10 @@ public:
 
     std::size_t Count() const { return m_systems.size(); }
 
+    // Доступ к рабочему директории процесса (не система — через SystemContext
+    // взять бы не удалось; системный ctx — локальная переменная в InitAll()).
+    WorkingDirectory& WorkingDir() { return m_workingDir; }
+
 private:
     Config&  m_config;
     EventBus& m_events;

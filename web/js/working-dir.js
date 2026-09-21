@@ -23,8 +23,10 @@ export async function setWorkingDirUI() {
 
     WD_GO.disabled = true;
     WD_GO.classList.add('wd-panel__go--busy');
-    WD_GO.querySelector('svg').style.display = 'none';
-    WD_GO.textContent = '…';
+    const svg = WD_GO.querySelector('svg');
+    if (svg) svg.style.display = 'none';
+    // appendChild (not textContent) so the <svg> stays in the DOM for cleanup.
+    WD_GO.appendChild(document.createTextNode('…'));
 
     try {
         const data = await api('POST', '/api/working-directory', { path: raw });
@@ -45,8 +47,10 @@ export async function setWorkingDirUI() {
     } finally {
         WD_GO.disabled = false;
         WD_GO.classList.remove('wd-panel__go--busy');
-        WD_GO.querySelector('svg').style.display = '';
-        WD_GO.textContent = '';
+        if (svg) svg.style.display = '';
+        // Убираем индикатор загрузки, не удаляя <svg>.
+        while (WD_GO.lastChild && WD_GO.lastChild.nodeType === Node.TEXT_NODE)
+            WD_GO.removeChild(WD_GO.lastChild);
     }
 }
 

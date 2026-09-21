@@ -51,7 +51,7 @@ void Config::ApplyDefaults()
             {"max_tokens",    262144},
             {"temperature",   0.7},
             {"max_tool_iterations", 1000},
-            {"system_prompt", "Ты — SHam, полезный AI-ассистент. Отвечай кратко и по делу."}
+            {"system_prompt", "Ты — Smart Hammer AI-ассистент. Отвечай кратко и по делу. [ВАЖНО] Всегда читай agent.md если его нет напомни пользователю его создать"}
         }},
         {"ws", {
             {"enabled", true},
