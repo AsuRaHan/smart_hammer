@@ -1,4 +1,4 @@
-#include "Tools/DeleteDirTool.h"
+#include "Tools/DeleteFileTool.h"
 
 #include <filesystem>
 #include <string>
@@ -7,9 +7,9 @@
 
 namespace SHam::Systems {
 
-std::string DeleteDirTool::getName() const { return "delete_file"; }
+std::string DeleteFileTool::getName() const { return "delete_file"; }
 
-std::string DeleteDirTool::getDescription() const {
+std::string DeleteFileTool::getDescription() const {
     return "Удаляет файл или папку (рекурсивно) проекта. Работает только внутри "
            "корня — путь выше корня (../...) запрещён. Удаление неатомарно: при "
            "сбое файл остаётся на месте. type='file' — только файл (папка → ошибка), "
@@ -17,7 +17,7 @@ std::string DeleteDirTool::getDescription() const {
            "папку удаляет рекурсивно. Возвращает OK и удалённый путь.";
 }
 
-nlohmann::json DeleteDirTool::getParameters() const {
+nlohmann::json DeleteFileTool::getParameters() const {
     return {
         {"type", "object"},
         {"properties", {
@@ -35,7 +35,7 @@ nlohmann::json DeleteDirTool::getParameters() const {
     };
 }
 
-std::string DeleteDirTool::execute(const nlohmann::json& args) const {
+std::string DeleteFileTool::execute(const nlohmann::json& args) const {
     const std::string path       = args.value("path", "");
     const std::string what       = args.value("type", "any");
     if (path.empty() || what.empty())

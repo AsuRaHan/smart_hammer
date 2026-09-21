@@ -1,16 +1,23 @@
-// main.js — точка входа (entry). Собирает слои и привязывает «верхний» UI.
-// Всё остальное (state, данные, рендер, композер, WebSocket) уже разнесено по слоям.
-import { app, chatSearch, inputEl, sendBtn, btnToggle, btnNewChat, btnClear, btnExport, state } from './store.js';
-import { showWelcome, autoResize, updateSendState, submitMessage, bindImageHandlers } from './composer.js';
-import { renderPreviews, renderMessages } from './render.js';
-import { loadChatList, createChat, selectChat, connectWS, exportChat, renderChatList } from './messaging.js';
+// main.js — точка входа. Собирает модули и «верхнюю» проводку UI.
+import {
+    app, inputEl, sendBtn, chatSearchEl,
+    btnToggle, btnNewChat, btnClear, btnExport, state,
+} from './store.js';
+import {
+    autoResize, updateSendState, submitMessage,
+    bindImageHandlers, renderPreviews,
+} from './composer.js';
+import { renderMessages } from './messages.js';
+import {
+    loadChatList, createChat, selectChat, exportChat, renderChatList,
+} from './chats.js';
+import { connectWS } from './ws.js';
 
 async function init() {
-    showWelcome();
     bindImageHandlers();
     autoResize();
     updateSendState();
-    renderPreviews();   // спрятать dropzone, если картинки не добавлялись
+    renderPreviews();
     connectWS();
 
     await loadChatList();
@@ -20,20 +27,32 @@ async function init() {
     inputEl.focus();
 }
 
-// ---------- Wiring: верхние кнопки и ввод ----------
+// ---------- Wiring ----------
 btnToggle.addEventListener('click', () => {
     if (window.matchMedia('(max-width: 720px)').matches) app.classList.toggle('sidebar-open');
     else                                                 app.classList.toggle('sidebar-collapsed');
 });
 btnNewChat.addEventListener('click', createChat);
-btnClear.addEventListener('click', () => renderMessages([], { showWelcome: true }));
+btnClear.addEventListener('click', () => renderMessages([]));
 btnExport.addEventListener('click', exportChat);
-chatSearch.addEventListener('input', () => renderChatList(chatSearch.value));
+chatSearchEl.addEventListener('input', () => renderChatList(chatSearchEl.value));
 
 inputEl.addEventListener('input', () => { autoResize(); updateSendState(); });
 inputEl.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitMessage(); }
 });
 sendBtn.addEventListener('click', submitMessage);
+
+// Чипсы из welcome шлют 'chip:pick' из messages.js — ловим и подставляем в input.
+document.addEventListener('chip:pick', e => {
+    inputEl.value = e.detail;
+    autoResize(); updateSendState(); inputEl.focus();
+});
+
+// На ресайз окна — прибираем класс сайдбара, чтобы флаг не «подвис».
+window.addEventListener('resize', () => {
+    const isMobile = window.matchMedia('(max-width: 720px)').matches;
+    if (!isMobile) app.classList.remove('sidebar-open');
+});
 
 init();

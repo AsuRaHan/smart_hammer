@@ -1,9 +1,4 @@
-// utils.js — чистые хелперы. Никаких импортов и побочных эффектов.
-
-export function scrollToBottom() {
-    const el = document.querySelector('#messages');
-    if (el) el.scrollTop = el.scrollHeight;
-}
+// utils.js — чистые хелперы. Никаких импортов, никаких side-effect'ов.
 
 export function nowTime() {
     return new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -31,35 +26,29 @@ export async function api(method, path, body) {
     return ct.includes('application/json') ? r.json() : r.text();
 }
 
-export function escapeHTML(str) {
-    return str?.replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
+// Держим низ вьюпорта у самого нового блока. Если блок торчит — подтягиваем,
+// если уехал вверх — тоже. Минимальный скролл, чтобы reason/tool-блоки не «убегали».
+export function pinToBottom(el) {
+    const c = document.querySelector('#messages');
+    if (!c) return;
+    if (!el) { c.scrollTop = c.scrollHeight; return; }
+    const r  = el.getBoundingClientRect();
+    const cr = c.getBoundingClientRect();
+    const gap = r.bottom - cr.bottom;
+    if (gap > 0)       c.scrollTop += gap;
+    else if (gap < -1) c.scrollTop -= (-gap) - 1;
 }
 
-export function fileToDataUrl(file) {
-    return new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(r.result);
-        r.onerror = reject;
-        r.readAsDataURL(file);
-    });
-}
-
-// Сжимает картинку на клиенте (до maxSide по большей стороне, jpeg quality).
-// Делает base64 намного меньше — экономит место в WebSocket-фрейме.
+// Сжимаем картинку в браузере: maxSide по большей стороне, jpeg с quality.
 export async function compressImage(file, maxSide = 1024, quality = 0.85) {
     const bitmap = await createImageBitmap(file);
     try {
         const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-        const w = Math.round(bitmap.width * scale);
+        const w = Math.round(bitmap.width  * scale);
         const h = Math.round(bitmap.height * scale);
         const canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(bitmap, 0, 0, w, h);
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
         return canvas.toDataURL('image/jpeg', quality);
     } finally {
         bitmap.close?.();

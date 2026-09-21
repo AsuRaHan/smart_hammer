@@ -10,7 +10,7 @@
 #include "Tools/WriteFileTool.h"
 #include "Tools/ListDirTool.h"
 #include "Tools/EditFileTool.h"
-#include "Tools/DeleteDirTool.h"
+#include "Tools/DeleteFileTool.h"
 #include "Tools/RunCommandTool.h"
 #include "Tools/GitHubTool.h"
 
@@ -32,7 +32,7 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
         std::make_shared<EditFileTool>(),
         std::make_shared<ListDirTool>(),
         std::make_shared<WriteFileTool>(),
-        std::make_shared<DeleteDirTool>(),
+        std::make_shared<DeleteFileTool>(),
         std::make_shared<RunCommandTool>(),
         std::make_shared<GitHubTool>()
     };

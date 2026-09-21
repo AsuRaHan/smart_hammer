@@ -4,7 +4,7 @@
 
 namespace SHam::Systems {
 
-class DeleteDirTool : public ITool {
+class DeleteFileTool : public ITool {
 public:
     std::string getName() const override;
     std::string getDescription() const override;

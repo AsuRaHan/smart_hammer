@@ -1,5 +1,4 @@
 #include "Systems/LlmClient.h"
-
 #include <httplib.h>
 #include <algorithm>
 #include <map>

@@ -18,6 +18,19 @@ add_subdirectory(external/json)
 # --- external/cpp-httplib ---
 add_subdirectory(external/cpp-httplib)
 
+# # --- Подключаем локальный llama.cpp из вашей директории ---
+# # Включаем аппаратное ускорение видеокарты (например, NVIDIA CUDA)
+# set(GGML_CUDA ON CACHE BOOL "" FORCE)
+# # Указываем путь к исходникам и билд-директорию внутри нашего проекта
+# # Сохраняем ваш стандарт C++20 во временную переменную
+# set(OLD_CMAKE_CXX_STANDARD ${CMAKE_CXX_STANDARD})
+# # Временно переключаем глобальный флаг CMake на C++17 перед подключением llama.cpp
+# set(CMAKE_CXX_STANDARD 17)
+# # Подключаем локальный llama.cpp (теперь он сконфигурируется как C++17 проект)
+# add_subdirectory("E:/ai_training/llama.cpp" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp_build")
+# # Возвращаем ваш стандарт C++20 обратно для вашего проекта SHam
+# set(CMAKE_CXX_STANDARD ${OLD_CMAKE_CXX_STANDARD})
+
 # --- наш проект: Исходный код C++ ---
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/src/*.cpp"
@@ -59,6 +72,7 @@ target_link_libraries(${APP_NAME} PRIVATE
     spdlog::spdlog
     nlohmann_json::nlohmann_json
     httplib::httplib
+    # llama
 )
 
 # Куда сохранять скомпилированный .exe файл
