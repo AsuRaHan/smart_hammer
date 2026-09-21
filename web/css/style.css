@@ -647,7 +647,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
     color: var(--muted-2);
     transition: transform .15s;
 }
-
+.msg__reasoning > summary > svg {
+    animation: pulse 1.4s infinite;
+}
 .msg__reasoning:not(.collapsed) > summary::after { transform: rotate(180deg); }
 .msg__reasoning:not(.collapsed) > summary { border-bottom: 1px solid var(--border); }
 
@@ -686,7 +688,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-radius: 50%;
     background: var(--warn);
     box-shadow: 0 0 0 3px rgba(240,182,87,.15);
-    animation: pulse 1.4s infinite;
+    /* animation: pulse 1.4s infinite; */
     flex-shrink: 0;
 }
 .msg__tool--ok  .msg__tool__status {

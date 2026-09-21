@@ -72,6 +72,7 @@ export function showWelcome() {
             <h1>Привет, я Smart Hammer</h1>
             <p>Ваш AI-агент. Задайте вопрос или начните с подсказки.</p>
             <div class="welcome__chips">
+                <button class="chip">agent.md</button>
                 <button class="chip">Что ты умеешь?</button>
                 <button class="chip">Покажи состояние системы</button>
                 <button class="chip">Составь план на день</button>

@@ -95,7 +95,8 @@ ITool* LlmClient::FindLocalTool(const std::string& name) const {
 }
 
 // --- Чистое исполнение инструмента (без UI). ---
-std::string LlmClient::ExecuteRawTool(ITool& tool, const nlohmann::json& args) {
+std::string LlmClient::ExecuteRawTool(ITool& tool, const nlohmann::json& args)
+{
     return tool.execute(args);
 }
 
@@ -151,7 +152,19 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev, const std:
     step.arguments    = arguments;
     step.result       = result;
 
+    spdlog::debug("[LlmClient] tool_call done name='{}' id='{}' result={} bytes first32='{}'",
+                  name, resolvedCallId, result.size(),
+                  result.size() <= 320 ? result : (result.substr(0, 320) + "..."));
+
     return result;
+}
+
+// --- Лог одного сырого SSE-чанка, пришедшего от модели (без парсинга). ---
+static void LogSseRaw(const std::string& payload)
+{
+    spdlog::trace("[LlmClient] SSE raw payload={} bytes first128='{}'",
+                  payload.size(),
+                  payload.size() <= 128 ? payload : (payload.substr(0, 128) + "..."));
 }
 
 // --- Обработка одного блока сырых байт SSE: строки data:, JSON-чанки, аккумуляторы tool_calls. ---
@@ -172,12 +185,23 @@ void LlmClient::ConsumeSse(std::string& buffer, SseAccumulator& acc,
         // ContentReceiver продолжает читать до EOF (иначе httplib даст Canceled).
         if (payload == "[DONE]") continue;
 
+        // LogSseRaw(payload);
+
         try {
             auto j = nlohmann::json::parse(payload);
             if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) continue;
 
             const auto& delta = j["choices"][0].value("delta", nlohmann::json::object());
             if (!delta.is_object()) continue;
+
+            // --- Логируем, какие поля пришли в этом чанке (чтобы видеть, чего нет). ---
+            // std::string hasContent = delta.contains("content") ? "yes" : "no";
+            // std::string hasReasoning = delta.contains("reasoning_content") ? "yes" : "no";
+            // std::string hasReasoningAlt = delta.contains("reasoning") ? "yes" : "no";
+            // std::string hasToolCalls = delta.contains("tool_calls") ? "yes" : "no";
+            // spdlog::debug("[LlmClient] SSE delta fields: content={} reasoning={} reasoning_alt={} tool_calls={} raw='{}'",
+            //               hasContent, hasReasoning, hasReasoningAlt, hasToolCalls,
+            //               payload.size() <= 300 ? payload : (payload.substr(0, 300) + "..."));
 
             if (delta.contains("content") && delta["content"].is_string()) {
                 emitDelta(delta["content"].get<std::string>(), Events::DeltaKind::Content);
@@ -191,19 +215,16 @@ void LlmClient::ConsumeSse(std::string& buffer, SseAccumulator& acc,
                 for (const auto& tc : delta["tool_calls"]) {
                     const int idx = tc.value("index", 0);
                     auto& a = acc.toolCalls[idx];
-                    //spdlog::trace("[LlmClient] tool_call#{} id='{}' name='{}' arguments_raw='{}'",
-                    //              idx, tc.value("id", ""),
-                    //              tc.contains("function") && tc["function"].contains("name") ? tc["function"]["name"].dump() : "",
-                    //              tc.contains("function") && tc["function"].contains("arguments") ? tc["function"]["arguments"].dump() : "");
                     if (tc.contains("id") && tc["id"].is_string()) a.id = tc["id"].get<std::string>();
                     if (tc.contains("function") && tc["function"].is_object()) {
                         const auto& fn = tc["function"];
-                        // spdlog::trace("[LlmClient] tool_call#{} fn.name='{}' fn.arguments='{}'",
-                        //               idx, fn.value("name", ""), fn.value("arguments", ""));
-                        if (fn.contains("name") && fn["name"].is_string())
+                        if (fn.contains("name") && fn["name"].is_string()) {
+                            // spdlog::debug("[LlmClient] SSE tool_call#{} name='{}' id='{}'",
+                            //               idx, fn["name"].get<std::string>(),
+                            //               a.id.empty() ? "(none yet)" : a.id);
                             a.name = fn["name"].get<std::string>();
-
-                        // --- Аргументы: складываем по чанкам, независимо от типа.
+                        }
+                        // --- Аргументы: складываем по чанкам, независимо от типа. ---
                         // OpenAI присылает arguments как JSON-строку; некоторые
                         // серверы — как объект/массив. Нормализуем всё к строке.
                         if (fn.contains("arguments")) {
@@ -213,13 +234,15 @@ void LlmClient::ConsumeSse(std::string& buffer, SseAccumulator& acc,
                             } else if (argVal.is_object() || argVal.is_array()) {
                                 a.arguments += argVal.dump();
                             }
-                            // number/bool/null -> ничего не добавляем.
+                            // spdlog::debug("[LlmClient] SSE tool_call#{} args_len={} accumulated={} first64='{}'",
+                            //               idx, argVal.dump().size(), a.arguments.size(),
+                            //               a.arguments.size() <= 128 ? a.arguments : (a.arguments.substr(0, 128) + "..."));
                         }
                     }
                 }
             }
         } catch (const std::exception& e) {
-            spdlog::debug("[LlmClient] SSE parse skip: {} | '{}'", e.what(), payload.substr(0, 200));
+            spdlog::warn("[LlmClient] SSE parse error: {} | payload='{}'", e.what(), payload.substr(0, 200));
         }
     }
 }
@@ -227,6 +250,10 @@ void LlmClient::ConsumeSse(std::string& buffer, SseAccumulator& acc,
 // --- Весь цикл модели: setup + стрим-петля с tool calls. ---
 LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                                        const std::vector<StoredMessage>& history) {
+    spdlog::info("[LlmClient] Chat start chatId='{}' clientId='{}' text_len={} images={} history={} model='{}'",
+                 input.chatId, input.clientId, input.text.size(), input.images.size(),
+                 history.size(), m_cfg.model);
+
     ThinkResult out;
 
     if (!m_cfg.enabled) {
@@ -237,6 +264,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
     std::string scheme, host, pathPrefix;
     int port = 80;
     if (!ParseBaseUrl(m_cfg.base_url, scheme, host, port, pathPrefix)) {
+        spdlog::error("[LlmClient] bad base_url '{}' — {}", m_cfg.base_url, "not parseable");
         out.isError = true;
         out.content = "Некорректный llm.base_url";
         return out;
@@ -310,6 +338,8 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
 
     try {
         for (int iter = 0; iter < m_cfg.max_tool_iterations; ++iter) {
+            if (iter > 0)
+                spdlog::warn("[LlmClient] iteration {} of {} started", iter, m_cfg.max_tool_iterations);
             std::string buffer;
             std::string iterContent;
             std::string iterReasoning;
@@ -343,6 +373,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 return true;
             };
 
+            // --- Лог запроса: модель, кол-во сообщений, размер картинки (без base64). ---
             nlohmann::json body = {
                 {"model", m_cfg.model},
                 {"messages", messages},
@@ -352,20 +383,54 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             };
             if (!tools_array.empty()) body["tools"] = tools_array;
 
+            // spdlog::debug("[LlmClient] POST {} model='{}' messages={} tools={}",
+            //               pathPrefix + "/v1/chat/completions", m_cfg.model,
+            //               messages.size(), tools_array.empty() ? 0 : tools_array.size());
+            // for (std::size_t mi = 0; mi < messages.size(); ++mi) {
+            //     const auto& msg = messages[mi];
+            //     std::size_t imgCount = 0;
+            //     if (msg.contains("content") && msg["content"].is_array()) {
+            //         for (const auto& part : msg["content"]) {
+            //             if (part.contains("image_url") && part["image_url"].contains("url") &&
+            //                 part["image_url"]["url"].is_string()) {
+            //                 const std::string& u = part["image_url"]["url"].get<std::string>();
+            //                 spdlog::debug("[LlmClient]   msg[{}] part=image_url url_len={} first64='{}'",
+            //                               mi, u.size(),
+            //                               u.size() <= 128 ? u : (u.substr(0, 128) + "..."));
+            //                 imgCount++;
+            //             } else {
+            //                 spdlog::debug("[LlmClient]   msg[{}] part=text text_len={}",
+            //                               mi, part["text"].dump().size());
+            //             }
+            //         }
+            //     } else {
+            //         spdlog::debug("[LlmClient]   msg[{}] role='{}' content_len={}",
+            //                       mi, msg.value("role", "?"), msg.value("content", "").size());
+            //     }
+            //     if (imgCount)
+            //         spdlog::debug("[LlmClient]   msg[{}] images={} (vision={})",
+            //                       mi, imgCount, m_cfg.vision);
+            // }
+            // spdlog::debug("[LlmClient] request body={} bytes", body.dump().size());
+
             auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body.dump(),
                                  "application/json", receiver);
             if (!res) {
+                spdlog::error("[LlmClient] POST failed: {}", httplib::to_string(res.error()));
                 out.isError = true;
                 out.content = std::string("Ошибка связи с моделью: ") + httplib::to_string(res.error());
                 return out;
             }
             if (res->status != 200) {
+                spdlog::warn("[LlmClient] POST HTTP {} body={} bytes '{}'",
+                             res->status, res->body.size(), res->body.substr(0, 500));
                 out.isError = true;
                 out.content = "Модель вернула HTTP " + std::to_string(res->status)
-                             + ": " + res->body.substr(0, 300);
+                              + ": " + res->body.substr(0, 300);
                 return out;
             }
             if (aborted) {
+                spdlog::info("[LlmClient] aborted before final answer; content={} bytes", iterContent.size());
                 out.content   = iterContent;
                 out.reasoning = iterReasoning;
                 out.tools     = std::move(collected);
@@ -374,6 +439,13 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
 
             // Есть tool calls?
             if (!acc.toolCalls.empty()) {
+                spdlog::info("[LlmClient] parsed {} tool_call(s):", acc.toolCalls.size());
+                for (auto& [idx, a] : acc.toolCalls) {
+                    spdlog::info("[LlmClient]   tc#{} name='{}' id='{}' args_len={} first128='{}'",
+                                 idx, a.name, a.id, a.arguments.size(),
+                                 a.arguments.size() <= 128 ? a.arguments : (a.arguments.substr(0, 128) + "..."));
+                }
+
                 // Сообщение ассистента с tool_calls (обязательно для API).
                 nlohmann::json tcArray = nlohmann::json::array();
                 for (auto& [idx, a] : acc.toolCalls) {
@@ -393,12 +465,6 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 };
                 messages.push_back(assistantMsg);
 
-                // --- Отладка: финальные склеенные вызовы до выполнения (чем дошли аргументы) ---
-                // for (auto& [idx, a] : acc.toolCalls) {
-                //     spdlog::info("[LlmClient] [DEBUG] tool_call name='{}' id='{}' args='{}' args_len={}",
-                //                  a.name, a.id, a.arguments, a.arguments.size());
-                // }
-
                 // Выполняем каждый инструмент.
                 // collected заранее резервируем под один StoredToolStep на каждый tool-call:
                 // ExecuteToolCall заполняет этот шаг (callId/name/arguments/result), и мы
@@ -406,9 +472,9 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 // collected[idx] падал с "vector subscript out of range".
                 collected.resize(acc.toolCalls.size());
                 for (auto& [idx, a] : acc.toolCalls) {
-                    // spdlog::info("[LlmClient] Tool call: {} ({})", a.name, a.arguments);
+                    spdlog::info("[LlmClient] executing tool '{}' (id='{}')", a.name, a.id);
                     std::string result = ExecuteToolCall(input, a.id, a.name, a.arguments, collected[idx]);
-                    // spdlog::info("[LlmClient] Tool call result: {}", result);
+                    spdlog::info("[LlmClient] tool '{}' result={} bytes", a.name, result.size());
                     messages.push_back({
                         {"role", "tool"},
                         {"tool_call_id", a.id},
@@ -425,6 +491,8 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             }
 
             // Нет tool calls — это финальный ответ.
+            spdlog::info("[LlmClient] final answer; content={} bytes reasoning={} bytes",
+                         iterContent.size(), iterReasoning.size());
             finalContent   += iterContent;
             finalReasoning += iterReasoning;
             out.content     = finalContent;
@@ -432,9 +500,10 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             out.tools       = std::move(collected);
             return out;
         }
+        spdlog::warn("[LlmClient] exceeded {} tool iterations", m_cfg.max_tool_iterations);
         out.isError = true;
         out.content = "Превышен лимит вызовов инструментов ("
-                    + std::to_string(m_cfg.max_tool_iterations) + " итераций)";
+                     + std::to_string(m_cfg.max_tool_iterations) + " итераций)";
     } catch (const std::exception& e) {
         spdlog::error("[LlmClient] Chat выбросил исключение: {}", e.what());
         out.isError = true;

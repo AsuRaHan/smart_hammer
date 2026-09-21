@@ -12,6 +12,10 @@
 #include <random>
 #include <sstream>
 
+#ifdef _WIN32
+#include <windows.h>   // GetFileSizeEx — для проверки tellg()
+#endif
+
 namespace SHam::Systems {
 
 // Реализация здесь, а не в анонимном namespace, потому что именно тут
@@ -105,8 +109,8 @@ std::string Base64Encode(const std::string& input)
         if (i + 2 < input.size()) out += T[n & 0x3F];
     }
     size_t mod = input.size() % 3;
-    if (mod == 1) out += "====";
-    else if (mod == 2) out += "==";
+    if (mod == 1) out += "==";    // 1 остаточный байт -> 2 char + "=="
+    else if (mod == 2) out += "=";   // 2 остаточных байта -> 3 char + "="
     return out;
 }
 
@@ -387,10 +391,39 @@ std::string ChatStore::SaveAttachment(const std::string& chatId, const std::stri
 
 std::string ChatStore::DataUrlForPath(const std::string& path)
 {
+    spdlog::trace("[ChatStore] DataUrlForPath ENTRY: input path arg bytes={} content='{}'",
+                  path.size(), path);
+    if (path.empty()) {
+        spdlog::warn("[ChatStore::DataUrlForPath] empty path arg -> returning \"\"");
+        return "";
+    }
+
     std::error_code ec;
     // Путь из SaveAttachment относительный к data/<chats>/uploads — восстанавливаем тот же префикс.
     std::filesystem::path p = (m_dir / "uploads") / path;
-    if (!std::filesystem::is_regular_file(p, ec)) return "";
+    spdlog::trace("[ChatStore] DataUrlForPath: resolved path full='{}'", p.string());
+    if (!std::filesystem::is_regular_file(p, ec)) {
+        spdlog::warn("[ChatStore::DataUrlForPath] not a regular file (ec='{}') for '{}'", ec.message(), p.string());
+        return "";
+    }
+
+    // Сначала получаем реальный размер через Win32 API, чтобы сразу отличить
+    // memory corruption (tellg() врёт) от genuinely большого файла.
+    std::streamsize winBytes = 0;
+    #ifdef _WIN32
+    {
+        HANDLE h = ::CreateFileW(p.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                 nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER winSize;
+            winSize.QuadPart = 0;
+            if (GetFileSizeEx(h, &winSize)) {
+                winBytes = (static_cast<std::streamsize>(winSize.HighPart) << 32) + winSize.LowPart;
+            }
+            ::CloseHandle(h);
+        }
+    }
+    #endif
 
     std::ifstream f(p, std::ios::binary);
     if (!f) {
@@ -399,17 +432,30 @@ std::string ChatStore::DataUrlForPath(const std::string& path)
     }
 
     std::streamsize size;
-    spdlog::trace("[ChatStore] DataUrlForPath: reading image file {} bytes (path={})",
-                size, p.string());
-
     f.seekg(0, std::ios::end);
     size = f.tellg();
     f.seekg(0, std::ios::beg);
-    if (size <= 0) return "";
+    spdlog::trace("[ChatStore] DataUrlForPath: ifstream tellg()={} bytes, Win32={} bytes (path={})",
+                  size, winBytes, p.string());
+
+    // Если tellg() не совпадает с реальным размером файла — это memory corruption
+    // или артефакт, а не большой файл. Не пытаемся читать гигантский буфер.
+    if (size != winBytes) {
+        spdlog::warn("[ChatStore::DataUrlForPath] SIZE MISMATCH! tellg()={} ({} bytes) vs Win32 GetFileSizeEx={} ({} bytes) for '{}'. Not reading — treating as corrupt.",
+                     size, size, winBytes, winBytes, p.string());
+        return "";
+    }
+    if (size <= 0) {
+        spdlog::warn("[ChatStore::DataUrlForPath] zero/negative size={} for '{}'", size, p.string());
+        return "";
+    }
 
     std::vector<char> buf(static_cast<size_t>(size));
     f.read(buf.data(), size);
-    if (!f) return "";
+    if (!f) {
+        spdlog::warn("[ChatStore::DataUrlForPath] read failed for '{}'", p.string());
+        return "";
+    }
 
     return "data:" + GuessMime(p.extension().string()) + ";base64," + Base64Encode(std::string(buf.data(), buf.size()));
 }

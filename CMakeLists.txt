@@ -10,13 +10,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # --- external/spdlog ---
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_TESTS   OFF CACHE BOOL "" FORCE)
-add_subdirectory(external/spdlog)
-
+# EXCLUDE_FROM_ALL заставит CMake собирать spdlog только ОДИН раз 
+# и больше не трогать его при изменениях в src/
+add_subdirectory(external/spdlog EXCLUDE_FROM_ALL)
 # --- external/nlohmann_json ---
-add_subdirectory(external/json)
-
+add_subdirectory(external/json EXCLUDE_FROM_ALL)
 # --- external/cpp-httplib ---
-add_subdirectory(external/cpp-httplib)
+add_subdirectory(external/cpp-httplib EXCLUDE_FROM_ALL)
+
 
 # # --- Подключаем локальный llama.cpp из вашей директории ---
 # # Включаем аппаратное ускорение видеокарты (например, NVIDIA CUDA)
