@@ -87,6 +87,56 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .sidebar__search input::placeholder { color: var(--muted-2); }
 
+.wd-panel {
+    margin: 4px 12px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--panel-2);
+}
+.wd-panel__label {
+    display: block;
+    padding: 9px 10px 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+.wd-panel__row {
+    display: flex;
+    gap: 6px;
+}
+.wd-panel__input {
+    flex: 1;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+    transition: border-color .12s ease, box-shadow .12s ease;
+}
+.wd-panel__input::placeholder { color: var(--muted-2); }
+.wd-panel__input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(91, 141, 239, .25);
+}
+.wd-panel__go {
+    width: 34px;
+    display: grid; place-items: center;
+    background: var(--accent);
+    border: 0;
+    border-radius: 7px;
+    color: #fff;
+    transition: background .12s ease, transform .08s ease;
+}
+.wd-panel__go:hover { background: #4d7de0; }
+.wd-panel__go:active { transform: scale(.94); }
+.wd-panel__hint {
+    padding: 6px 10px 9px;
+    font-size: 11px;
+    color: var(--muted-2);
+}
+
 .chat-list {
     flex: 1;
     overflow-y: auto;

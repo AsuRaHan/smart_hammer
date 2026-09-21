@@ -22,6 +22,9 @@ export const btnToggle  = $('#btn-toggle-sidebar');
 
 export const btnScrollBottom   = $('#btn-scroll-bottom');
 export const scrollBottomBadge = $('#scroll-bottom-badge');
+export const WD_INPUT   = $('#wd-input');
+export const WD_GO      = $('#wd-go');
+export const WD_HINT    = $('#wd-hint');
 
 export const WS_PORT = 8091;
 export const WS_PATH = '/ws';

@@ -25,6 +25,10 @@ async function init() {
     if (state.chats.length === 0) await createChat();
     else                          await selectChat(state.chats[0].id);
 
+    // Показываем текущую рабочую директорию агента.
+    WD_INPUT.value = '';
+    WD_GO.disabled = false;
+
     inputEl.focus();
 }
 

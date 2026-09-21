@@ -13,6 +13,7 @@
 #include "Tools/DeleteFileTool.h"
 #include "Tools/RunCommandTool.h"
 #include "Tools/GitHubTool.h"
+#include "Tools/WorkingDirectoryTool.h"
 
 namespace SHam::Systems {
 
@@ -34,7 +35,8 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
         std::make_shared<WriteFileTool>(),
         std::make_shared<DeleteFileTool>(),
         std::make_shared<RunCommandTool>(),
-        std::make_shared<GitHubTool>()
+        std::make_shared<GitHubTool>(),
+        std::make_shared<WorkingDirectoryTool>(ctx.workingDirectory)
     };
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);

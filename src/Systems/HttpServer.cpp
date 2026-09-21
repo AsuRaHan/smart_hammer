@@ -88,6 +88,35 @@ bool HttpServer::Init(Core::SystemContext& ctx)
                 "application/json");
     });
 
+// --- POST /api/working-directory ---
+// Смена рабочей директории агента из UI. Путь относительный от «дома» (exeDir)
+// либо абсолютный. Работает через ту же защиту, что и в WorkingDirectory::Set.
+m_server->Post("/api/working-directory", [this](const httplib::Request& req, httplib::Response& res) {
+    auto* wd = m_systems ? m_systems->Get<Core::WorkingDirectory>() : nullptr;
+    if (!wd) { res.status = 500; res.set_content("{\"error\":\"no_working_dir\"}", "application/json"); return; }
+
+    std::string target;
+    if (!req.body.empty()) {
+        try {
+            auto j = nlohmann::json::parse(req.body);
+            target = j.value("path", "");
+        } catch (...) {}
+    }
+    if (target.empty()) { res.status = 400; res.set_content("{\"error\":\"empty_path\"}", "application/json"); return; }
+
+    const auto home = wd->ExeDir();
+    const bool ok = wd->Set(target, home);
+    if (ok) {
+        res.status = 200;
+        res.set_content(nlohmann::json{{"ok", true}, {"cwd", wd->ToUtf8()}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+    } else {
+        res.status = 400;
+        res.set_content(nlohmann::json{{"ok", false}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+    }
+});
+
 // --- GET /api/chats ---
 m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
     auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;

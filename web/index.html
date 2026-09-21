@@ -35,6 +35,22 @@
             <input type="text" id="chat-search" placeholder="Поиск чатов…">
         </div>
 
+        <div class="wd-panel">
+            <label class="wd-panel__label" for="wd-input">Рабочая директория</label>
+            <div class="wd-panel__row">
+                <input type="text" id="wd-input" placeholder="D:\work\proj" spellcheck="false" autocomplete="off"
+                       class="wd-panel__input">
+                <button id="wd-go" class="wd-panel__go" title="Переключить">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none"
+                         stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M9 11 12 14l3-3"/>
+                        <path d="m21 15-4-4a2.83 2.83 0 0 0-4 0"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="wd-panel__hint" id="wd-hint">Укажи папку, в которой агент будет работать.</div>
+        </div>
+
         <nav class="chat-list" id="chat-list">
             <!-- элементы добавляет JS -->
         </nav>

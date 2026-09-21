@@ -12,12 +12,72 @@
 
 namespace Core {
 
-Application::Application()  = default;
+Application::Application(std::vector<std::string> args)
+    : m_args(std::move(args))
+{
+}
 Application::~Application() = default;
+
+bool Application::ParseCommandLine(const std::vector<std::string>& args)
+{
+    std::filesystem::path positional;       // папка из positional-аргумента
+    bool haveOption = false;                // встретили ли мы явную опцию -wd
+
+    for (size_t i = 0; i < args.size(); ++i) {
+        const auto& arg = args[i];
+
+        // Опция в кавычках: -wd "D:\work\proj" или --working-directory "..."
+        if (arg.rfind("-wd", 0) == 0) {
+            positional = arg.substr(3);
+            haveOption = true;
+            continue;
+        }
+        if (arg.rfind("--working-directory=", 0) == 0) {
+            positional = arg.substr(18);
+            haveOption = true;
+            continue;
+        }
+        // Опция без аргумента: -wd или --working-directory (значение следует далее).
+        if (arg == "-wd" || arg == "--working-directory") {
+            // Берём следующий непустой аргумент как значение.
+            for (size_t j = i + 1; j < args.size(); ++j) {
+                if (!args[j].empty()) { positional = args[j]; haveOption = true; break; }
+            }
+            continue;
+        }
+        // Positional-аргумент (папка без флага): sh.exe "D:\work\proj"
+        if (!positional.empty()) break;   // уже нашли папку
+        if (!arg.empty()) positional = arg;
+    }
+
+    if (positional.empty()) return false;
+
+    // Приводим путь к UTF-8 (WorkingDirectory::Set принимает std::string).
+    std::string wd = positional.string();
+    if (haveOption) {
+        spdlog::info("[Core] CLI working directory: {}", wd);
+    } else {
+        spdlog::info("[Core] CLI positional working directory: {}", wd);
+    }
+
+    const auto home = m_workingDir.ExeDir();
+    if (m_workingDir.Set(wd, home)) {
+        return true;
+    }
+    spdlog::warn("[Core] CLI working directory refused: {}", wd);
+    return false;
+}
 
 bool Application::Init()
 {
     if (m_initialized) return true;
+
+    // --- Командная строка ---
+    // Если в argv указана папка (positionally или через -wd/--working-directory),
+    // переключаем рабочую директорию процесса на неё. Приоритет над конфигом.
+    if (ParseCommandLine(m_args)) {
+        spdlog::info("[Core] Working directory set from CLI = {}", m_workingDir.CurrentDir().string());
+    }
 
     // --- Config ---
     // Путь к конфиг-файлу всегда относительно «дома», а не CWD, иначе при
