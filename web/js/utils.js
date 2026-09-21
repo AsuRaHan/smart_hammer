@@ -1,5 +1,28 @@
 // utils.js — чистые хелперы. Никаких импортов, никаких side-effect'ов.
 
+// ---- Sticky-скролл: прилипаем к низу, пока пользователь не отлип сам ----
+let _sticky = true;
+
+export function isSticky()      { return _sticky; }
+export function setSticky(v)    { _sticky = !!v; }
+
+// Порог в пикселях: «почти внизу» считаем низом.
+// 60px — комфортно: работает и на тач-скролле, и на инерционном.
+export const SCROLL_THRESHOLD = 60;
+
+export function pinToBottom(el, { force = false } = {}) {
+    if (!force && !_sticky) return;         // ← пользователь ушёл читать — не дёргаем
+    const c = document.querySelector('#messages');
+    if (!c) return;
+    if (!el) { c.scrollTop = c.scrollHeight; return; }
+
+    const r  = el.getBoundingClientRect();
+    const cr = c.getBoundingClientRect();
+    const gap = r.bottom - cr.bottom;
+    if (gap > 0)       c.scrollTop += gap;
+    else if (gap < -1) c.scrollTop -= (-gap) - 1;
+}
+
 export function nowTime() {
     return new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
@@ -36,19 +59,6 @@ export async function api(method, path, body) {
     if (!r.ok) throw new Error(`${method} ${path} → ${r.status}`);
     const ct = r.headers.get('content-type') ?? '';
     return ct.includes('application/json') ? r.json() : r.text();
-}
-
-// Держим низ вьюпорта у самого нового блока. Если блок торчит — подтягиваем,
-// если уехал вверх — тоже. Минимальный скролл, чтобы reason/tool-блоки не «убегали».
-export function pinToBottom(el) {
-    const c = document.querySelector('#messages');
-    if (!c) return;
-    if (!el) { c.scrollTop = c.scrollHeight; return; }
-    const r  = el.getBoundingClientRect();
-    const cr = c.getBoundingClientRect();
-    const gap = r.bottom - cr.bottom;
-    if (gap > 0)       c.scrollTop += gap;
-    else if (gap < -1) c.scrollTop -= (-gap) - 1;
 }
 
 // Сжимаем картинку в браузере: maxSide по большей стороне, jpeg с quality.

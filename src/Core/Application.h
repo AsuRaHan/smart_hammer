@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Core/EventBus.h"
 #include "Core/SystemManager.h"
+#include "Core/WorkingDirectory.h"
 
 #include <chrono>
 #include <cstdint>
@@ -23,9 +24,10 @@ public:
     Application& operator=(const Application&) = delete;
 
     // Доступ для систем/плагинов, если нужно.
-    Config&        GetConfig()   { return *m_config; }
-    EventBus&      Events()      { return m_events; }
-    SystemManager& Systems()     { return *m_systems; }
+    Config&         GetConfig()    { return *m_config; }
+    EventBus&       Events()       { return m_events; }
+    SystemManager&  Systems()      { return *m_systems; }
+    WorkingDirectory& WorkingDir() { return m_workingDir; }
 
 private:
     void Tick(double dt);
@@ -44,6 +46,7 @@ private:
     std::unique_ptr<Config>        m_config;
     EventBus                       m_events;
     std::unique_ptr<SystemManager> m_systems;
+    WorkingDirectory               m_workingDir;
 };
 
 } // namespace Core

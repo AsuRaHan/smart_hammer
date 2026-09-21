@@ -2,6 +2,8 @@
 
 #include <string_view>
 
+#include "Core/WorkingDirectory.h"
+
 namespace Core {
 
 class Config;
@@ -14,6 +16,7 @@ struct SystemContext {
     Config&   config;
     EventBus& events;
     SystemManager& systems;
+    WorkingDirectory& workingDirectory;
 };
 
 class System {

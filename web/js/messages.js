@@ -1,9 +1,27 @@
 // messages.js — рендер сообщений и «живого» хода ассистента.
-import { state, messagesEl } from './store.js';
-import { nowTime, pinToBottom, escapeHTML } from './utils.js';
+import { state, messagesEl, btnScrollBottom } from './store.js';
+// import { nowTime, pinToBottom, escapeHTML } from './utils.js';
 import { renderMarkdown } from './markdown.js';
+import { bindSmoothDetails, expand, collapse } from './smooth-details.js';
+import {
+    nowTime, pinToBottom, escapeHTML, setSticky, SCROLL_THRESHOLD, isSticky,
+} from './utils.js';
 
 // ---------- Публичный API ----------
+
+export function bindAutoScroll() {
+    messagesEl.addEventListener('scroll', () => {
+        const gap = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+        setSticky(gap < SCROLL_THRESHOLD);
+        btnScrollBottom.hidden = isSticky();
+    }, { passive: true });
+
+    btnScrollBottom.addEventListener('click', () => {
+        setSticky(true);
+        btnScrollBottom.hidden = true;
+        pinToBottom(null, { force: true });
+    });
+}
 
 // Полная перерисовка истории из массива сообщений.
 // Поддерживаем все роли, которые сохраняет бэкенд:
@@ -31,6 +49,7 @@ export function renderMessages(messages) {
             appendAssistantStatic({ text: m.content });
         }
     }
+    setSticky(true);
     pinToBottom();
 }
 
@@ -74,7 +93,7 @@ export function appendUserMessage({ text, images } = {}) {
     if (images?.length) appendImages(body, images);
 
     ensureInner().appendChild(el);
-    pinToBottom(el);
+    pinToBottom(el, { force: true });   // ← «я сам написал — хочу видеть низ»
     return el;
 }
 
@@ -223,46 +242,50 @@ export function completeToolCall({ callId, result, isError = false }) {
 export function finalizeAssistantTurn({ text, reasoning } = {}) {
     const s = state.streaming;
 
+    // --- Путь 1: стрима не было (реконнект или потеря дельт) ---
     if (!s) {
-        // Статичная отрисовка полного ответа.
         const el   = buildMessageEl('assistant');
         const body = el.querySelector('.msg__body');
         el.querySelector('.msg__text')?.remove();
+
         const partsEl = document.createElement('div');
         partsEl.className = 'msg__parts';
         body.appendChild(partsEl);
 
         if (reasoning) {
-            const rb = createReasoningBlock(partsEl);
+            const rb = createReasoningBlock(partsEl, { collapsed: true });
             rb.raw = reasoning;
             rb.bodyEl.textContent = reasoning;
-            rb.el.open = false;      // в истории — свёрнуто
         }
         if (text) {
             const cb = createContentBlock(partsEl);
             cb.raw = text;
             cb.bodyEl.innerHTML = renderMarkdown(text);
         }
-        syncReasoning(reasoning);
+
         ensureInner().appendChild(el);
         pinToBottom(el);
         return;
     }
 
-    // Синхронизируем финальный текст с последним контент-блоком.
+    // --- Путь 2: стрим был — доводим до финала ---
     if (text) {
         const last = lastContentBlock(s.partsEl);
         if (last) {
             last.raw = text;
             last.bodyEl.innerHTML = renderMarkdown(text);
-        } else if (!hasContentBlock(s.partsEl)) {
+        } else {
+            // Стрим был, но контента не пришло — рисуем блок сейчас.
             const cb = createContentBlock(s.partsEl);
             cb.raw = text;
             cb.bodyEl.innerHTML = renderMarkdown(text);
         }
     }
 
-    syncReasoning(reasoning);
+    // Схлопываем все открытые reasoning/tool-блоки.
+    s.msgEl.querySelectorAll('details.msg__reasoning, details.msg__tool')
+        .forEach(d => collapse(d));
+
     s.msgEl.classList.remove('streaming');
     state.streaming = null;
     pinToBottom();
@@ -294,10 +317,9 @@ function buildMessageEl(role) {
     return el;
 }
 
-function createReasoningBlock(parent) {
+function createReasoningBlock(parent, { collapsed = true } = {}) {
     const el = document.createElement('details');
     el.className = 'msg__reasoning';
-    el.open = false;
     el.innerHTML = `
         <summary>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none"
@@ -306,8 +328,13 @@ function createReasoningBlock(parent) {
             </svg>
             <span>Размышления</span>
         </summary>
-        <div class="reasoning__body"></div>`;
+        <div class="details-wrap">
+            <div class="details-inner">
+                <div class="reasoning__body"></div>
+            </div>
+        </div>`;
     parent.appendChild(el);
+    bindSmoothDetails(el, { collapsed });
     return {
         type: 'reasoning',
         el,
@@ -327,10 +354,9 @@ function createContentBlock(parent) {
 // Тело — это секции «Аргументы» и «Результат» (по отдельности, с экранированием).
 // Используется и в живом ходе (addToolCall/completeToolCall), и при статичном
 // воспроизведении (appendToolMessageStatic).
-function createToolBlock(parent, { name, args, result, isError = false } = {}) {
+function createToolBlock(parent, { name, args, collapsed = true }) {
     const el = document.createElement('details');
-    el.className = 'msg__tool' + (isError ? ' msg__tool--err' : ' msg__tool--ok');
-    el.open = false;
+    el.className = 'msg__tool';
     el.innerHTML = `
         <summary class="msg__tool__head">
             <span class="msg__tool__status"></span>
@@ -338,23 +364,15 @@ function createToolBlock(parent, { name, args, result, isError = false } = {}) {
             <span class="msg__tool__name"></span>
             <span class="msg__tool__arrow">▾</span>
         </summary>
-        <div class="msg__tool__body"></div>`;
+        <div class="details-wrap">
+            <div class="details-inner">
+                <div class="msg__tool__body"></div>
+            </div>
+        </div>`;
     el.querySelector('.msg__tool__name').textContent = name ?? 'unknown';
-
-    const body = el.querySelector('.msg__tool__body');
-    if (args != null && args !== '') {
-        const argsBox = document.createElement('div');
-        argsBox.className = 'msg__tool__args';
-        argsBox.innerHTML = `<div class="msg__tool__args-label">Аргументы</div><pre class="msg__tool__args-code">${escapeHTML(formatArgs(args))}</pre>`;
-        body.appendChild(argsBox);
-    }
-    if (result != null && result !== '') {
-        const resBox = document.createElement('div');
-        resBox.className = 'msg__tool__result';
-        resBox.innerHTML = `<div class="msg__tool__result-label">Результат</div><pre class="msg__tool__result-code">${escapeHTML(stringifyResult(result))}</pre>`;
-        body.appendChild(resBox);
-    }
+    el.querySelector('.msg__tool__body').textContent = formatArgs(args);
     parent.appendChild(el);
+    bindSmoothDetails(el, { collapsed });
     return el;
 }
 
@@ -426,7 +444,10 @@ function hasContentBlock(parent) {
 }
 function lastContentBlock(parent) {
     const all = parent.querySelectorAll('.msg__content');
-    return all.length ? { bodyEl: all[all.length - 1] } : null;
+    if (!all.length) return null;
+    const el = all[all.length - 1];
+    // raw нам не важен — мы его всё равно перезапишем; bodyEl достаточно
+    return { el, bodyEl: el, raw: '' };
 }
 
 function formatArgs(args) {

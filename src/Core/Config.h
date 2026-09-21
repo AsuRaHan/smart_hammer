@@ -34,6 +34,11 @@ public:
 
     const std::filesystem::path& Path() const { return m_path; }
 
+    // Путь «дома» приложения (папка со SHam.exe). Используется как база для
+    // конфига/чатов/логов/веб-интерфейса, чтобы они не терялись при смене
+    // рабочей директории агента. Доступен только после инициализации Application.
+    const std::filesystem::path& Home() const { return m_home; }
+
 private:
     // Заполняет m_data значениями по умолчанию.
     void ApplyDefaults();
@@ -47,6 +52,7 @@ private:
 private:
     std::filesystem::path m_path;
     nlohmann::json        m_data;
+    std::filesystem::path m_home;
 };
 
 // --- Реализации шаблонов ---

@@ -20,11 +20,14 @@ bool Application::Init()
     if (m_initialized) return true;
 
     // --- Config ---
-    m_config = std::make_unique<Config>("config.json");
+    // Путь к конфиг-файлу всегда относительно «дома», а не CWD, иначе при
+    // смене рабочей директории агента конфиг мог бы исчезнуть.
+    m_config = std::make_unique<Config>(m_workingDir.ExeDir() / "config.json");
     if (!m_config->Load()) {
         spdlog::critical("[Core] Config load failed");
         return false;
     }
+    spdlog::info("[Core] Home = {}", m_config->Home().string());
 
     // --- Log level ---
     try {
@@ -33,6 +36,16 @@ bool Application::Init()
         Core::Log::Init(file, level);
     } catch (const std::exception& e) {
         spdlog::warn("[Core] Invalid log.level: {}", e.what());
+    }
+
+    // --- Рабочая директория агента ---
+    // По умолчанию (app.working_directory пуст) рабочая директория = CWD
+    // процесса (обычно папка с exe = свой проект). Так агент «видит себя».
+    if (!m_workingDir.ApplyFromConfig(m_config->Home())) {
+        spdlog::info("[Core] Working directory = CWD = {}",
+                     m_workingDir.CurrentDir().string());
+    } else {
+        spdlog::info("[Core] Working directory = {}", m_workingDir.CurrentDir().string());
     }
 
     // --- Realtime ---
@@ -47,7 +60,7 @@ bool Application::Init()
     kMaxFrameTime = maxFrameMs / 1000.0;
 
     // --- Systems ---
-    m_systems = std::make_unique<SystemManager>(*m_config, m_events);
+    m_systems = std::make_unique<SystemManager>(*m_config, m_events, m_workingDir);
 
     m_systems->Add<SHam::Systems::ChatStore>();       // <-- первым
     m_systems->Add<SHam::Systems::HttpServer>();

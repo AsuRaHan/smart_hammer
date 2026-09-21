@@ -20,6 +20,9 @@ export const btnClear   = $('#btn-clear');
 export const btnExport  = $('#btn-export');
 export const btnToggle  = $('#btn-toggle-sidebar');
 
+export const btnScrollBottom   = $('#btn-scroll-bottom');
+export const scrollBottomBadge = $('#scroll-bottom-badge');
+
 export const WS_PORT = 8091;
 export const WS_PATH = '/ws';
 export const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:${WS_PORT}${WS_PATH}`;

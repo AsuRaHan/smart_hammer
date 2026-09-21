@@ -20,7 +20,7 @@ namespace SHam::Systems {
 
 // Координатор чата: подписка на сообщения, очередь задач, воркер, хранилище.
 // Логика модели (стрим + tool calls) вынесена в LlmClient, а сами тулы — в
-// отдельные файлы по src/Systems/Tools/. AgentSystem теперь очень тонкий слой.
+// отдельные файлы по src/Tools/. AgentSystem теперь очень тонкий слой.
 class AgentSystem final : public Core::System {
 public:
     AgentSystem() = default;

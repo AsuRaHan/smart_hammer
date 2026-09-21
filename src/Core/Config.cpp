@@ -1,4 +1,5 @@
 #include "Core/Config.h"
+#include "Core/Platform.h"
 
 #include <fstream>
 
@@ -7,6 +8,11 @@ namespace Core {
 Config::Config(std::filesystem::path path)
     : m_path(std::move(path))
 {
+    // «Дом» = папка со SHam.exe, независимо от CWD запуска.
+    // Используется как база для конфига/чатов/логов/веб-интерфейса.
+    m_home = Platform::ExecutableDir();
+    spdlog::debug("[Config] Home (exe dir) = {}", m_home.string());
+
     ApplyDefaults();
 }
 
@@ -15,7 +21,10 @@ void Config::ApplyDefaults()
     m_data = {
         {"app", {
             {"name",    "Smart Hammer"},
-            {"version", "0.1.0"}
+            {"version", "0.1.0"},
+            // Рабочая директория агента (относительно «дома»). Пусто = CWD
+            // процесса (обычно папка с exe = свой проект).
+            {"working_directory", ""}
         }},
         {"log", {
             {"level", "trace"},

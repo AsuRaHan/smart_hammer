@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/System.h"
+#include "Core/WorkingDirectory.h"
 
 #include <memory>
 #include <type_traits>
@@ -13,7 +14,7 @@ class EventBus;
 
 class SystemManager {
 public:
-    SystemManager(Config& config, EventBus& events);
+    SystemManager(Config& config, EventBus& events, WorkingDirectory& workingDirectory);
     ~SystemManager();
 
     SystemManager(const SystemManager&) = delete;
@@ -50,6 +51,7 @@ public:
 private:
     Config&  m_config;
     EventBus& m_events;
+    WorkingDirectory& m_workingDir;
     std::vector<std::unique_ptr<System>> m_systems;
 };
 

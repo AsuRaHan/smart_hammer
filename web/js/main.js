@@ -7,7 +7,7 @@ import {
     autoResize, updateSendState, submitMessage,
     bindImageHandlers, renderPreviews,
 } from './composer.js';
-import { renderMessages } from './messages.js';
+import { renderMessages, bindAutoScroll } from './messages.js';
 import {
     loadChatList, createChat, selectChat, exportChat, renderChatList,
 } from './chats.js';
@@ -15,6 +15,7 @@ import { connectWS } from './ws.js';
 
 async function init() {
     bindImageHandlers();
+    bindAutoScroll();
     autoResize();
     updateSendState();
     renderPreviews();

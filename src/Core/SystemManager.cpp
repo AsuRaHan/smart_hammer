@@ -4,14 +4,14 @@
 
 namespace Core {
 
-SystemManager::SystemManager(Config& config, EventBus& events)
-    : m_config(config), m_events(events) {}
+SystemManager::SystemManager(Config& config, EventBus& events, WorkingDirectory& workingDirectory)
+    : m_config(config), m_events(events), m_workingDir(workingDirectory) {}
 
 SystemManager::~SystemManager() = default;
 
 bool SystemManager::InitAll()
 {
-    SystemContext ctx{ m_config, m_events, *this };
+    SystemContext ctx{ m_config, m_events, *this, m_workingDir };
 
     for (auto& sys : m_systems) {
         spdlog::info("[SysMgr] Init '{}'", sys->Name());

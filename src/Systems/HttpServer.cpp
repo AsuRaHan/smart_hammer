@@ -40,10 +40,12 @@ bool HttpServer::Init(Core::SystemContext& ctx)
     }
 
     const std::string rootStr = ctx.config.Get<std::string>("http.root", "web");
-    if (!rootStr.empty()) {
-        m_root = std::filesystem::absolute(rootStr).lexically_normal();
+    std::error_code ec;
+    m_root = std::filesystem::absolute(rootStr, ec).lexically_normal();
+    if (ec) {
+        spdlog::error("[HttpServer::Init] Cannot resolve http.root='{}': {}", rootStr, ec.message());
+        return false;
     }
-
     // Было: m_server = std::make_unique<httplib::Server>();
     // make_unique создаёт unique_ptr с default_delete, а нам нужен свой.
     m_server.reset(new httplib::Server());
