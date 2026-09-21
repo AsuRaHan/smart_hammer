@@ -665,5 +665,37 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .msg__tool--err .msg__tool__body { color: var(--err); }
 
+/* Секции «Аргументы» и «Результат» внутри блока инструмента */
+.msg__tool__args,
+.msg__tool__result {
+    margin-top: 8px;
+    padding: 8px 12px;
+    background: #0a0d12;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+.msg__tool__args-label,
+.msg__tool__result-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    color: var(--muted-2);
+    margin-bottom: 4px;
+}
+.msg__tool__args-code,
+.msg__tool__result-code {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #cfd6e4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 300px;
+    overflow-y: auto;
+}
+.msg__tool--err .msg__tool__result-code { color: var(--err); }
+
 /* Открытые reasoning/tool в «живом» ходе — с мягкой анимацией появления */
 .msg--assistant.streaming .msg__parts > * { animation: fade .18s ease; }

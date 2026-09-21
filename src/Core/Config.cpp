@@ -14,7 +14,7 @@ void Config::ApplyDefaults()
 {
     m_data = {
         {"app", {
-            {"name",    "SHam"},
+            {"name",    "Smart Hammer"},
             {"version", "0.1.0"}
         }},
         {"log", {

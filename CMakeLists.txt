@@ -28,7 +28,7 @@ add_subdirectory(external/cpp-httplib)
 # set(CMAKE_CXX_STANDARD 17)
 # # Подключаем локальный llama.cpp (теперь он сконфигурируется как C++17 проект)
 # add_subdirectory("E:/ai_training/llama.cpp" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp_build")
-# # Возвращаем ваш стандарт C++20 обратно для вашего проекта SHam
+# # Возвращаем ваш стандарт C++20 обратно для вашего проекта Smart Hammer
 # set(CMAKE_CXX_STANDARD ${OLD_CMAKE_CXX_STANDARD})
 
 # --- наш проект: Исходный код C++ ---

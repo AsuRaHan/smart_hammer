@@ -12,11 +12,23 @@
 
 namespace SHam::Systems {
 
+// Шаг выполнения инструмента: одна модель-вызов + его результат.
+struct StoredToolStep {
+    std::string callId;       // id вызова, присланный моделью
+    std::string name;         // имя инструмента
+    std::string arguments;    // JSON-строка аргументов
+    std::string result;       // результат выполнения
+};
+
 struct StoredMessage {
-    std::string role;          // "user" | "assistant"
+    std::string role;          // "user" | "assistant" | "reasoning" | "tool_call" | "tool_result"
     std::string content;
     std::string ts;            // ISO8601 UTC
     std::vector<std::string> attachments;   // относительные пути: "<chatId>/<uuid>.<ext>"
+    // Размышления агента (final reasoning, идущее вместе с финальным ответом).
+    std::string reasoning;
+    // Выполненные шаги инструментов: [{callId, name, arguments, result}].
+    std::vector<StoredToolStep> tools;
 };
 
 struct ChatData {
@@ -49,9 +61,15 @@ public:
     std::vector<ChatSummary>   List() const;
 
     bool AppendMessage(const std::string& chatId,
-                       const std::string& role,
-                       const std::string& content,
-                       const std::vector<std::string>& attachments = {});
+                        const std::string& role,
+                        const std::string& content,
+                        const std::vector<std::string>& attachments = {});
+
+    // Размышления агента (final reasoning, идущее вместе с финальным ответом).
+    bool AppendReasoning(const std::string& chatId, const std::string& reasoning);
+
+    // Один шаг инструмента: модель-вызов + результат выполнения.
+    bool AppendToolStep(const std::string& chatId, const StoredToolStep& step);
 
     // Декодирует data-URL картинки, сохраняет bytes на диск в data/<chats>/uploads/<chatId>/,
     // возвращает относительный путь "<chatId>/<uuid>.<ext>" для mount /uploads (или "" при ошибке).

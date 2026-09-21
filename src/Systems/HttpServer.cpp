@@ -145,6 +145,17 @@ m_server->Get(R"(/api/chats/([^/]+))",
             for (auto& p : m.attachments) att.push_back("/uploads/" + p);   // -> <img src>..
             mobj["attachments"] = att;
         }
+        if (!m.reasoning.empty()) mobj["reasoning"] = m.reasoning;
+        if (!m.tools.empty()) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& t : m.tools) {
+                arr.push_back({
+                    {"callId", t.callId}, {"name", t.name},
+                    {"arguments", t.arguments}, {"result", t.result}
+                });
+            }
+            mobj["tools"] = arr;
+        }
         msgs.push_back(mobj);
     }
     nlohmann::json out = {

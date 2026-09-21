@@ -1,11 +1,16 @@
 // messages.js — рендер сообщений и «живого» хода ассистента.
 import { state, messagesEl } from './store.js';
-import { nowTime, pinToBottom } from './utils.js';
+import { nowTime, pinToBottom, escapeHTML } from './utils.js';
 import { renderMarkdown } from './markdown.js';
 
 // ---------- Публичный API ----------
 
-// Полная перерисовка истории из массива {role, content, attachments}.
+// Полная перерисовка истории из массива сообщений.
+// Поддерживаем все роли, которые сохраняет бэкенд:
+//   user            -> пузыр пользователя;
+//   reasoning       -> свёрнутый блок «Размышления»;
+//   tool_call       -> пузыр ассистента с блоком инструмента (имя/аргументы/результат);
+//   assistant       -> обычный markdown-ответ.
 export function renderMessages(messages) {
     messagesEl.innerHTML = '';
     state.streaming = null;
@@ -18,6 +23,10 @@ export function renderMessages(messages) {
     for (const m of messages) {
         if (m.role === 'user') {
             appendUserMessage({ text: m.content, images: m.attachments });
+        } else if (m.role === 'tool_call' || m.role === 'tool_result') {
+            appendToolMessageStatic(toolMessageFromData(m));
+        } else if (m.role === 'reasoning') {
+            appendReasoningStatic(m.content || '');
         } else {
             appendAssistantStatic({ text: m.content });
         }
@@ -25,11 +34,23 @@ export function renderMessages(messages) {
     pinToBottom();
 }
 
+// Перехватывает tool-сообщение из хранилища: имя/аргументы/результат могут
+// лежать либо в m.content (имя), либо в m.tools[].{name,arguments,result}.
+function toolMessageFromData(m) {
+    const step = (m.tools && m.tools.length && m.tools[0]) || {};
+    return {
+        name:       m.content || step.name || 'unknown',
+        arguments:  step.arguments ?? '',
+        result:     step.result ?? '',
+        isError:    !!m.isError,
+    };
+}
+
 export function showWelcome() {
     messagesEl.innerHTML = `
         <div class="welcome">
             <div class="welcome__logo">S</div>
-            <h1>Привет, я SHam</h1>
+            <h1>Привет, я Smart Hammer</h1>
             <p>Ваш AI-агент. Задайте вопрос или начните с подсказки.</p>
             <div class="welcome__chips">
                 <button class="chip">Что ты умеешь?</button>
@@ -67,7 +88,7 @@ export function appendError(text) {
     return el;
 }
 
-// История: assistant без стрима (reasoning не сохраняется бэкендом).
+// История: assistant-ответ без стрима (markdown-разметка).
 export function appendAssistantStatic({ text }) {
     removeWelcome();
     const el   = buildMessageEl('assistant');
@@ -77,6 +98,41 @@ export function appendAssistantStatic({ text }) {
     ensureInner().appendChild(el);
     pinToBottom(el);
     return el;
+}
+
+// История: шаге инструмента (tool_call). Рисуем пузыр ассистента с
+// свёрнутым блоком: имя инструмента в шапке, а под ним — аргументы и результат.
+export function appendToolMessageStatic({ name, arguments: args, result, isError = false } = {}) {
+    removeWelcome();
+    const el   = buildMessageEl('assistant');
+    el.querySelector('.msg__text')?.remove();
+    const body = el.querySelector('.msg__body');
+    const partsEl = document.createElement('div');
+    partsEl.className = 'msg__parts';
+    body.appendChild(partsEl);
+    // В истории блок раскрываем сразу — чтобы результат инструмента был виден без клика
+    // (в живом ходе он свёрнут, и раскрывается по нажатию).
+    const toolEl = createToolBlock(partsEl, { name, args, result, isError });
+    toolEl.open = true;
+    ensureInner().appendChild(el);
+    pinToBottom(el);
+    return el;
+}
+
+// История: размышления агента — свёрнутый блок «Размышления».
+export function appendReasoningStatic(reasoning) {
+    removeWelcome();
+    const el   = buildMessageEl('assistant');
+    el.querySelector('.msg__text')?.remove();
+    const body = el.querySelector('.msg__body');
+    const partsEl = document.createElement('div');
+    partsEl.className = 'msg__parts';
+    body.appendChild(partsEl);
+    const rb = createReasoningBlock(partsEl);
+    rb.raw = reasoning;
+    rb.bodyEl.textContent = reasoning;
+    ensureInner().appendChild(el);
+    pinToBottom(el);
 }
 
 // ---------- Стриминг «живого» хода ----------
@@ -137,6 +193,8 @@ export function addToolCall({ callId, name, arguments: args }) {
     const el = createToolBlock(s.partsEl, { name, args });
     if (callId) s.toolEls.set(callId, el);
     pinToBottom(s.msgEl);
+    // Синхронизируем с activeMessages, чтобы renderMessages мог пересобрать ход.
+    syncToolMessage({ callId, name, arguments: args, result: '' });
     return el;
 }
 
@@ -146,9 +204,18 @@ export function completeToolCall({ callId, result, isError = false }) {
     const el = s.toolEls.get(callId);
     if (!el) return;
 
-    const body = el.querySelector('.msg__tool__body');
-    body.textContent = stringifyResult(result);
-    el.classList.add(isError ? 'msg__tool--err' : 'msg__tool--ok');
+    if (isError && !el.classList.contains('msg__tool--err')) el.classList.add('msg__tool--err');
+
+    // Убираем старый результат (если был) и рисуем свежий — вместе с аргументами.
+    el.querySelectorAll('.msg__tool__result').forEach(n => n.remove());
+    const resBox = document.createElement('div');
+    resBox.className = 'msg__tool__result';
+    resBox.innerHTML = `<div class="msg__tool__result-label">Результат</div><pre class="msg__tool__result-code">${escapeHTML(stringifyResult(result))}</pre>`;
+    el.querySelector('.msg__tool__body').appendChild(resBox);
+
+    // Синхронизируем результат с activeMessages.
+    const m = state.activeMessages.find(x => x.role === 'tool_call' && x.tools && x.tools[0] && x.tools[0].callId === callId);
+    if (m) m.tools[0].result = result;
     pinToBottom(s.msgEl);
 }
 
@@ -176,6 +243,7 @@ export function finalizeAssistantTurn({ text, reasoning } = {}) {
             cb.raw = text;
             cb.bodyEl.innerHTML = renderMarkdown(text);
         }
+        syncReasoning(reasoning);
         ensureInner().appendChild(el);
         pinToBottom(el);
         return;
@@ -194,6 +262,7 @@ export function finalizeAssistantTurn({ text, reasoning } = {}) {
         }
     }
 
+    syncReasoning(reasoning);
     s.msgEl.classList.remove('streaming');
     state.streaming = null;
     pinToBottom();
@@ -254,9 +323,13 @@ function createContentBlock(parent) {
     return { type: 'content', el, bodyEl: el, raw: '' };
 }
 
-function createToolBlock(parent, { name, args }) {
+// Блок инструмента: шапка (статус + имя) и тело.
+// Тело — это секции «Аргументы» и «Результат» (по отдельности, с экранированием).
+// Используется и в живом ходе (addToolCall/completeToolCall), и при статичном
+// воспроизведении (appendToolMessageStatic).
+function createToolBlock(parent, { name, args, result, isError = false } = {}) {
     const el = document.createElement('details');
-    el.className = 'msg__tool';
+    el.className = 'msg__tool' + (isError ? ' msg__tool--err' : ' msg__tool--ok');
     el.open = false;
     el.innerHTML = `
         <summary class="msg__tool__head">
@@ -267,9 +340,47 @@ function createToolBlock(parent, { name, args }) {
         </summary>
         <div class="msg__tool__body"></div>`;
     el.querySelector('.msg__tool__name').textContent = name ?? 'unknown';
-    el.querySelector('.msg__tool__body').textContent = formatArgs(args);
+
+    const body = el.querySelector('.msg__tool__body');
+    if (args != null && args !== '') {
+        const argsBox = document.createElement('div');
+        argsBox.className = 'msg__tool__args';
+        argsBox.innerHTML = `<div class="msg__tool__args-label">Аргументы</div><pre class="msg__tool__args-code">${escapeHTML(formatArgs(args))}</pre>`;
+        body.appendChild(argsBox);
+    }
+    if (result != null && result !== '') {
+        const resBox = document.createElement('div');
+        resBox.className = 'msg__tool__result';
+        resBox.innerHTML = `<div class="msg__tool__result-label">Результат</div><pre class="msg__tool__result-code">${escapeHTML(stringifyResult(result))}</pre>`;
+        body.appendChild(resBox);
+    }
     parent.appendChild(el);
     return el;
+}
+
+// Синхронизация шага инструмента с state.activeMessages, чтобы renderMessages
+// (в т.ч. во время живого хода) мог пересобрать ленту целиком.
+function syncToolMessage({ callId, name, arguments: args, result }) {
+    const existing = state.activeMessages.find(x =>
+        x.role === 'tool_call' && x.tools && x.tools[0] && x.tools[0].callId === callId);
+    if (existing) {
+        existing.content = name;
+        existing.tools[0].name = name;
+        existing.tools[0].arguments = args;
+        existing.tools[0].result = result;
+    } else {
+        state.activeMessages.push({
+            role: 'tool_call', content: name,
+            tools: [{ callId, name, arguments: args, result }],
+        });
+    }
+}
+
+function syncReasoning(reasoning) {
+    if (!reasoning) return;
+    if (!state.activeMessages.some(x => x.role === 'reasoning')) {
+        state.activeMessages.push({ role: 'reasoning', content: reasoning });
+    }
 }
 
 function appendImages(parent, images) {

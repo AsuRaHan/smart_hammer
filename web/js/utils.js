@@ -4,6 +4,18 @@ export function nowTime() {
     return new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
 
+// Экранирует HTML-специальные символы, чтобы текст из инструментов/тулов
+// (результаты, аргументы) не интерпретировался как разметка страницы.
+export function escapeHTML(str) {
+    if (str == null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 export function formatSub(iso) {
     if (!iso) return '';
     const d = new Date(iso);

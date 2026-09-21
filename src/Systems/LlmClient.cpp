@@ -99,9 +99,11 @@ std::string LlmClient::ExecuteRawTool(ITool& tool, const nlohmann::json& args) {
     return tool.execute(args);
 }
 
-// --- Выполнение инструмента: эмитит tool_call/tool_result, локальный (приоритет) → MCP. ---
+// --- Выполнение инструмента: эмитит tool_call/tool_result, локальный (приоритет) → MCP.
+// step — выходной параметр: сюда кладётся [{callId, name, arguments, result}] для сохранения в историю.
 std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev, const std::string& callId,
-                                       const std::string& name, const std::string& arguments) {
+                                       const std::string& name, const std::string& arguments,
+                                       StoredToolStep& step) {
     const std::string resolvedCallId = callId.empty() ? name : callId;
 
     // --- Отладка: почему a.arguments пустой? ---
@@ -142,6 +144,12 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev, const std:
     evRes.name     = name;
     evRes.result   = result;
     if (m_onToolResult) m_onToolResult(evRes);
+
+    // Истории чата: кладём шаг инструмента (callId/name/arguments/result).
+    step.callId       = resolvedCallId;
+    step.name         = name;
+    step.arguments    = arguments;
+    step.result       = result;
 
     return result;
 }
@@ -298,6 +306,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
 
     std::string finalContent;
     std::string finalReasoning;
+    std::vector<StoredToolStep> collected;   // шаги инструментов для сохранения в историю
 
     try {
         for (int iter = 0; iter < m_cfg.max_tool_iterations; ++iter) {
@@ -359,6 +368,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             if (aborted) {
                 out.content   = iterContent;
                 out.reasoning = iterReasoning;
+                out.tools     = std::move(collected);
                 return out;
             }
 
@@ -390,15 +400,22 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 // }
 
                 // Выполняем каждый инструмент.
+                // collected заранее резервируем под один StoredToolStep на каждый tool-call:
+                // ExecuteToolCall заполняет этот шаг (callId/name/arguments/result), и мы
+                // сохраняем его в историю чата. Раньше collected не создавался, поэтому
+                // collected[idx] падал с "vector subscript out of range".
+                collected.resize(acc.toolCalls.size());
                 for (auto& [idx, a] : acc.toolCalls) {
                     // spdlog::info("[LlmClient] Tool call: {} ({})", a.name, a.arguments);
-                    std::string result = ExecuteToolCall(input, a.id, a.name, a.arguments);
+                    std::string result = ExecuteToolCall(input, a.id, a.name, a.arguments, collected[idx]);
                     // spdlog::info("[LlmClient] Tool call result: {}", result);
                     messages.push_back({
                         {"role", "tool"},
                         {"tool_call_id", a.id},
                         {"content", result}
                     });
+                    // Сохраняем шаг инструмента в историю чата (если хранилище задано).
+                    if (m_store) m_store->AppendToolStep(input.chatId, collected[idx]);
                 }
 
                 if (!iterContent.empty())   finalContent   += iterContent;
@@ -412,6 +429,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             finalReasoning += iterReasoning;
             out.content     = finalContent;
             out.reasoning   = finalReasoning;
+            out.tools       = std::move(collected);
             return out;
         }
         out.isError = true;

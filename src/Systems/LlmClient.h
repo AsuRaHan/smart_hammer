@@ -69,6 +69,8 @@ public:
     struct ThinkResult {
         std::string content;
         std::string reasoning;
+        // Выполненные шаги инструментов: [{callId, name, arguments, result}].
+        std::vector<StoredToolStep> tools;
         bool        isError = false;
     };
 
@@ -124,6 +126,12 @@ private:
 
     // Чистое исполнение уже найденного инструмента (без UI, без поиска).
     std::string ExecuteRawTool(ITool& tool, const nlohmann::json& args);
+
+    // Выполнение инструмента: эмитит tool_call/tool_result (UI), локальный (приоритет) → MCP.
+    // step — выходной параметр: сюда кладётся [{callId, name, arguments, result}] для сохранения в историю.
+    std::string ExecuteToolCall(const Events::ChatMessage& ev, const std::string& callId,
+                                const std::string& name, const std::string& arguments,
+                                StoredToolStep& step);
 
     void ConsumeSse(std::string& buffer,
                     SseAccumulator& acc,

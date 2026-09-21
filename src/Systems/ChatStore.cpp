@@ -190,6 +190,19 @@ void ChatStore::LoadFromDisk()
                     if (m.contains("attachments") && m["attachments"].is_array()) {
                         for (auto& a : m["attachments"]) if (a.is_string()) sm.attachments.push_back(a.get<std::string>());
                     }
+                    if (m.contains("reasoning") && m["reasoning"].is_string()) sm.reasoning = m["reasoning"].get<std::string>();
+                    if (m.contains("tools") && m["tools"].is_array()) {
+                        for (auto& t : m["tools"]) {
+                            if (t.is_object()) {
+                                StoredToolStep st;
+                                st.callId       = t.value("callId", "");
+                                st.name         = t.value("name", "");
+                                st.arguments    = t.value("arguments", "");
+                                st.result       = t.value("result", "");
+                                sm.tools.push_back(std::move(st));
+                            }
+                        }
+                    }
                     c.messages.push_back(std::move(sm));
                 }
             }
@@ -212,6 +225,13 @@ bool ChatStore::SaveChatLocked(const ChatData& c) const
     for (auto& m : c.messages) {
         nlohmann::json mobj = { {"role", m.role}, {"content", m.content}, {"ts", m.ts} };
         if (!m.attachments.empty()) mobj["attachments"] = m.attachments;   // пути -> /uploads
+        if (!m.reasoning.empty())   mobj["reasoning"]   = m.reasoning;
+        if (!m.tools.empty()) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& s : m.tools)
+                arr.push_back({ {"callId", s.callId}, {"name", s.name}, {"arguments", s.arguments}, {"result", s.result} });
+            mobj["tools"] = arr;
+        }
         j["messages"].push_back(mobj);
     }
 
@@ -292,6 +312,39 @@ bool ChatStore::AppendMessage(const std::string& chatId,
     return true;
 }
 
+bool ChatStore::AppendReasoning(const std::string& chatId, const std::string& reasoning)
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(chatId);
+    if (it == m_chats.end()) return false;
+    if (reasoning.empty()) return false;
+
+    StoredMessage m;
+    m.role    = "reasoning";
+    m.content = reasoning;
+    m.ts      = NowIso();
+    it->second.messages.push_back(std::move(m));
+    it->second.updated_at = NowIso();
+    SaveChatLocked(it->second);
+    return true;
+}
+
+bool ChatStore::AppendToolStep(const std::string& chatId, const StoredToolStep& step)
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(chatId);
+    if (it == m_chats.end()) return false;
+
+    StoredMessage m;
+    m.role    = "tool_call";
+    m.content = step.name;
+    m.ts      = NowIso();
+    m.tools   = { step };
+    it->second.messages.push_back(std::move(m));
+    it->second.updated_at = NowIso();
+    SaveChatLocked(it->second);
+    return true;
+}
 std::string ChatStore::SaveAttachment(const std::string& chatId, const std::string& dataUrl)
 {
     std::string mime, ext, base64, decoded;

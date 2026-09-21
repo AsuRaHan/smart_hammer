@@ -19,7 +19,7 @@ int main()
             Core::Log::Flush();
             return 1;
         }
-        spdlog::info("SHam started");
+        spdlog::info("Smart Hammer started");
         int code = app.Run();
         Core::Log::Flush();
         return code;

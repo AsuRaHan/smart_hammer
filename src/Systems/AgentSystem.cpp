@@ -179,6 +179,15 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
 
+    // Размышления агента и выполненные шаги инструментов кладём в историю
+    // отдельными полями (перед финальным assistant-ответом).
+    if (!result.reasoning.empty()) {
+        m_store->AppendReasoning(ev.chatId, result.reasoning);
+    }
+    for (const auto& step : result.tools) {
+        m_store->AppendToolStep(ev.chatId, step);
+    }
+
     if (!result.isError && !result.content.empty()) {
         m_store->AppendMessage(ev.chatId, "assistant", result.content);
     }
