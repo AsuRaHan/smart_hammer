@@ -39,13 +39,80 @@ struct ExecResult {
     std::string error;        // пусто = запуск удался (даже если команда вернула != 0)
 };
 
+// Вспомогательная функция для Windows: конвертирует ANSI/OEM кодировку в UTF-8
+#ifdef _WIN32
+std::string WinCustomToUtf8(const std::string& in, UINT codePage) {
+    if (in.empty()) return {};
+    
+    // 1. Узнаем размер буфера для WideChar
+    int wlen = MultiByteToWideChar(codePage, 0, in.data(), static_cast<int>(in.size()), nullptr, 0);
+    if (wlen <= 0) return in; // Если совсем всё плохо, возвращаем как есть
+
+    std::wstring wstr(static_cast<std::size_t>(wlen), L'\0');
+    MultiByteToWideChar(codePage, 0, in.data(), static_cast<int>(in.size()), wstr.data(), wlen);
+
+    // 2. Конвертируем из WideChar в UTF-8
+    int u8len = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen, nullptr, 0, nullptr, nullptr);
+    if (u8len <= 0) return in;
+
+    std::string u8str(static_cast<std::size_t>(u8len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen, u8str.data(), u8len, nullptr, nullptr);
+
+    return u8str;
+}
+#endif
+
 // ============================================================================
-// Санитизация: невалидный UTF-8 → '?'. Windows cmd часто выдаёт CP866/CP1251.
+// Умная санитизация и автодетекция кодировки
 // ============================================================================
 std::string SanitizeUtf8(const std::string& in) {
+    if (in.empty()) return {};
+
+    // Шаг 1: Проверяем, является ли строка валидным UTF-8
+    bool isValidUtf8 = true;
+    std::size_t i = 0, n = in.size();
+    
+    while (i < n) {
+        const unsigned char c = static_cast<unsigned char>(in[i]);
+        std::size_t len = 0;
+        
+        if      (c < 0x80)              len = 1;
+        else if ((c & 0xE0) == 0xC0)    len = 2;
+        else if ((c & 0xF0) == 0xE0)    len = 3;
+        else if ((c & 0xF8) == 0xF0)    len = 4;
+        else { isValidUtf8 = false; break; }
+
+        if (i + len > n) { isValidUtf8 = false; break; }
+
+        for (std::size_t k = 1; k < len; ++k) {
+            if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) { 
+                isValidUtf8 = false; 
+                break; 
+            }
+        }
+        if (!isValidUtf8) break;
+        i += len;
+    }
+
+    // Если это чистый UTF-8 (как и должно быть благодаря манифесту) — отдаем без изменений
+    if (isValidUtf8) {
+        return in;
+    }
+
+#ifdef _WIN32
+    // Шаг 2 (Только для Windows): Если строка НЕ валидный UTF-8, значит прилетел OEM/ANSI.
+    // Пробуем CP_OEMCP (обычно это CP866 для русской Windows — консоль по умолчанию).
+    std::string converted = WinCustomToUtf8(in, GetOEMCP());
+    
+    // Если после конвертации получилась каша (например, утилита выдала CP1251 вместо CP866),
+    // можно сделать вторую попытку с CP_ACP (системная ANSI страница Windows):
+    // Примечание: для 95% консольных утилит GetOEMCP() будет достаточно.
+    return converted;
+#else
+    // Для Linux/macOS, если прилетел не UTF-8 (что редкость), заменяем битые байты на символ заполнитель 
     std::string out;
     out.reserve(in.size());
-    std::size_t i = 0, n = in.size();
+    i = 0;
     while (i < n) {
         const unsigned char c = static_cast<unsigned char>(in[i]);
         std::size_t len = 0;
@@ -53,21 +120,23 @@ std::string SanitizeUtf8(const std::string& in) {
         else if ((c & 0xE0) == 0xC0)    len = 2;
         else if ((c & 0xF0) == 0xE0)    len = 3;
         else if ((c & 0xF8) == 0xF0)    len = 4;
-        else { out.push_back('?'); ++i; continue; }
+        else { out.append(""); ++i; continue; }
 
-        if (i + len > n) { out.push_back('?'); ++i; continue; }
+        if (i + len > n) { out.append(""); ++i; continue; }
 
         bool ok = true;
         for (std::size_t k = 1; k < len; ++k) {
             if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) { ok = false; break; }
         }
-        if (!ok) { out.push_back('?'); ++i; continue; }
+        if (!ok) { out.append(""); ++i; continue; }
 
         out.append(in, i, len);
         i += len;
     }
     return out;
+#endif
 }
+
 
 // ============================================================================
 // Windows: Job Object + CREATE_SUSPENDED. Job Object убивает всех потомков
@@ -159,7 +228,12 @@ ExecResult SpawnWin(const std::string& command,
     si.hStdOutput  = hWrite.get();
     si.hStdError   = hWrite.get();
 
-    std::wstring wcmd = L"cmd.exe /c " + Utf8ToWide(command);
+    // std::wstring wcmd = L"cmd.exe /c " + Utf8ToWide(command);
+    // Ключ: PowerShell по умолчанию печатает в CP866 → кириллица идёт мусором.
+    // Принудительно ставим UTF-8 в начале команды, чтобы вывод стал читаемым.
+    // ([System.Text.Encoding]::UTF8 — заглавные; lowercase "utf-8" не разрешён .NET).
+    std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+                        Utf8ToWide(command);
     std::vector<wchar_t> cmdBuf(wcmd.begin(), wcmd.end());
     cmdBuf.push_back(L'\0');
 

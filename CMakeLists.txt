@@ -61,6 +61,16 @@ endforeach()
 
 # Создаем проект в VS, передавая исходники и веб-файлы
 add_executable(${APP_NAME} ${SOURCES} ${WEB_FILES})
+# --- Специфичные настройки для Windows (Манифест UTF-8) ---
+if(WIN32)
+    # 1. Добавляем файл манифеста в список исходников таргета
+    target_sources(${APP_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app.manifest")
+    
+    # 2. Если сборка идет через MSVC (Visual Studio), настраиваем линкер
+    if(MSVC)
+        target_link_options(${APP_NAME} PRIVATE "/MANIFEST:EMBED")
+    endif()
+endif()
 
 target_include_directories(${APP_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src")
 
