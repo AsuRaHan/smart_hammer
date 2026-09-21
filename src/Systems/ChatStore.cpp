@@ -18,43 +18,7 @@
 
 namespace SHam::Systems {
 
-// Реализация здесь, а не в анонимном namespace, потому что именно тут
-// определяются методы класса ChatStore (в анонимном namespace их нельзя).
 constexpr const char* kDefaultTitle = "Новый чат";
-
-// --- base64 + data-URL для картинок ---
-std::string Base64Decode(const std::string& in)
-{
-    static const int8_t TAB[256] = {
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
-        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
-        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
-        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
-        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
-        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-    };
-    std::string out;
-    int val = 0, bits = -8;
-    for (unsigned char c : in) {
-        int d = TAB[c];
-        if (d < 0) continue;   // пропускаем служебные символы (\n, \r и т.п.)
-        val = (val << 6) + d;
-        if (val > 0xFFFFu) val &= 0xFFFFu;   // держим 16 бит — не даём int переполниться на больших файлах
-        bits += 6;
-        if (bits >= 0) { out += static_cast<char>((val >> bits) & 0xFF); bits -= 8; }
-    }
-    return out;
-}
 
 // Парсит "data:image/png;base64,<payload>" -> mime, ext, чистый base64.
 std::string ParseDataUrl(const std::string& dataUrl,
@@ -351,15 +315,12 @@ bool ChatStore::AppendToolStep(const std::string& chatId, const StoredToolStep& 
 }
 std::string ChatStore::SaveAttachment(const std::string& chatId, const std::string& dataUrl)
 {
-    std::string mime, ext, base64, decoded;
-    // Сначала разбираем data-URL -> mime/ext/base64 (раньше строка вызова отсутствовала:
-    // base64 был пустой по умолчанию, и проверка base64.empty() тут же уходила "" — картинки терялись).
+    std::string mime, ext, base64;
+    // ВРЕМЕННО: картинки как бинарники НЕ сохраняем. Храним data-URL целиком как текст
+    // (для инспекции/отладки). Модель при этом сразу получает data:image/...;base64,...
     if (ParseDataUrl(dataUrl, mime, ext, base64).empty() || base64.empty()) return "";
-    decoded = Base64Decode(base64);
-    if (decoded.empty()) return "";
 
-    spdlog::trace("[ChatStore] SaveAttachment: base64={} bytes -> decoded={} bytes (mime={}, ext={})",
-                  base64.size(), decoded.size(), mime, ext);
+    spdlog::trace("[ChatStore] SaveAttachment: data-URL ({} bytes) -> text file", dataUrl.size());
 
     std::error_code ec;
     auto uploads = m_dir / "uploads";        // data/<chats>/uploads
@@ -371,22 +332,22 @@ std::string ChatStore::SaveAttachment(const std::string& chatId, const std::stri
     }
 
     std::string id = GenerateId();
-    auto path = chatDir / (id + "." + ext);
+    auto path = chatDir / (id + ".txt");
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
         spdlog::warn("[ChatStore] SaveAttachment: cannot write '{}'", path.string());
         return "";
     }
-    out << decoded;
+    out << dataUrl;
     out.close();
     if (!out) {
         spdlog::warn("[ChatStore] SaveAttachment: write failed for '{}'", path.string());
         return "";
     }
 
-    spdlog::info("[ChatStore] Saved image {} bytes -> '{}'", decoded.size(), path.string());
-    // Относительный путь от data/<chats>/uploads, чтобы URL стал "/uploads/<chatId>/<id>.<ext>".
-    return chatId + "/" + id + "." + ext;
+    spdlog::info("[ChatStore] Saved data-URL ({} bytes) -> '{}'", dataUrl.size(), path.string());
+    // Относительный путь от data/<chats>/uploads, чтобы URL стал "/uploads/<chatId>/<id>.txt".
+    return chatId + "/" + id + ".txt";
 }
 
 std::string ChatStore::DataUrlForPath(const std::string& path)
@@ -457,6 +418,13 @@ std::string ChatStore::DataUrlForPath(const std::string& path)
         return "";
     }
 
+    if (p.extension() == ".txt") {
+        std::string s(buf.data(), buf.size());
+        auto b = s.find_first_not_of("\r\n");
+        if (b == std::string::npos) return "";
+        auto e = s.find_last_not_of("\r\n");
+        return s.substr(b, e - b + 1);
+    }
     return "data:" + GuessMime(p.extension().string()) + ";base64," + Base64Encode(std::string(buf.data(), buf.size()));
 }
 

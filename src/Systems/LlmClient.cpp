@@ -26,6 +26,27 @@ nlohmann::json BuildContent(const std::string& text, const std::vector<std::stri
         arr.push_back({"type", "image_url", "image_url", {"url", url}});
     return arr;
 }
+
+// Читает data-URL из относительных путей (картинки из истории) через хранилище.
+// vision=false — картинки игнорируются (текстовая модель).
+std::vector<std::string> LoadUrlsFromPaths(const std::vector<std::string>& paths,
+                                               ChatStore* store, const std::string& model,
+                                               bool vision)
+{
+    std::vector<std::string> urls;
+    for (const auto& p : paths) {
+        std::string url;
+        if (store) url = store->DataUrlForPath(p);
+        if (url.empty()) continue;
+        if (!vision) {
+            spdlog::warn("[LlmClient] text-model '{}' got image '{}' — llm.vision off, ignoring",
+                         model, p);
+            continue;
+        }
+        urls.push_back(url);
+    }
+    return urls;
+}
 } // namespace
 
 LlmClient::LlmClient(const LlmConfig& cfg,
@@ -288,19 +309,20 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
     for (const auto& m : history) {
         if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
 
-        // Картинки этого тёрна (из истории) -> data-URL. Без vision картинки
-        // модель просто проигнорирует/вернёт 400, поэтому ставим safety-флажок.
+        // Картинки этого тёрна -> data-URL.
+        // Текущий посыл (только что из UI, input.images) идёт сразу в модель, без
+        // посредника через диск — как в старом проекте. Предыдущие тёрны (из истории)
+        // читаются по пути из хранилища.
         std::vector<std::string> urls;
-        for (const auto& p : m.attachments) {
-            std::string url;
-            if (m_store) url = m_store->DataUrlForPath(p);
-            if (url.empty()) continue;
+        bool isCurrentTurn = (m.role == "user") && (m == history.back());
+        if (isCurrentTurn && !input.images.empty()) {
             if (!m_cfg.vision) {
-                spdlog::warn("[LlmClient] text-model '{}' got image '{}' — llm.vision off, ignoring",
-                             m_cfg.model, p);
-                continue;
+                spdlog::warn("[LlmClient] text-model '{}' got images — llm.vision off, ignoring", m_cfg.model);
+            } else {
+                urls = input.images;  // уже data-URL из UI
             }
-            urls.push_back(url);
+        } else {
+            urls = LoadUrlsFromPaths(m.attachments, m_store, m_cfg.model, m_cfg.vision);
         }
         messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
     }
