@@ -20,6 +20,15 @@ struct StoredToolStep {
     std::string result;       // результат выполнения
 };
 
+inline bool operator==(const StoredToolStep& a, const StoredToolStep& b) {
+    return a.callId == b.callId && a.name == b.name &&
+           a.arguments == b.arguments && a.result == b.result;
+}
+
+inline bool operator!=(const StoredToolStep& a, const StoredToolStep& b) {
+    return !(a == b);
+}
+
 struct StoredMessage {
     std::string role;          // "user" | "assistant" | "reasoning" | "tool_call" | "tool_result"
     std::string content;
@@ -30,6 +39,16 @@ struct StoredMessage {
     // Выполненные шаги инструментов: [{callId, name, arguments, result}].
     std::vector<StoredToolStep> tools;
 };
+
+inline bool operator==(const StoredMessage& a, const StoredMessage& b) {
+    return a.role == b.role && a.content == b.content && a.ts == b.ts &&
+           a.attachments == b.attachments && a.reasoning == b.reasoning &&
+           a.tools == b.tools;
+}
+
+inline bool operator!=(const StoredMessage& a, const StoredMessage& b) {
+    return !(a == b);
+}
 
 struct ChatData {
     std::string id;
