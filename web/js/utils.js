@@ -71,18 +71,33 @@ export function toDataUrl(file) {
     });
 }
 
-// Сжимаем картинку в браузере: maxSide по большей стороне, jpeg с quality.
-export async function compressImage(file, maxSide = 1024, quality = 0.85) {
-    const bitmap = await createImageBitmap(file);
-    try {
-        const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-        const w = Math.round(bitmap.width  * scale);
-        const h = Math.round(bitmap.height * scale);
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
-        return canvas.toDataURL('image/jpeg', quality);
-    } finally {
-        bitmap.close?.();
-    }
+// Ресайзит изображение прямо из data-URL через Image+canvas (надёжно на Windows,
+// не зависит от createImageBitmap/Blob, которые падают на Win32 для больших PNG).
+export async function resizeImage(src, maxSide = 1024) {
+    return new Promise((resolve, reject) => {
+        if (!src || typeof src !== 'string' || !src.startsWith('data:image')) {
+            return reject(new Error('invalid image data'));
+        }
+        const img = new Image();
+        img.onerror = () => reject(new Error('could not decode the image'));
+        img.onload = () => {
+            let width = img.width;
+            let height = img.height;
+            if (maxSide && Math.max(width, height) > maxSide) {
+                const scale = maxSide / Math.max(width, height);
+                width = Math.round(width * scale);
+                height = Math.round(height * scale);
+            }
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = width; canvas.height = height;
+                // willReadFrequently: true — будем считывать пиксели (JPEG-кодирование)
+                canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, width, height);
+                resolve(canvas.toDataURL('image/jpeg', 0.85));
+            } catch (e) {
+                reject(e || new Error('canvas resize failed'));
+            }
+        };
+        img.src = src; // ← сразу data-URL, без Blob — обходим баги декодирования на Windows
+    });
 }

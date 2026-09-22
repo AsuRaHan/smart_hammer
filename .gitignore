@@ -19,4 +19,5 @@ cmake_install.cmake
 
 # Prj
 config.json
+config.*
 log.*

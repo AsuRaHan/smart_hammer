@@ -65,6 +65,10 @@ public:
     // соответствующие события просто не публикуются.
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
 
+    // Устанавливает atomic-флаг прерывания цикла инструментов (кнопка "Стоп" из UI).
+    // Игнорирует повторные вызовы — флаг уже true. Возвращает предыдущее значение.
+    bool SetAbort(bool value) { return m_abort.exchange(value, std::memory_order_acq_rel); }
+
     // Итоговый результат одного запроса (контракт Chat()).
     struct ThinkResult {
         std::string content;
@@ -113,6 +117,10 @@ private:
 
     // Хранилище: из него читаем bytes картинок из истории (attachments → data-URL).
     ChatStore*                          m_store = nullptr;
+
+    // Atomic-флаг прерывания цикла инструментов по событию "Стоп" из UI.
+    // Устанавливается AgentSystem при обработке ChatStop, читается воркером между шагами tool-loop.
+    std::atomic<bool>                   m_abort{false};
 
 
     bool ParseBaseUrl(const std::string& url, std::string& scheme, std::string& host,

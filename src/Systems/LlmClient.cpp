@@ -370,6 +370,18 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
         for (int iter = 0; iter < m_cfg.max_tool_iterations; ++iter) {
             if (iter > 0)
                 spdlog::warn("[LlmClient] iteration {} of {} started", iter, m_cfg.max_tool_iterations);
+
+            // --- Проверка прерывания по atomic-флагу (кнопка "Стоп" в UI). ---
+            // Устанавливается AgentSystem при обработке ChatStop. Проверяем до каждого шага цикла:
+            // оборвём ожидание ответа инструмента, прежде чем запускать следующий POST к модели.
+            if (m_abort) {
+                spdlog::info("[LlmClient] aborted before iteration {} by user request", iter);
+                out.isError = true;
+                out.content   = std::string("Операция прервана пользователем на шаге ") + std::to_string(iter);
+                out.reasoning.clear();
+                return out;
+            }
+
             std::string buffer;
             std::string iterContent;
             std::string iterReasoning;

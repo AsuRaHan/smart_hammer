@@ -87,7 +87,7 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     // LlmClient читает bytes картинок из истории (path -> data-URL) через ChatStore.
     m_llmClient->SetStore(m_store);
 
-    // UI-события: клиент публикует их в EventBus (они прийдут с воркера).
+    // UI-события: клиент publishes их в EventBus (они прийдут с воркера).
     m_llmClient->SetHandlers(
         [this](const Events::ChatDelta& d) { if (m_events) m_events->Emit(d); },
         [this](const Events::ChatToolCall& c) { if (m_events) m_events->Emit(c); },
@@ -96,6 +96,11 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     // --- Подписка на сообщения + воркер ---
     m_subToken = m_events->Subscribe<Events::ChatMessage>(
         [this](const Events::ChatMessage& ev) { OnChatMessage(ev); });
+
+    // Подписка на "Стоп" из UI. Хендлер выполняется на основном потоке: ставит atomic-флаг,
+    // который воркер проверяет в LlmClient между шагами tool-loop. Сам агент НЕ выходит —
+    // после обработки текущей задачи продолжает ловить новые сообщения.
+    m_stopToken = m_events->Subscribe<Events::ChatStop>([this](const Events::ChatStop& ev) { OnChatStop(ev); });
 
     // jthread берёт stop_source в первый параметр, но нам нужен тот же сигнал
     // m_stopSource, что и для LlmClient. Поэтому передаём ему лямбду без
@@ -120,11 +125,21 @@ void AgentSystem::Shutdown()
         m_tasksCv.notify_all();
         m_worker.join();
     }
-    if (m_events && m_subToken) {
-        m_events->Unsubscribe(m_subToken);
-        m_subToken = 0;
+    if (m_events) {
+        if (m_subToken)      { m_events->Unsubscribe(m_subToken);     m_subToken      = 0; }
+        if (m_stopToken)     { m_events->Unsubscribe(m_stopToken);    m_stopToken     = 0; }
     }
     m_events = nullptr;
+}
+
+void AgentSystem::OnChatStop(const Events::ChatStop& ev)
+{
+    // Кнопка «Стоп» нажата. Устанавливаем atomic-флаг: воркер в LlmClient проверит его между
+    // шагами tool-loop и оборвёт цикл инструментов. Агент после этого жив — ловит новые сообщения.
+    spdlog::info("[AgentSystem] ChatStop client={} chat={} -> aborting current task", ev.clientId, ev.chatId);
+    m_abortRequested.store(true, std::memory_order_relaxed);
+    // Передаём флаг в LlmClient через public API — строка 377 там читает именно его.
+    if (m_llmClient) m_llmClient->SetAbort(m_abortRequested.load());
 }
 
 void AgentSystem::OnChatMessage(const Events::ChatMessage& ev)

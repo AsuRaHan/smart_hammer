@@ -2,7 +2,7 @@
 import {
     state, inputEl, sendBtn, dropzone, fileInput, composerAttachEl,
 } from './store.js';
-import { toDataUrl } from './utils.js';
+import { resizeImage, toDataUrl } from './utils.js';
 import { appendUserMessage, appendError, abortAssistantTurn } from './messages.js';
 
 export function autoResize() {
@@ -61,32 +61,82 @@ export function sendChat(text) {
     inputEl.focus();
 }
 
-// ---------- Картинки ----------
+// Кнопка «Стоп» — прерываем визуальный ход и шлём сигнал серверу.
+export function sendStop() {
+    // Локально закрываем поток, если он уже рисуется.
+    abortAssistantTurn();
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+
+    const chatId = state.activeChatId;
+    if (!chatId) return;
+
+    state.ws.send(JSON.stringify({
+        type: 'stop',
+        payload: { chatId },
+    }));
+}
 
 const MAX_COUNT = 6;
-const LIMIT_PER = 3 * 1024 * 1024;
+
+// Размер base64-части data-URL (без префикса). Для справки при сжатии по кнопке.
+function dataSizeOf(url) {
+    const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(String(url));
+    return m ? Math.byteLength(m[2], 'utf8') : 0;
+}
 
 export async function handleFiles(files) {
     if (!files?.length) return;
     const urls = [];
     for (const f of files) {
         if (!f || !f.type.startsWith('image/')) continue;
-        if (f.size > LIMIT_PER) {
-            appendError(`«${f.name}» слишком большая (> ${Math.round(LIMIT_PER / 1024)} КБ).`);
-            continue;
-        }
+
+        let url = '';
         try {
-            const url = await toDataUrl(f);
-            if (url) urls.push(url);
+            // Картинки отправляются «как есть» — без автоматического сжатия.
+            // Сжимать можно только вручную, нажав кнопку «Сжать» у конкретной картинки.
+            url = await toDataUrl(f);
         } catch (err) {
             appendError(`Не удалось обработать «${f.name}»: ${err?.message || err}`);
+            continue;
         }
+        if (!url) continue;
+
+        urls.push(url);
         if (urls.length + state.pendingImages.length >= MAX_COUNT) break;
     }
     if (!urls.length) return;
     state.pendingImages.push(...urls);
     renderPreviews();
     updateSendState();
+}
+
+// Обновляет превью (если ещё не отправлено) И уже отображённые в чате картинки,
+// стоящие на позиции i. Пузыри пользователя рисуют src из pendingImages на момент отправки,
+// поэтому при сжатии после отправки нужно править и DOM-картинки в ленте.
+function updateAttachment(i, newUrl) {
+    if (i >= 0 && i < state.pendingImages.length) state.pendingImages[i] = newUrl;
+    const imgs = Array.from(document.querySelectorAll('.msg__attachments img'));
+    for (const [idx, el] of imgs.entries()) if (idx === i) el.src = newUrl;
+}
+
+// Ручное сжатие конкретной картинки по кнопке «Сжать».
+export async function compressImageOnAttachment(i) {
+    const n = state.pendingImages.length;
+    if (i < 0 || i >= n) return;
+
+    // Имя файла из data-URL (если это был файл, а не удалённое изображение).
+    const nameMatch = /name=([^&]*)$/.exec(state.pendingImages[i]);
+    const fname = decodeURIComponent(nameMatch ? nameMatch[1] : 'картинка');
+
+    try {
+        // resizeImage работает прямо из data-URL (надёжно на Windows), без Blob/createImageBitmap.
+        const result = await resizeImage(state.pendingImages[i]);
+        if (result.error) throw result.error;
+        updateAttachment(i, result.dataUrl); // ← обновляем и превью, и пузыри в чате
+        renderPreviews();                     // ← перерисуем карточку, если это ещё не отправлено
+    } catch (err) {
+        appendError(`Не удалось сжать «${fname}»: ${err?.message || err}`);
+    }
 }
 
 export function renderPreviews() {
@@ -98,13 +148,20 @@ export function renderPreviews() {
         img.alt = 'картинка';
         img.loading = 'lazy';
         img.src = url;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'attachment__remove';
-        btn.title = 'Удалить';
-        btn.textContent = '×';
-        btn.addEventListener('click', () => removeImage(i));
-        box.append(img, btn);
+        // Кнопка «Сжать» — сжимает картинку по требованию пользователя.
+        const squashBtn = document.createElement('button');
+        squashBtn.type = 'button';
+        squashBtn.className = 'attachment__squash';
+        squashBtn.title = 'Сжать (уменьшить размер перед отправкой)';
+        squashBtn.textContent = '⤓';
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'attachment__remove';
+        removeBtn.title = 'Удалить';
+        removeBtn.textContent = '×';
+        squashBtn.addEventListener('click', () => compressImageOnAttachment(i));
+        removeBtn.addEventListener('click', () => removeImage(i));
+        box.append(img, squashBtn, removeBtn);
         composerAttachEl.appendChild(box);
     });
     dropzone.style.display = state.pendingImages.length ? '' : 'none';

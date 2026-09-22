@@ -465,6 +465,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .attachment__remove:hover { background: var(--err); }
 
+/* Кнопка «Сжать» стоит в потоке после картинки (слева под ней), пока что пустая. */
+.attachment__squash {
+    position: absolute;
+    left: 3px; bottom: 3px;
+    width: 18px; height: 18px;
+    border-radius: 5px;
+    border: 0;
+    background: rgba(91, 141, 239, .85);
+    color: #fff;
+    font-size: 12px; line-height: 1;
+    cursor: pointer;
+    display: grid; place-items: center;
+    transition: background .15s, transform .05s;
+}
+.attachment__squash:hover { background: var(--accent); transform: scale(1.08); }
+
 /* Картинки внутри сообщения (используется для bubble пользователя). */
 .msg__attachments {
     display: flex; flex-wrap: wrap; gap: 8px;
@@ -792,3 +808,24 @@ details.collapsed > .details-wrap {
 @media (prefers-reduced-motion: reduce) {
     .details-wrap { transition: none; }
 }
+/* РљРЅРѕРїРєР° В«РЎС‚РѕРїВ» РІ С‚РѕРїР±Р°СЂРµ */
+.stop-btn {
+    height: 34px;
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 6px;
+    padding: 0 12px;
+    background: rgba(242, 139, 130, .15);
+    border: 1px solid rgba(242, 139, 130, .5);
+    border-radius: var(--radius);
+    color: var(--err);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background .12s ease, border-color .12s ease, color .12s ease, transform .06s ease;
+}
+.stop-btn:hover {
+    background: rgba(242, 139, 130, .28);
+    border-color: var(--err);
+    color: #fff;
+}
+.stop-btn:active { transform: scale(.95); }

@@ -2,11 +2,11 @@
 import { api } from './utils.js';
 import {
     app, inputEl, sendBtn, chatSearchEl,
-    btnToggle, btnNewChat, btnClear, btnExport, state,
+    btnToggle, btnNewChat, btnClear, btnExport, state, btnStop,
     WD_INPUT, WD_GO, WD_HINT,
 } from './store.js';
 import {
-    autoResize, updateSendState, submitMessage,
+    autoResize, updateSendState, submitMessage, sendChat, sendStop,
     bindImageHandlers, renderPreviews,
 } from './composer.js';
 import { renderMessages, bindAutoScroll } from './messages.js';
@@ -49,6 +49,10 @@ btnToggle.addEventListener('click', () => {
 btnNewChat.addEventListener('click', createChat);
 btnClear.addEventListener('click', () => renderMessages([]));
 btnExport.addEventListener('click', exportChat);
+// Кнопка «Стоп» — шлём сигнал на сервер прервать текущий ход агента.
+if (btnStop) {
+    btnStop.addEventListener('click', () => sendStop());
+}
 chatSearchEl.addEventListener('input', () => renderChatList(chatSearchEl.value));
 
 inputEl.addEventListener('input', () => { autoResize(); updateSendState(); });

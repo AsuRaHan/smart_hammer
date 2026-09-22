@@ -314,6 +314,15 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
             logChatImages(clientId, ev.chatId, ev.images);
             spdlog::trace("[WS::OnClientMessage] {} chat={} images={} ->", clientId, ev.chatId, ev.images.size());
             m_events->Emit(std::move(ev));
+        } else if (type == "stop") {
+            // Клиент просит остановить текущее выполнение агента. Передаём событие
+            // на главный поток через EventBus — AgentSystem поставит atomic-флаг и
+            // прервёт цикл инструментов внутри LlmClient.
+            spdlog::trace("[WS::OnClientMessage] {} stop chat={} ->", clientId, payload.value("chatId", std::string{}));
+            Events::ChatStop stop;
+            stop.clientId = clientId;
+            stop.chatId   = payload.value("chatId", std::string{});
+            m_events->Emit(stop);
         } else if (type == "chat_load") {
             std::string chatId = payload.value("chatId", std::string{});
             if (!chatId.empty()) SendChatHistory(clientId, chatId);

@@ -38,9 +38,11 @@ private:
     void OnChatMessage(const Events::ChatMessage& ev);
     void WorkerLoop(std::stop_token st);
     void HandleTask(const Events::ChatMessage& ev);
+    void OnChatStop(const Events::ChatStop& ev);
 
     Core::EventBus*       m_events   = nullptr;
     Core::EventBus::Token m_subToken = 0;
+    Core::EventBus::Token m_stopToken = 0;
     ChatStore*            m_store    = nullptr;
 
     // Настройки LLM (из конфига).
@@ -58,6 +60,10 @@ private:
     std::unique_ptr<McpClient>   m_mcpClient;
 
     std::stop_source m_stopSource;
+
+    // Atomic-флаг для прерывания цикла инструментов по событию ChatStop (кнопка "Стоп" в UI).
+    // Устанавливается на основном потоке при обработке события, читается воркером в LlmClient.
+    std::atomic<bool> m_abortRequested{false};
 
     std::jthread                    m_worker;
     std::mutex                      m_tasksMtx;

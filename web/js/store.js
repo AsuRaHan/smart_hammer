@@ -20,6 +20,7 @@ export const btnClear   = $('#btn-clear');
 export const btnExport  = $('#btn-export');
 export const btnToggle  = $('#btn-toggle-sidebar');
 
+export const btnStop            = $('#btn-stop');
 export const btnScrollBottom   = $('#btn-scroll-bottom');
 export const scrollBottomBadge = $('#scroll-bottom-badge');
 export const WD_INPUT   = $('#wd-input');

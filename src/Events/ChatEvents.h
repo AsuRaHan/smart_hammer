@@ -50,4 +50,12 @@ struct ChatResponse {
 
 struct ChatListChanged {};
 
+// Событие от клиента "Стоп". Приходит по WebSocket (тип stop) — просит прервать
+// текущее выполнение агента. Обработка: AgentSystem ставит atomic-флаг и разбуживает воркер,
+// но НЕ выходит из цикла — агент продолжает ловить новые сообщения после этого.
+struct ChatStop {
+    std::string clientId;
+    std::string chatId;
+};
+
 } // namespace SHam::Events
