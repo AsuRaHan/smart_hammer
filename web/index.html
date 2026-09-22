@@ -15,6 +15,19 @@
                 document.documentElement.dataset.theme = t;
             } catch (_) {}
         })();
+
+        // Переключение темы по клику на кнопку #btn-theme
+        (function () {
+            var btn = document.getElementById('btn-theme');
+            if (!btn) return;
+            btn.addEventListener('click', function () {
+                var html = document.documentElement;
+                var isDark = html.getAttribute('data-theme') === 'dark';
+                var next = isDark ? 'light' : 'dark';
+                try { localStorage.setItem('sham.theme', next); } catch (_) {}
+                html.setAttribute('data-theme', next);
+            });
+        })();
     </script>
     <link rel="stylesheet" href="/css/style.css">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -130,7 +143,7 @@
                     </g>
                 </svg>
             </button>
-            
+
             <button class="stop-btn" id="btn-stop" title="Остановить">Стоп</button>
         </header>
 
@@ -157,7 +170,7 @@
         <footer class="composer">
             <div class="composer__box">
                 <input type="file" id="file-input" accept="image/*" multiple hidden>
-                <textarea id="input" rows="1"
+                <textarea id="input" rows="4"
                           placeholder="Текст или фото…  (Enter — отправить, Shift+Enter — перенос)"></textarea>
                 <button class="send-btn" id="btn-send" title="Отправить" disabled>
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
