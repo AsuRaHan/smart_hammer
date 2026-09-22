@@ -228,12 +228,20 @@ ExecResult SpawnWin(const std::string& command,
     si.hStdOutput  = hWrite.get();
     si.hStdError   = hWrite.get();
 
-    // std::wstring wcmd = L"cmd.exe /c " + Utf8ToWide(command);
+    std::wstring wcmd = L"cmd.exe /c " + Utf8ToWide(command);
     // Ключ: PowerShell по умолчанию печатает в CP866 → кириллица идёт мусором.
     // Принудительно ставим UTF-8 в начале команды, чтобы вывод стал читаемым.
     // ([System.Text.Encoding]::UTF8 — заглавные; lowercase "utf-8" не разрешён .NET).
-    std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-                        Utf8ToWide(command);
+    // std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+    //                     Utf8ToWide(command);
+    // Заставляем саму сессию PowerShell жестко интерпретировать всё как UTF-8 на входе и выходе
+// std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+//                     L"\"[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
+//                     L"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+//                     L"$OutputEncoding = [System.Text.Encoding]::UTF8; "
+//                     // Оборачиваем команду агента в ScriptBlock, чтобы внутренние ошибки не ломали сессию
+//                     L"Invoke-Expression -Command (inline-quiz:load?)\"" + Utf8ToWide(command) + L"\"";
+
     std::vector<wchar_t> cmdBuf(wcmd.begin(), wcmd.end());
     cmdBuf.push_back(L'\0');
 
@@ -478,7 +486,7 @@ std::string RunCommandTool::getName() const { return "run_command"; }
 std::string RunCommandTool::getDescription() const {
     return
         "Выполняет shell-команду в корне проекта и возвращает exit code + "
-        "объединённый вывод stdout/stderr. На Windows — через cmd.exe /c, "
+        "объединённый вывод stdout/stderr. На Windows — cmd.exe /c, "
         "на Unix — через /bin/sh -c.\n"
         "\n"
         "ИСПОЛЬЗУЙ ТОЛЬКО ДЛЯ:\n"
