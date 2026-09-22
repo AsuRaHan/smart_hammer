@@ -228,7 +228,7 @@ ExecResult SpawnWin(const std::string& command,
     si.hStdOutput  = hWrite.get();
     si.hStdError   = hWrite.get();
 
-    std::wstring wcmd = L"cmd.exe /c " + Utf8ToWide(command);
+    std::wstring wcmd = L"cmd.exe /c \"" + Utf8ToWide(command) + L"\"";
     // Ключ: PowerShell по умолчанию печатает в CP866 → кириллица идёт мусором.
     // Принудительно ставим UTF-8 в начале команды, чтобы вывод стал читаемым.
     // ([System.Text.Encoding]::UTF8 — заглавные; lowercase "utf-8" не разрешён .NET).
