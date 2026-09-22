@@ -15,6 +15,7 @@
 #include "Tools/GitHubTool.h"
 #include "Tools/WorkingDirectoryTool.h"
 #include "Tools/WaitTool.h"
+#include "Tools/FileGlobSearchTool.h"
 
 namespace SHam::Systems {
 
@@ -38,7 +39,8 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
         std::make_shared<RunCommandTool>(),
         std::make_shared<GitHubTool>(),
         std::make_shared<WorkingDirectoryTool>(ctx.workingDirectory),
-        std::make_shared<WaitTool>()
+        std::make_shared<WaitTool>(),
+        std::make_shared<FileGlobSearchTool>()
     };
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
