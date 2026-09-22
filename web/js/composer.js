@@ -2,7 +2,7 @@
 import {
     state, inputEl, sendBtn, dropzone, fileInput, composerAttachEl,
 } from './store.js';
-import { compressImage } from './utils.js';
+import { toDataUrl } from './utils.js';
 import { appendUserMessage, appendError, abortAssistantTurn } from './messages.js';
 
 export function autoResize() {
@@ -76,7 +76,7 @@ export async function handleFiles(files) {
             continue;
         }
         try {
-            const url = await compressImage(f, 1024, 0.85);
+            const url = await toDataUrl(f);
             if (url) urls.push(url);
         } catch (err) {
             appendError(`Не удалось обработать «${f.name}»: ${err?.message || err}`);

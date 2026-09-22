@@ -61,6 +61,16 @@ export async function api(method, path, body) {
     return ct.includes('application/json') ? r.json() : r.text();
 }
 
+// Чтение файла как data-URL без потери качества (FileReader → base64 «как есть»).
+export function toDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error('read error'));
+        reader.readAsDataURL(file);
+    });
+}
+
 // Сжимаем картинку в браузере: maxSide по большей стороне, jpeg с quality.
 export async function compressImage(file, maxSide = 1024, quality = 0.85) {
     const bitmap = await createImageBitmap(file);

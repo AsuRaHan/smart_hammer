@@ -21,9 +21,17 @@ nlohmann::json BuildContent(const std::string& text, const std::vector<std::stri
 {
     if (urls.empty()) return text;
     nlohmann::json arr = nlohmann::json::array();
-    if (!text.empty()) arr.push_back({"type", "text", "text", text});
-    for (const auto& url : urls)
-        arr.push_back({"type", "image_url", "image_url", {"url", url}});
+    if (!text.empty()) arr.push_back({{"type", "text"}, {"text", text}});
+    for (const auto& url : urls) {
+        nlohmann::json imageUrl = nlohmann::json::object();
+        imageUrl["url"] = url;
+
+        nlohmann::json part = nlohmann::json::object();
+        part["type"]      = "image_url";
+        part["image_url"] = imageUrl;
+
+        arr.push_back(part);
+    }
     return arr;
 }
 
@@ -405,37 +413,13 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
             };
             if (!tools_array.empty()) body["tools"] = tools_array;
 
-            // spdlog::debug("[LlmClient] POST {} model='{}' messages={} tools={}",
-            //               pathPrefix + "/v1/chat/completions", m_cfg.model,
-            //               messages.size(), tools_array.empty() ? 0 : tools_array.size());
-            // for (std::size_t mi = 0; mi < messages.size(); ++mi) {
-            //     const auto& msg = messages[mi];
-            //     std::size_t imgCount = 0;
-            //     if (msg.contains("content") && msg["content"].is_array()) {
-            //         for (const auto& part : msg["content"]) {
-            //             if (part.contains("image_url") && part["image_url"].contains("url") &&
-            //                 part["image_url"]["url"].is_string()) {
-            //                 const std::string& u = part["image_url"]["url"].get<std::string>();
-            //                 spdlog::debug("[LlmClient]   msg[{}] part=image_url url_len={} first64='{}'",
-            //                               mi, u.size(),
-            //                               u.size() <= 128 ? u : (u.substr(0, 128) + "..."));
-            //                 imgCount++;
-            //             } else {
-            //                 spdlog::debug("[LlmClient]   msg[{}] part=text text_len={}",
-            //                               mi, part["text"].dump().size());
-            //             }
-            //         }
-            //     } else {
-            //         spdlog::debug("[LlmClient]   msg[{}] role='{}' content_len={}",
-            //                       mi, msg.value("role", "?"), msg.value("content", "").size());
-            //     }
-            //     if (imgCount)
-            //         spdlog::debug("[LlmClient]   msg[{}] images={} (vision={})",
-            //                       mi, imgCount, m_cfg.vision);
-            // }
-            // spdlog::debug("[LlmClient] request body={} bytes", body.dump().size());
+            // --- ЛОГИРУЕМ ТЕЛО ЗАПРОВА, КОТОРОЕ ОТПРАВЛЯЕМ В МОДЕЛЬ. ---
+            // Показываем структуру с картинками (data-URLы обрезаем, чтобы не раздувать лог),
+            // а также итоговый размер тела в байтах. Это нужно, чтобы видеть, что мы шлём
+            // (и почему сервер модели может вернуть 500 при картинке).
+            const std::string body_str = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
-            auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body.dump(),
+            auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body_str,
                                  "application/json", receiver);
             if (!res) {
                 spdlog::error("[LlmClient] POST failed: {}", httplib::to_string(res.error()));
@@ -444,11 +428,18 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 return out;
             }
             if (res->status != 200) {
-                spdlog::warn("[LlmClient] POST HTTP {} body={} bytes '{}'",
-                             res->status, res->body.size(), res->body.substr(0, 500));
+                // --- УЛУЧШЕННАЯ ДИАГНОСТИКА ОШИБКИ LLM (как в старом проекте) ---
+                spdlog::error("[LlmClient] POST HTTP {} (body={}B) —{}",
+                              res->status,
+                              static_cast<long>(body_str.size()),
+                              res->body.empty() ? " тело пустое" : res->body.substr(0, 500));
+                spdlog::error("[LlmClient] === Тело ЗАПРОСА, которое мы отправили ===");
+                spdlog::error("[LlmClient] {}", body_str);
+                spdlog::error("[LlmClient] === Тело ОТВЕТА модели (HTTP {}) ===", res->status);
+                spdlog::error("[LlmClient] {}", res->body);
                 out.isError = true;
                 out.content = "Модель вернула HTTP " + std::to_string(res->status)
-                              + ": " + res->body.substr(0, 300);
+                              + ": " + (res->body.empty() ? "" : res->body.substr(0, 300));
                 return out;
             }
             if (aborted) {
