@@ -53,6 +53,9 @@ void Config::ApplyDefaults()
             {"max_tool_iterations", 1000},
             {"system_prompt", "Ты — Smart Hammer AI-ассистент. Отвечай кратко и по делу. [ВАЖНО] Всегда читай agent.md если его нет напомни пользователю его создать. shell здесь — PowerShell, поэтому && и двойные кавычки в -m не работают. Для сложных цепочек используй ; или одинарные кавычки."}
         }},
+        {"core", {
+            {"web_search_api_key", ""}
+        }},
         {"ws", {
             {"enabled", true},
             {"host",    "0.0.0.0"},
