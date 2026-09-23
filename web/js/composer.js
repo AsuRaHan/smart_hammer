@@ -63,6 +63,7 @@ export function sendChat(text) {
 
 // Кнопка «Стоп» — прерываем визуальный ход и шлём сигнал серверу.
 export function sendStop() {
+    console.log('[UI] Нажата кнопка Стоп');
     // Локально закрываем поток, если он уже рисуется.
     abortAssistantTurn();
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;

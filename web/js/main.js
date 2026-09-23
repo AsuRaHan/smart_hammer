@@ -15,6 +15,7 @@ import {
 } from './chats.js';
 import { connectWS } from './ws.js';
 import { setWorkingDirUI, showWorkingDir } from './working-dir.js';
+import './settings.js'; // самонастраивается: loadConfig(), кнопки, Esc, save
 
 async function init() {
     bindImageHandlers();
@@ -72,5 +73,7 @@ window.addEventListener('resize', () => {
     const isMobile = window.matchMedia('(max-width: 720px)').matches;
     if (!isMobile) app.classList.remove('sidebar-open');
 });
+
+// Кнопка «Настройки» сама открывает модальное окно в settings.js (он же сам инициализируется).
 
 init();

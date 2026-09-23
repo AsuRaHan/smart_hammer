@@ -365,6 +365,7 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
     std::string finalContent;
     std::string finalReasoning;
     std::vector<StoredToolStep> collected;   // шаги инструментов для сохранения в историю
+    m_abort = false;
 
     try {
         for (int iter = 0; iter < m_cfg.max_tool_iterations; ++iter) {
@@ -399,6 +400,10 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 d.text     = chunk;
                 d.kind     = kind;
                 if (m_onDelta) m_onDelta(d);
+                if (m_abort) {
+                    spdlog::info("[LlmClient] aborted before iteration {} by user request", iter);
+                    return;
+                }
             };
 
             auto receiver = [&](const char* data, std::size_t len) -> bool {
@@ -412,6 +417,10 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 // into error = Canceled. OpenAI-style and most local LLMs send no
                 // [DONE] and just close the connection; returning false on a content
                 // chunk kills the agent response before it starts.
+                if (m_abort) {
+                    spdlog::info("[LlmClient] aborted before iteration {} by user request", iter);
+                    return false;
+                }
                 return true;
             };
 
@@ -497,6 +506,13 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage& input,
                 // collected[idx] падал с "vector subscript out of range".
                 collected.resize(acc.toolCalls.size());
                 for (auto& [idx, a] : acc.toolCalls) {
+                    if (aborted) {
+                        spdlog::info("[LlmClient] toolCalls aborted before final answer; content={} bytes", iterContent.size());
+                        out.content   = iterContent;
+                        out.reasoning = iterReasoning;
+                        out.tools     = std::move(collected);
+                        return out;
+                    }
                     spdlog::info("[LlmClient] executing tool '{}' (id='{}')", a.name, a.id);
                     std::string result = ExecuteToolCall(input, a.id, a.name, a.arguments, collected[idx]);
                     spdlog::info("[LlmClient] tool '{}' result={} bytes", a.name, result.size());
