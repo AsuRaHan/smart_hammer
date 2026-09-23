@@ -888,3 +888,194 @@ details.collapsed > .details-wrap {
     color: var(--text);
 }
 .stop-btn:active { transform: scale(.95); }
+
+/* ============ SETTINGS MODAL ============ */
+.settings-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: none;            /* JS переключает на flex при открытии */
+    background: rgba(0, 0, 0, .5);
+    backdrop-filter: blur(2px);
+    animation: fade .16s ease;
+}
+
+.settings-modal {
+    position: fixed;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(880px, 92vw);
+    max-height: 95vh;
+    display: none;            /* <-- ИЗМЕНЕНО: было flex */
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .45);
+    z-index: 101;             /* <-- ИЗМЕНЕНО: было 1, чтобы быть выше оверлея */
+    animation: pop .16s ease;
+}
+
+.settings-modal__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.settings-modal__title {
+    font-size: 16px;
+    font-weight: 700;
+    display: flex; align-items: center; gap: 8px;
+}
+.settings-modal__close {
+    width: 32px; height: 32px;
+    display: grid; place-items: center;
+    background: transparent; border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--muted);
+    transition: background .12s ease, color .12s ease, transform .06s ease;
+}
+.settings-modal__close:hover {
+    background: var(--panel-2); color: var(--text); border-color: var(--border-2);
+}
+.settings-modal__close:hover:active { transform: scale(.94); }
+
+.settings-modal__body {
+    padding: 8px 16px;
+    overflow-y: auto;
+}
+
+.settings-section {
+    margin-bottom: 14px;
+}
+.settings-section__title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 12px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--border-2);
+}
+
+.settings-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 36%) 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 4px;
+}
+.settings-row.has-hint { row-gap: 2px; }
+
+.settings-row__label {
+    font-size: 13px;
+    color: var(--muted);
+    text-align: right;
+    min-width: 0;
+}
+
+.settings-input {
+    flex: 1;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+    transition: border-color .12s ease, box-shadow .12s ease;
+}
+.settings-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(91, 141, 239, .25);
+}
+
+.settings-input--range { padding: 0; }
+.settings-input--range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 16px; height: 16px; margin-top: -7px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+}
+.settings-input--range::-moz-range-thumb {
+    width: 16px; height: 16px; border: 0;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+}
+
+/* Чекбокс — выравниваем в правой колонке строки. */
+.settings-row > input[type="checkbox"] {
+    justify-self: end;
+    width: 18px; height: 18px; accent-color: var(--accent);
+    cursor: pointer; flex-shrink: 0;
+}
+
+.settings-hint {
+    font-size: 11px;
+    color: var(--muted-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.settings-row.has-hint .settings-row__label { margin-bottom: 0; }
+
+/* Кнопки внутри модалки (сохранить / отмена). */
+.settings-modal__footer {
+    display: flex;
+    justify-content: space-between; align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.settings-btn {
+    padding: 8px 16px;
+    border-radius: var(--radius);
+    font-size: 13px; font-weight: 600;
+    transition: background .12s ease, transform .06s ease, opacity .12s ease;
+}
+.settings-btn--cancel {
+    background: transparent; border: 1px solid var(--border-2); color: var(--muted);
+}
+.settings-btn--cancel:hover { background: var(--panel-2); color: var(--text); }
+.settings-btn--save {
+    background: var(--accent); border: 0; color: #fff;
+}
+.settings-btn--save:hover { background: #4d7de0; }
+.settings-btn--save:active { transform: scale(.96); }
+.settings-btn--save.saved { opacity: .8; }
+
+/* Сообщение об ошибке. */
+.settings-error {
+    color: var(--err);
+    font-size: 12px;
+    max-width: 80%;
+    text-align: right;
+}
+
+/* Строка-кнопка в подвале сайдбара (Настройки). */
+.sidebar__footer {
+    border-top: 1px solid var(--border);
+    padding: 8px 4px calc(8px + 36px);
+}
+.row-btn {
+    width: 100%;
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 10px;
+    background: transparent; border: 0;
+    color: var(--muted);
+    cursor: pointer;
+}
+.row-btn:hover { background: var(--panel-2); color: var(--text); }
+.row-btn svg { flex-shrink: 0; }
+
+    from { opacity: 0; transform: translate(-50%, -46%); }
+    to   { opacity: 1; transform: translate(-50%, -50%); }
+}
+
+/* Не даём оверлею мешать перетаскиванию картинок/выбору на фоне. */
+body.settings-open .composer__box,
+body.settings-open .wd-panel { pointer-events: none; }
+
+@keyframes pop {
+    from { opacity: 0; transform: translate(-50%, -46%); }
+    to   { opacity: 1; transform: translate(-50%, -50%); }
+}

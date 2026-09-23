@@ -40,6 +40,11 @@ private:
     std::filesystem::path                               m_root;
     std::string                                         m_host;
     int                                                 m_port = 0;
+
+    // Указатель на конфиг, захваченный один раз из ctx при Init(). Живёт всё время
+    // работы приложения (Config — member Application), поэтому безопасно использовать
+    // в хендлерах HTTP-запросов с других нитей.
+    Core::Config*                                       m_cfg = nullptr;
 };
 
 } // namespace SHam::Systems

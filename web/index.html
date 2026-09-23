@@ -81,8 +81,8 @@
             <!-- элементы добавляет JS -->
         </nav>
 
-        <!-- <div class="sidebar__footer">
-            <button class="row-btn">
+        <div class="sidebar__footer">
+            <button class="row-btn" id="btn-settings" title="Настройки">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round">
                     <circle cx="12" cy="12" r="3"/>
@@ -90,7 +90,7 @@
                 </svg>
                 <span>Настройки</span>
             </button>
-        </div> -->
+        </div>
     </aside>
 
     <!-- ============ MAIN ============ -->
@@ -201,6 +201,35 @@
         </footer>
 
     </main>
+
+    <!-- ============ SETTINGS MODAL (built by settings.js) ============ -->
+    <div class="settings-overlay" id="settings-overlay"></div>
+    <div class="settings-modal" id="settings-modal">
+        <div class="settings-modal__header">
+            <div class="settings-modal__title">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+                </svg>
+                Настройки приложения
+            </div>
+            <button class="settings-modal__close" id="btn-settings-close" title="Закрыть">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                     stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M18 6 6 18M6 6l12 12"/>
+                </svg>
+            </button>
+        </div>
+        <div class="settings-modal__body" id="settings-body"></div>
+        <div class="settings-modal__footer">
+            <span class="settings-error" id="settings-error"></span>
+            <div style="display:flex; gap: 8px;">
+                <button class="settings-btn settings-btn--cancel" id="btn-settings-cancel">Отмена</button>
+                <button class="settings-btn settings-btn--save" id="btn-settings-save">Сохранить</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script type="module" src="/js/main.js"></script>

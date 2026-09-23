@@ -50,6 +50,13 @@ bool HttpServer::Init(Core::SystemContext& ctx)
     // make_unique создаёт unique_ptr с default_delete, а нам нужен свой.
     m_server.reset(new httplib::Server());
 
+    // Хранение указателя на конфиг для доступа из асинхронных HTTP-запросов.
+    // ВАЖНО: НЕ берём реф от локального ctx в InitAll() — он умирает сразу после возврата,
+    // а лямбды хендлеров живут дольше и выполняются с другой нити → dangling pointer (UB).
+    // Config — это member Application. Доступ к нему из систем нельзя через SystemManager
+    // (m_config приватный), поэтому берём «владный» реф один раз здесь, до возврата из InitAll:
+    m_cfg = &ctx.config;
+
     if (!rootStr.empty()) {
         std::error_code ec;
         if (!std::filesystem::is_directory(m_root, ec)) {
@@ -125,6 +132,61 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         }
     });
 
+    // --- GET /api/config ---
+    // Возвращает весь конфиг как JSON (UTF-8). Используется модальным окном настроек,
+    // чтобы отобразить текущие значения. Чтение через m_cfg — безопасно: Config живёт
+    // всё время работы приложения (member Application), как и SystemContext.
+    m_server->Get("/api/config", [this](const httplib::Request&, httplib::Response& res) {
+        nlohmann::json j = m_cfg ? m_cfg->Raw() : nlohmann::json::object();
+        res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- POST /api/config ---
+    // Частичное обновление настроек из UI. Тело — объект «точечные ключи» (например
+    // {"log": {"level": "info"}}). Применяется через Config::Set для каждого переданного
+    // ключа, а затем единый Save(). Так непереданные вкладки не трогаются, и типы
+    // значений остаются корректными. ВАЖНО: Set() молча создаёт промежуточные узлы,
+    // поэтому сначала проверяем каждый ключ на существование (Find), чтобы не засорять
+    // дерево конфига случайными значениями из UI. Изменения записываются на диск сразу;
+    // но заметьте: лог-уровень/файл и параметры LLM читались один раз при старте — для их
+    // применения нужно перезапустить приложение (это честно отражено в UI).
+    m_server->Post("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!m_cfg) { res.status = 500; res.set_content("{\"ok\":false,\"error\":\"no_config\"}", "application/json"); return; }
+
+        nlohmann::json body;
+        if (!req.body.empty()) {
+            try { body = nlohmann::json::parse(req.body); }
+            catch (...) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"invalid_json\"}", "application/json"); return; }
+        }
+        if (!body.is_object()) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"expected_object\"}", "application/json"); return; }
+
+        // 1) Валидация: каждый переданный ключ должен существовать в дереве конфига.
+        for (auto& [key, val] : body.items()) {
+            if (!m_cfg->Has(key)) {
+                res.status = 400;
+                res.set_content(nlohmann::json{{"ok", false}, {"error", "unknown_key_" + key}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                        "application/json");
+                return;
+            }
+        }
+
+        // 2) Применение: Set() для каждого ключа (тип берётся из JSON).
+        for (auto& [key, val] : body.items()) {
+            m_cfg->Set(key, val);
+        }
+
+        // 3) Единая запись на диск.
+        if (!m_cfg->Save()) {
+            spdlog::error("[HttpServer] Config set via UI succeeded but Save() failed");
+            res.status = 500;
+            res.set_content("{\"ok\":false,\"error\":\"save_failed\"}", "application/json");
+            return;
+        }
+
+        spdlog::info("[HttpServer] Config updated via UI: {}", body.dump());
+        res.status = 200;
+        res.set_content(nlohmann::json{{"ok", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
     // --- GET /api/working-directory ---
     // Возвращает текущую рабочую директорию агента. Используется веб-интерфейсом,
     // чтобы сразу показать актуальный CWD при открытии страницы.
