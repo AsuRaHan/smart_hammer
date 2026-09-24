@@ -2,6 +2,8 @@
 
 #include "Core/System.h"
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -28,14 +30,18 @@ inline bool operator!=(const StoredToolStep& a, const StoredToolStep& b) { retur
 struct StoredMessage {
     std::string role;          // "user" | "assistant" | "tool" | "system"
     std::string content;
-    std::string ts;
-    std::vector<std::string> attachments;
-    std::string reasoning;
+    std::string ts;            // ISO8601 UTC
+    std::vector<std::string> attachments;   // относительные пути: "<chatId>/<uuid>.txt"
+    std::string reasoning;     // final reasoning, идущее вместе с финальным ответом
 
-    // НОВОЕ:
-    std::string              toolCallId;    // для role=="tool"
-    nlohmann::json           toolCalls;     // для role=="assistant" (массив)
-    // tools оставь как есть — это для UI, отдельно
+    // НОВОЕ: для role=="tool" — id вызова, на который отвечает этот результат
+    std::string toolCallId;
+
+    // НОВОЕ: для role=="assistant" с tool_calls — массив в формате OpenAI:
+    //   [{"id":..., "type":"function", "function":{"name":..., "arguments":...}}, ...]
+    nlohmann::json toolCalls = nlohmann::json::array();
+
+    // Старое поле — для UI-отображения. НЕ используется при отправке в модель.
     std::vector<StoredToolStep> tools;
 };
 
@@ -87,7 +93,9 @@ public:
                                 const std::string& reasoning = "");
 
     // Один шаг инструмента: вызов модели + результат.
-    bool AppendToolStep(const std::string& chatId, const StoredToolStep& step);
+    bool AppendToolExchange(const std::string& chatId,
+                            const std::string& assistantContent,
+                            const std::vector<StoredToolStep>& steps);
 
     // Сохраняет data-URL картинки как текст в data/chats/uploads/<chatId>/<uuid>.txt.
     // Возвращает относительный путь "<chatId>/<uuid>.txt" для mount /uploads,

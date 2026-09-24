@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <fstream>
+
 namespace SHam::Systems {
 
 namespace {
@@ -154,26 +156,66 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
 
     for (std::size_t i = 0; i < history.size(); ++i) {
         const auto& m = history[i];
-        if (m.role != "user" && m.role != "assistant" && m.role != "system") continue;
 
-        const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
-        auto urls = ResolveImageUrls(m, input, isCurrentTurn);
-        messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+        // --- user / system ---
+        if (m.role == "user" || m.role == "system") {
+            const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
+
+            // Если у сообщения есть вложения — для СТАРЫХ turns заменяем их
+            // текстовой заглушкой, чтобы не сжигать n_ctx на base64-картинки.
+            // Для ТЕКУЩЕГО turn'а шлём data-URL как есть.
+            if (!m.attachments.empty()) {
+                if (isCurrentTurn && m_cfg.vision) {
+                    std::vector<std::string> urls = ResolveImageUrls(m, input, true);
+                    messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+                } else {
+                    std::string text = m.content;
+                    for (const auto& p : m.attachments) {
+                        // Имя файла: берём последний компонент пути.
+                        std::string name = p;
+                        if (auto slash = name.find_last_of('/'); slash != std::string::npos)
+                            name = name.substr(slash + 1);
+                        text += " [image: " + name + "]";
+                    }
+                    messages.push_back({{"role", m.role}, {"content", text}});
+                }
+            } else {
+                messages.push_back({{"role", m.role}, {"content", m.content}});
+            }
+            continue;
+        }
+
+        // --- assistant (может нести tool_calls) ---
+        if (m.role == "assistant") {
+            nlohmann::json msg = {{"role", "assistant"}};
+            msg["content"] = m.content.empty() ? nlohmann::json(nullptr)
+                                               : nlohmann::json(m.content);
+            if (m.toolCalls.is_array() && !m.toolCalls.empty())
+                msg["tool_calls"] = m.toolCalls;
+            messages.push_back(std::move(msg));
+            continue;
+        }
+
+        // --- tool (ответ на конкретный tool_call) ---
+        if (m.role == "tool") {
+            messages.push_back({
+                {"role",         "tool"},
+                {"tool_call_id", m.toolCallId},
+                {"content",      m.content}
+            });
+            continue;
+        }
+
+        // Прочие роли (старые tool_call, reasoning и т.п.) — тихо пропускаем.
     }
 
-    // Аварийный путь: history без user-turn — подставляем текущий текст.
+    // Аварийный путь: если в истории нет ни одного user-сообщения,
+    // добавляем текущий input как user.
     const bool hasUserTurn = std::any_of(messages.begin(), messages.end(),
         [](const auto& m) { return m.value("role", "") == "user"; });
     if (!hasUserTurn) {
         std::vector<std::string> urls;
-        if (!input.images.empty()) {
-            if (!m_cfg.vision) {
-                spdlog::warn("[LlmClient] text-model '{}' got images — llm.vision off, ignoring",
-                             m_cfg.model);
-            } else {
-                urls = input.images;
-            }
-        }
+        if (!input.images.empty() && m_cfg.vision) urls = input.images;
         messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
     }
     return messages;
@@ -322,9 +364,13 @@ bool LlmClient::ExecuteToolCallsForIteration(const Events::ChatMessage&   input,
             {"content", result}
         });
 
-        if (m_store) m_store->AppendToolStep(input.chatId, step);
         collected.push_back(std::move(step));
     }
+
+    // Сохраняем весь обмен одним блоком: assistant(tool_calls) + tool-ответы.
+    if (m_store && !collected.empty())
+        m_store->AppendToolExchange(input.chatId, iterContent, collected);
+
     return true;
 }
 
@@ -496,7 +542,13 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage&       input,
 
             spdlog::debug("[LlmClient] POST chat/completions model='{}' messages={} tools={} body={}B",
                           m_cfg.model, messages.size(), tools_array.size(), body_str.size());
-
+// DEBUG: дампить полный запрос на диск для разбора 400-х ошибок.
+{
+    static std::atomic<int> dumpCounter{0};
+    std::ofstream dump("debug_last_request.json", std::ios::trunc);
+    if (dump) dump << body_str;
+    spdlog::debug("[LlmClient] request body dumped to debug_last_request.json ({}B)", body_str.size());
+}
             auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body_str,
                                 "application/json", receiver);
             if (!res) {

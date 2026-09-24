@@ -37,6 +37,8 @@ nlohmann::json ToJson(const StoredMessage& m) {
     nlohmann::json j = { {"role", m.role}, {"content", m.content}, {"ts", m.ts} };
     if (!m.attachments.empty()) j["attachments"] = m.attachments;
     if (!m.reasoning.empty())   j["reasoning"]   = m.reasoning;
+    if (!m.toolCallId.empty())  j["tool_call_id"] = m.toolCallId;
+    if (!m.toolCalls.empty())   j["tool_calls"]   = m.toolCalls;
     if (!m.tools.empty()) {
         j["tools"] = nlohmann::json::array();
         for (const auto& s : m.tools) j["tools"].push_back(ToJson(s));
@@ -56,6 +58,10 @@ StoredMessage MessageFromJson(const nlohmann::json& m) {
     }
     if (m.contains("reasoning") && m["reasoning"].is_string())
         sm.reasoning = m["reasoning"].get<std::string>();
+    if (m.contains("tool_call_id") && m["tool_call_id"].is_string())
+        sm.toolCallId = m["tool_call_id"].get<std::string>();
+    if (m.contains("tool_calls") && m["tool_calls"].is_array())
+        sm.toolCalls = m["tool_calls"];
     if (m.contains("tools") && m["tools"].is_array()) {
         for (const auto& t : m["tools"])
             if (t.is_object()) sm.tools.push_back(ToolStepFromJson(t));
@@ -265,16 +271,46 @@ bool ChatStore::AppendMessage(const std::string& chatId,
     return AppendStoredMessageLocked(chatId, std::move(m));
 }
 
-bool ChatStore::AppendToolStep(const std::string& chatId, const StoredToolStep& step)
+// Сохраняет весь обмен одного tool-вызова одним блоком:
+//   1) assistant-сообщение с массивом tool_calls (в формате OpenAI);
+//   2) по одному tool-сообщению на каждый вызов с результатом.
+// Так гарантируется, что assistant/tool всегда идут парой — модель поймёт цепочку.
+bool ChatStore::AppendToolExchange(const std::string& chatId,
+                                   const std::string& assistantContent,
+                                   const std::vector<StoredToolStep>& steps)
 {
+    // AppendStoredMessageLocked НЕ берёт m_mtx (вызывается под уже удерживаемым lock),
+    // поэтому держим один общий lock на всё время обмена — иначе дедлок.
     std::lock_guard lk(m_mtx);
 
-    StoredMessage m;
-    m.role    = "tool_call";
-    m.content = step.name;
-    m.ts      = ChatUtils::NowIso();
-    m.tools   = { step };
-    return AppendStoredMessageLocked(chatId, std::move(m));
+    {
+        StoredMessage m;
+        m.role    = "assistant";
+        m.content = assistantContent;    // может быть пустым — это нормально
+        m.ts      = ChatUtils::NowIso();
+        m.tools   = steps;               // для UI
+
+        m.toolCalls = nlohmann::json::array();
+        for (const auto& s : steps) {
+            m.toolCalls.push_back({
+                {"id",   s.callId},
+                {"type", "function"},
+                {"function", {{"name", s.name}, {"arguments", s.arguments}}}
+            });
+        }
+        if (!AppendStoredMessageLocked(chatId, std::move(m))) return false;
+    }
+
+    // 2. Сохраняем по одному tool-сообщению на каждый вызов.
+    for (const auto& s : steps) {
+        StoredMessage m;
+        m.role        = "tool";
+        m.toolCallId  = s.callId;
+        m.content     = s.result;
+        m.ts          = ChatUtils::NowIso();
+        if (!AppendStoredMessageLocked(chatId, std::move(m))) return false;
+    }
+    return true;
 }
 
 // Финальное assistant-сообщение turn'а: content + опциональный reasoning.
