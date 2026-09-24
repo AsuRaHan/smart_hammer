@@ -1,8 +1,10 @@
 #include "Core/Config.h"
 #include "Core/Platform.h"
+#include <nlohmann/json.hpp>
+
 
 #include <fstream>
-
+using json = nlohmann::json;
 namespace Core {
 
 Config::Config(std::filesystem::path path)
@@ -20,55 +22,73 @@ void Config::ApplyDefaults()
 {
     m_data = {
         {"app", {
-            {"name",    "Smart Hammer"},
+            {"name", "Smart Hammer"},
             {"version", "0.1.0"},
-            // Рабочая директория агента (относительно «дома»). Пусто = CWD
-            // процесса (обычно папка с exe = свой проект).
             {"working_directory", ""}
         }},
-        {"log", {
-            {"level", "trace"},
-            {"file",  "log.txt"}
-        }},
-        {"realtime", {
-            {"tick_hz",      60},
-            {"max_frame_ms", 250}
-        }},
-        {"mcp", {
-            {"enabled",    true},
-            {"server_url", "http://localhost:5050/sse"}   // URL твоего MCP-сервера
-        }},
-        {"storage", {
-            {"chats_dir", "data/chats"}
-        }},
-        {"llm", {
-            {"enabled",       true},
-            {"base_url",      "http://localhost:8080"},  // llm по умолчанию
-            {"api_key",       ""},
-            {"model",         "Ornith-1.5-9B-Q8_0"},
-            {"vision",        true},
-            {"timeout_sec",   120},
-            {"max_tokens",    262144},
-            {"temperature",   0.7},
-            {"max_tool_iterations", 1000},
-            {"system_prompt", "Ты — Smart Hammer AI-ассистент. Отвечай кратко и по делу. [ВАЖНО] Прочитай agent.md если его нет напомни пользователю его создать."}
-        }},
+
         {"core", {
             {"web_search_api_key", ""}
         }},
-        {"ws", {
-            {"enabled", true},
-            {"host",    "0.0.0.0"},
-            {"port",    8091},      // отдельный порт от HTTP
-            {"path",    "/ws"}      // путь для WebSocket-эндпоинта
-        }},
+
         {"http", {
             {"enabled", true},
-            {"host",    "0.0.0.0"},
-            {"port",    8090},
-            {"root",    "web"}
+            {"host", "0.0.0.0"},
+            {"port", 8090},
+            {"root", "web"}
+        }},
+
+        {"llm", {
+            {"api_key", ""},
+            {"base_url", "http://localhost:8080"},
+            {"enabled", true},
+            {"max_tokens", 262144},
+            {"max_tool_iterations", 1000},
+            {"model", "Ornith-1.5-9B-Q8_0"},
+            {"system_prompt",
+                "Ты — Smart Hammer AI-ассистент. Отвечай кратко и по делу. "
+                "[ВАЖНО] Прочитай agent.md если его нет напомни пользователю его создать."},
+            {"temperature", 0.7},
+            {"timeout_sec", 120},
+            {"vision", true}
+        }},
+
+        {"log", {
+            {"file", "log.txt"},
+            {"level", "trace"}
+        }},
+
+        {"mcp", {
+            {"enabled", true},
+            {"servers", json::array({
+                json{
+                    {"id", "VisualStudio"},
+                    {"url", "http://localhost:5050/sse"}
+                },
+                json{
+                    {"id", "Demo"},
+                    {"url", "http://localhost:5060/sse"}
+                }
+            })}
+        }},
+
+        {"realtime", {
+            {"max_frame_ms", 250},
+            {"tick_hz", 60}
+        }},
+
+        {"storage", {
+            {"chats_dir", "data/chats"}
+        }},
+
+        {"ws", {
+            {"enabled", true},
+            {"host", "0.0.0.0"},
+            {"path", "/ws"},
+            {"port", 8091}
         }}
     };
+
 }
 
 bool Config::Load()

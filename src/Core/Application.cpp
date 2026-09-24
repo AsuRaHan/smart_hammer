@@ -126,9 +126,6 @@ bool Application::Init()
     m_systems->Add<SHam::Systems::HttpServer>();
     m_systems->Add<SHam::Systems::WebSocketServer>();
     m_systems->Add<SHam::Systems::AgentSystem>();
-    // Здесь позже будут регистрироваться серверы и другие системы:
-    //   m_systems->Add<HttpServer>();
-    //   m_systems->Add<WebSocketServer>();
 
     if (!m_systems->InitAll()) {
         spdlog::critical("[Core] Systems init failed");

@@ -135,15 +135,16 @@ void McpClient::Disconnect()
     m_endpointReady = false;
 }
 
-bool McpClient::Connect(const std::string& sse_url)
+bool McpClient::Connect(const std::string& sse_url, const std::string& serverId)
 {
+    m_serverId = serverId;
     std::string scheme, host, path;
     int port = 80;
     ParseUrl(sse_url, scheme, host, port, path);
     if (path.empty()) path = "/sse";
     m_base_url = scheme + "://" + host + ":" + std::to_string(port);
 
-    spdlog::info("[McpClient] Connecting to SSE {} (base={})", sse_url, m_base_url);
+    spdlog::info("[McpClient] Connecting to SSE {} (base={}, id={})", sse_url, m_base_url, m_serverId);
 
     m_sseClient = std::make_shared<httplib::Client>(m_base_url);
     m_sseClient->set_read_timeout(3600, 0);     // долгое соединение

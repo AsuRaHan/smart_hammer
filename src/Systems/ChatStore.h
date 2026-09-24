@@ -26,11 +26,16 @@ inline bool operator==(const StoredToolStep& a, const StoredToolStep& b) {
 inline bool operator!=(const StoredToolStep& a, const StoredToolStep& b) { return !(a == b); }
 
 struct StoredMessage {
-    std::string role;          // "user" | "assistant" | "reasoning" | "tool_call" | "tool_result"
+    std::string role;          // "user" | "assistant" | "tool" | "system"
     std::string content;
-    std::string ts;            // ISO8601 UTC
-    std::vector<std::string> attachments;   // относительные пути: "<chatId>/<uuid>.txt"
-    std::string reasoning;     // final reasoning, идущее вместе с финальным ответом
+    std::string ts;
+    std::vector<std::string> attachments;
+    std::string reasoning;
+
+    // НОВОЕ:
+    std::string              toolCallId;    // для role=="tool"
+    nlohmann::json           toolCalls;     // для role=="assistant" (массив)
+    // tools оставь как есть — это для UI, отдельно
     std::vector<StoredToolStep> tools;
 };
 

@@ -43,7 +43,7 @@ public:
 
     LlmClient(const LlmConfig&                     cfg,
               std::vector<std::shared_ptr<ITool>>&& tools,
-              McpClient*                            mcpClient = nullptr,
+              std::vector<std::unique_ptr<McpClient>>       mcpClients = {},
               std::stop_token                       stop      = std::stop_token());
 
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
@@ -61,6 +61,10 @@ public:
                      const std::vector<StoredMessage>& history);
 
     std::vector<ToolSpec> ToolSpecs() const { return m_specs; }
+
+    std::size_t GetMcpServersCount() const { return m_mcp.size(); }
+    const std::vector<std::string>& ServerIds() const { static thread_local std::vector<std::string> ids; for (auto& c : m_mcp) ids.push_back(c->GetServerId()); return ids; }
+
     void SetStore(ChatStore* store) { m_store = store; }
 
 private:
@@ -111,7 +115,7 @@ private:
     LlmConfig                           m_cfg;
     std::vector<std::shared_ptr<ITool>> m_localTools;
     std::vector<ToolSpec>               m_specs;
-    McpClient*                          m_mcp = nullptr;
+    std::vector<std::unique_ptr<McpClient>>   m_mcp;      // клиенты по порядку подключения
     DeltaHandler                        m_onDelta      = nullptr;
     ToolCallHandler                     m_onToolCall   = nullptr;
     ToolResultHandler                   m_onToolResult = nullptr;

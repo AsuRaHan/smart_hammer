@@ -56,8 +56,10 @@ private:
     std::vector<std::shared_ptr<ITool>> m_localTools;
 
     // Клиент-обёртка над чат-моделью + MCP (если включён).
+    // Несколько серверов — каждый в отдельном unique_ptr. Вектор ownership transfer'ится
+    // в LlmClient через move в Init().
     std::unique_ptr<LlmClient>   m_llmClient;
-    std::unique_ptr<McpClient>   m_mcpClient;
+    std::vector<std::unique_ptr<McpClient>> m_mcpClients;
 
     std::stop_source m_stopSource;
 

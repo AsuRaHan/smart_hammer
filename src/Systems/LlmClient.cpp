@@ -41,19 +41,32 @@ nlohmann::json BuildContent(const std::string& text, const std::vector<std::stri
 
 LlmClient::LlmClient(const LlmConfig& cfg,
                      std::vector<std::shared_ptr<ITool>>&& tools,
-                     McpClient* mcpClient,
+                     std::vector<std::unique_ptr<McpClient>> mcpClients,
                      std::stop_token stop)
     : m_cfg(cfg),
       m_localTools(std::move(tools)),
-      m_mcp(mcpClient),
+      m_mcp(std::move(mcpClients)),
       m_stop(stop)
 {
     for (const auto& t : m_localTools)
         m_specs.push_back({t->getName(), t->getDescription(), t->getParameters()});
 
-    if (m_mcp)
-        for (const auto& t : m_mcp->GetTools())
-            m_specs.push_back({t.name, t.description, t.input_schema});
+    // MCP-серверы по порядку подключения. Порядок в specs: локальные -> server 1 -> server 2 ...
+    const std::string nsSep = "__";
+    for (const auto& client : m_mcp) {
+        if (!client) continue;
+        const std::string serverId = client->GetServerId();
+
+        // Локальный приоритет: если у какого-то локального тула есть имя, совпадающее с
+        // MCP-тулом другого сервера, локальный остаётся в specs (выигрывает в ExecuteToolCall).
+        for (const auto& t : client->GetTools()) {
+            std::string prefixedName = serverId + nsSep + t.name;
+
+            m_specs.push_back({prefixedName, t.description, t.input_schema});
+            spdlog::info("[LlmClient] Registered tool '{}' as '{}' (server '{}')",
+                        t.name, prefixedName, serverId);
+        }
+    }
 }
 
 void LlmClient::SetHandlers(DeltaHandler      delta,
@@ -219,12 +232,30 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev,
     catch (...) { argsJson = nlohmann::json::object(); }
 
     std::string result;
+
+    // 1. Локальный приоритет — без префикса, вызов напрямую.
     if (ITool* local = FindLocalTool(name)) {
         result = local->execute(argsJson);
-    } else if (m_mcp) {
-        result = m_mcp->CallTool(name, argsJson);
-    } else {
-        result = "Error: tool '" + name + "' not found (no local tool, no MCP)";
+    }
+    // 2. MCP: есть ли разделитель namespace "__"? Ищем клиента по его id и зовём оригинальным именем.
+    else if (auto pos = name.find("__"); pos != std::string::npos) {
+        const std::string serverId = name.substr(0, pos);
+        const std::string toolName = name.substr(pos + 2);
+
+        McpClient* target = nullptr;
+        for (const auto& c : m_mcp) {
+            if (c && c->GetServerId() == serverId) { target = c.get(); break; }
+        }
+        if (target) {
+            result = target->CallTool(toolName, argsJson);
+        } else {
+            spdlog::warn("[LlmClient] MCP server '{}' not found for tool '{}'", serverId, name);
+            result = "Error: MCP server '" + serverId + "' not available for tool '" + name + "'";
+        }
+    }
+    // 3. Неизвестно системе вообще.
+    else {
+        result = "Error: tool '" + name + "' not found (no local tool, no matching MCP namespace)";
     }
 
     if (m_onToolResult) {

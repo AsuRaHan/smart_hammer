@@ -3,6 +3,7 @@
 #include "Core/SystemManager.h"
 
 #include <spdlog/spdlog.h>
+#include <unordered_set>
 
 // Локальные тулы — по одному классу на файл.
 #include "Tools/GetTimeTool.h"
@@ -23,7 +24,24 @@ namespace SHam::Systems {
 
 AgentSystem::~AgentSystem() { Shutdown(); }
 
-bool AgentSystem::Init(Core::SystemContext& ctx)
+// Авто-генерация id сервера из URL: host без схемы, порта и пути.
+// http://localhost:5050/sse -> "localhost"
+static std::string GenerateServerId(const std::string& url) {
+    const char* scheme = "http";
+    if (auto p = url.find("://"); p != std::string::npos) {
+        const std::string rest = url.substr(p + 3);
+        auto slash = rest.find('/');
+        const std::string hostPort = slash == std::string::npos ? rest : rest.substr(0, slash);
+        if (auto c = hostPort.find(':'); c != std::string::npos) return hostPort.substr(0, c);
+        return hostPort;
+    }
+    auto slash = url.find('/');
+    const std::string hostPort = slash == std::string::npos ? url : url.substr(0, slash);
+    if (auto c = hostPort.find(':'); c != std::string::npos) return hostPort.substr(0, c);
+    return hostPort;
+}
+
+    bool AgentSystem::Init(Core::SystemContext& ctx)
 {
     m_events = &ctx.events;
     m_store  = ctx.systems.Get<ChatStore>();
@@ -65,24 +83,77 @@ bool AgentSystem::Init(Core::SystemContext& ctx)
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный
     //      vector(initializer_list) — компилируется только путь operator=.
 
-    // --- MCP (если включён в конфиге) ---
+    // --- MCP (если включён в конфиге). Поддержка нескольких серверов.
     const bool mcpEnabled = ctx.config.Get<bool>("mcp.enabled", false);
-    const std::string mcpUrl = ctx.config.Get<std::string>("mcp.server_url", "");
-    if (mcpEnabled && !mcpUrl.empty()) {
-        m_mcpClient = std::make_unique<McpClient>();
-        if (m_mcpClient->Connect(mcpUrl)) {
-            spdlog::info("[AgentSystem] MCP connected: {} tools", m_mcpClient->GetTools().size());
-        } else {
-            spdlog::warn("[AgentSystem] MCP connection failed, continuing without tools");
-            m_mcpClient.reset();
+    if (mcpEnabled) {
+        std::vector<std::unique_ptr<McpClient>> clients;
+
+        // Прямой доступ к дереву: Get<T> по значению, а массивы могут отсутствовать.
+        const nlohmann::json& mcpNode = ctx.config.Raw().at("mcp");
+        // Читаем «сырой» узел servers как json (а не vector<string>, иначе объекты
+        // из дефолтного конфига ломают vector<string>). nullptr, если ключа нет.
+        nlohmann::json serversRaw = mcpNode.value("servers", nlohmann::json::array());
+
+        // Нормализуем список: принимаем и строки-URL, и объекты {url, id}.
+        // Иначе дефолтный конфиг (массив объектов) ломает сборку vector<string>.
+        std::vector<std::string> servers;
+        for (const auto& s : serversRaw) {
+            if (s.is_string()) {
+                servers.emplace_back(s.get<std::string>());
+            } else if (s.contains("url")) {
+                servers.emplace_back(s.at("url").get<std::string>());
+            }
         }
+
+        if (servers.empty()) {
+            spdlog::warn("[AgentSystem] 'mcp.servers' пуст/некорректен — берём дефолтный URL");
+            servers = std::vector<std::string>{"http://localhost:5050/sse"};
+        }
+
+        // id для каждого сервера: авто-сгенерированный из URL (host без порта/пути).
+        // При коллизиях — уникальный суффикс индекса.
+        std::vector<std::string> ids;
+        {
+            std::unordered_set<std::string> seenIds;
+            for (const auto& url : servers) {
+                if (seenIds.insert(GenerateServerId(url)).second == false) {
+                    ids.emplace_back("s" + std::to_string(clients.size())); // уникальн. суффикс
+                } else {
+                    ids.push_back(*seenIds.find(GenerateServerId(url)));
+                }
+            }
+        }
+
+        for (size_t i = 0; i < servers.size(); ++i) {
+            const std::string sseUrl = servers[i];
+            auto client = std::make_unique<McpClient>();
+            client->SetServerId(ids[i]);
+            if (client->Connect(sseUrl, ids[i])) {
+                spdlog::info("[AgentSystem] MCP server '{}' connected: {} tools", ids[i], client->GetTools().size());
+                clients.push_back(std::move(client));
+            } else {
+                spdlog::warn("[AgentSystem] MCP server '{}' failed to connect; continuing without it", ids[i]);
+            }
+        }
+
+        if (clients.empty()) {
+            m_mcpClients.clear();
+            spdlog::warn("[AgentSystem] No MCP servers available");
+        } else if (clients.size() == 1) {
+            m_mcpClients = std::move(clients);       // сохраним вектор для единой схемы ниже
+        } else {
+            for (auto& c : clients) m_mcpClients.push_back(std::move(c));
+        }
+
+        // Лог сводки — сколько серверов/тулов передано в LlmClient.
+        spdlog::info("[AgentSystem] MCP: {} server(s), total tools aggregated", m_mcpClients.size());
     }
 
     // --- Клиент-обёртка над чат-моделью (схема + выполнение MCP живут в LlmClient) ---
     std::stop_token token = m_stopSource.get_token();
     // Перекладываем тулы в клиента (движение). После этого m_localTools пуст.
     m_llmClient = std::make_unique<LlmClient>(m_llmConfig, std::move(m_localTools),
-                                              m_mcpClient.get(), token);
+                                              std::move(m_mcpClients), token);
 
     // LlmClient читает bytes картинок из истории (path -> data-URL) через ChatStore.
     m_llmClient->SetStore(m_store);

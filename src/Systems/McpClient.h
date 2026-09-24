@@ -71,10 +71,13 @@ public:
     McpClient(const McpClient&) = delete;
     McpClient& operator=(const McpClient&) = delete;
 
-    bool Connect(const std::string& sse_url);
+    bool Connect(const std::string& sse_url, const std::string& serverId);
     void Disconnect();
 
     const std::vector<McpTool>& GetTools() const { return m_tools; }
+
+    void SetServerId(const std::string& serverId) { m_serverId = serverId; }
+    std::string GetServerId() const { return m_serverId; }
 
     std::string CallTool(const std::string& name, const nlohmann::json& arguments);
 
@@ -99,6 +102,8 @@ private:
     std::atomic<int>         m_nextId{1};
 
     std::vector<McpTool> m_tools;
+
+    std::string m_serverId = "default_mcp";   // уникальный id этого сервера
 };
 
 } // namespace SHam::Systems
