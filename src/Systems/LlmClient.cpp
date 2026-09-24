@@ -543,12 +543,12 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage&       input,
             spdlog::debug("[LlmClient] POST chat/completions model='{}' messages={} tools={} body={}B",
                           m_cfg.model, messages.size(), tools_array.size(), body_str.size());
 // DEBUG: дампить полный запрос на диск для разбора 400-х ошибок.
-{
-    static std::atomic<int> dumpCounter{0};
-    std::ofstream dump("debug_last_request.json", std::ios::trunc);
-    if (dump) dump << body_str;
-    spdlog::debug("[LlmClient] request body dumped to debug_last_request.json ({}B)", body_str.size());
-}
+// {
+//     static std::atomic<int> dumpCounter{0};
+//     std::ofstream dump("debug_last_request.json", std::ios::trunc);
+//     if (dump) dump << body_str;
+//     spdlog::debug("[LlmClient] request body dumped to debug_last_request.json ({}B)", body_str.size());
+// }
             auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body_str,
                                 "application/json", receiver);
             if (!res) {
