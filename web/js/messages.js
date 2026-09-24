@@ -60,10 +60,12 @@ export function renderMessages(messages) {
 function toolMessageFromData(m) {
     const step = (m.tools && m.tools.length && m.tools[0]) || {};
     return {
-        name:       m.content || step.name || 'unknown',
-        arguments:  step.arguments ?? '',
-        result:     step.result ?? '',
-        isError:    !!m.isError,
+      // Имя инструмента берем из step.name, а НЕ из m.content.
+      // m.content — это текст ассистента, а не имя тула.
+      name:       step.name || m.content || 'unknown',
+      arguments:  step.arguments ?? '',
+      result:     step.result ?? '',
+      isError:    !!m.isError,
     };
 }
 

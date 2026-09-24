@@ -39,25 +39,30 @@ struct ExecResult {
     std::string error;        // пусто = запуск удался (даже если команда вернула != 0)
 };
 
-// Вспомогательная функция для Windows: конвертирует ANSI/OEM кодировку в UTF-8
 #ifdef _WIN32
+// ============================================================================
+// Кодировки
+// ============================================================================
+
+// Конвертирует ANSI/OEM кодировку в UTF-8.
 std::string WinCustomToUtf8(const std::string& in, UINT codePage) {
     if (in.empty()) return {};
-    
-    // 1. Узнаем размер буфера для WideChar
-    int wlen = MultiByteToWideChar(codePage, 0, in.data(), static_cast<int>(in.size()), nullptr, 0);
-    if (wlen <= 0) return in; // Если совсем всё плохо, возвращаем как есть
+
+    int wlen = MultiByteToWideChar(codePage, 0, in.data(),
+                                   static_cast<int>(in.size()), nullptr, 0);
+    if (wlen <= 0) return in;
 
     std::wstring wstr(static_cast<std::size_t>(wlen), L'\0');
-    MultiByteToWideChar(codePage, 0, in.data(), static_cast<int>(in.size()), wstr.data(), wlen);
+    MultiByteToWideChar(codePage, 0, in.data(), static_cast<int>(in.size()),
+                        wstr.data(), wlen);
 
-    // 2. Конвертируем из WideChar в UTF-8
-    int u8len = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen, nullptr, 0, nullptr, nullptr);
+    int u8len = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen,
+                                    nullptr, 0, nullptr, nullptr);
     if (u8len <= 0) return in;
 
     std::string u8str(static_cast<std::size_t>(u8len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen, u8str.data(), u8len, nullptr, nullptr);
-
+    WideCharToMultiByte(CP_UTF8, 0, wstr.data(), wlen,
+                        u8str.data(), u8len, nullptr, nullptr);
     return u8str;
 }
 #endif
@@ -68,14 +73,12 @@ std::string WinCustomToUtf8(const std::string& in, UINT codePage) {
 std::string SanitizeUtf8(const std::string& in) {
     if (in.empty()) return {};
 
-    // Шаг 1: Проверяем, является ли строка валидным UTF-8
+    // Шаг 1: является ли строка валидным UTF-8?
     bool isValidUtf8 = true;
     std::size_t i = 0, n = in.size();
-    
     while (i < n) {
         const unsigned char c = static_cast<unsigned char>(in[i]);
         std::size_t len = 0;
-        
         if      (c < 0x80)              len = 1;
         else if ((c & 0xE0) == 0xC0)    len = 2;
         else if ((c & 0xF0) == 0xE0)    len = 3;
@@ -83,33 +86,22 @@ std::string SanitizeUtf8(const std::string& in) {
         else { isValidUtf8 = false; break; }
 
         if (i + len > n) { isValidUtf8 = false; break; }
-
         for (std::size_t k = 1; k < len; ++k) {
-            if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) { 
-                isValidUtf8 = false; 
-                break; 
+            if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) {
+                isValidUtf8 = false; break;
             }
         }
         if (!isValidUtf8) break;
         i += len;
     }
 
-    // Если это чистый UTF-8 (как и должно быть благодаря манифесту) — отдаем без изменений
-    if (isValidUtf8) {
-        return in;
-    }
+    if (isValidUtf8) return in;
 
 #ifdef _WIN32
-    // Шаг 2 (Только для Windows): Если строка НЕ валидный UTF-8, значит прилетел OEM/ANSI.
-    // Пробуем CP_OEMCP (обычно это CP866 для русской Windows — консоль по умолчанию).
-    std::string converted = WinCustomToUtf8(in, GetOEMCP());
-    
-    // Если после конвертации получилась каша (например, утилита выдала CP1251 вместо CP866),
-    // можно сделать вторую попытку с CP_ACP (системная ANSI страница Windows):
-    // Примечание: для 95% консольных утилит GetOEMCP() будет достаточно.
-    return converted;
+    // Если это не UTF-8 — вероятно, OEM-кодировка консоли.
+    return WinCustomToUtf8(in, GetOEMCP());
 #else
-    // Для Linux/macOS, если прилетел не UTF-8 (что редкость), заменяем битые байты на символ заполнитель 
+    // Для Linux/macOS — заменяем битые байты на U+FFFD.
     std::string out;
     out.reserve(in.size());
     i = 0;
@@ -120,16 +112,14 @@ std::string SanitizeUtf8(const std::string& in) {
         else if ((c & 0xE0) == 0xC0)    len = 2;
         else if ((c & 0xF0) == 0xE0)    len = 3;
         else if ((c & 0xF8) == 0xF0)    len = 4;
-        else { out.append(""); ++i; continue; }
+        else { out.append("\xEF\xBF\xBD"); ++i; continue; }
 
-        if (i + len > n) { out.append(""); ++i; continue; }
-
+        if (i + len > n) { out.append("\xEF\xBF\xBD"); ++i; continue; }
         bool ok = true;
         for (std::size_t k = 1; k < len; ++k) {
             if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) { ok = false; break; }
         }
-        if (!ok) { out.append(""); ++i; continue; }
-
+        if (!ok) { out.append("\xEF\xBF\xBD"); ++i; continue; }
         out.append(in, i, len);
         i += len;
     }
@@ -137,13 +127,10 @@ std::string SanitizeUtf8(const std::string& in) {
 #endif
 }
 
-
-// ============================================================================
-// Windows: Job Object + CREATE_SUSPENDED. Job Object убивает всех потомков
-// (даже "внуков": cmd -> cl.exe -> link.exe), когда мы его закрываем или
-// вызываем TerminateJobObject.
-// ============================================================================
 #ifdef _WIN32
+// ============================================================================
+// Определение shell: Git Bash (если есть) или cmd.exe
+// ============================================================================
 
 std::wstring Utf8ToWide(const std::string& s) {
     if (s.empty()) return {};
@@ -156,7 +143,109 @@ std::wstring Utf8ToWide(const std::string& s) {
     return w;
 }
 
-// Вспомогательный RAII для HANDLE: не забыть CloseHandle.
+std::string WideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int u8len = WideCharToMultiByte(CP_UTF8, 0,
+                                          w.data(), static_cast<int>(w.size()),
+                                          nullptr, 0, nullptr, nullptr);
+    if (u8len <= 0) return {};
+    std::string out(static_cast<std::size_t>(u8len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0,
+                        w.data(), static_cast<int>(w.size()),
+                        out.data(), u8len, nullptr, nullptr);
+    return out;
+}
+
+bool FileExistsW(const std::wstring& path) {
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Один раз за процесс ищем Git Bash.
+// Порядок: стандартные пути установки -> через PATH (where git.exe) -> пусто.
+struct ShellInfo {
+    std::wstring bashPath;   // пусто = Git Bash не найден
+    bool         hasBash = false;
+};
+
+const ShellInfo& GetShellInfo() {
+    static ShellInfo info = [] {
+        ShellInfo s;
+
+        // 1. Стандартные пути установки Git for Windows.
+        const wchar_t* candidates[] = {
+            L"C:\\Program Files\\Git\\bin\\bash.exe",
+            L"C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+            L"C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+            L"C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe",
+        };
+        for (const wchar_t* p : candidates) {
+            if (FileExistsW(p)) {
+                s.bashPath = p;
+                s.hasBash  = true;
+                spdlog::info("[RunCommandTool] Git Bash detected: {}", WideToUtf8(s.bashPath));
+                return s;
+            }
+        }
+
+        // 2. Ищем git.exe в PATH и выводим путь к bash.exe относительно него.
+        wchar_t gitPath[MAX_PATH] = {0};
+        if (SearchPathW(nullptr, L"git.exe", nullptr, MAX_PATH, gitPath, nullptr) > 0) {
+            std::wstring gp(gitPath);
+            auto pos = gp.find_last_of(L"\\/");
+            if (pos != std::wstring::npos) {
+                std::wstring dir = gp.substr(0, pos);
+                std::wstring candidates2[] = {
+                    dir + L"\\..\\bin\\bash.exe",
+                    dir + L"\\..\\usr\\bin\\bash.exe",
+                    dir + L"\\bash.exe",
+                };
+                for (const auto& c : candidates2) {
+                    wchar_t full[MAX_PATH];
+                    DWORD r = GetFullPathNameW(c.c_str(), MAX_PATH, full, nullptr);
+                    if (r > 0 && r < MAX_PATH && FileExistsW(full)) {
+                        s.bashPath = full;
+                        s.hasBash  = true;
+                        spdlog::info("[RunCommandTool] Git Bash detected via PATH: {}", WideToUtf8(s.bashPath));
+                        return s;
+                    }
+                }
+            }
+        }
+
+        spdlog::warn("[RunCommandTool] Git Bash not found — falling back to cmd.exe");
+        return s;
+    }();
+    return info;
+}
+
+// Экранирование аргумента для bash: внутри двойных кавычек в CreateProcessW
+// нужно экранировать \ и ".
+std::wstring EscapeForBash(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() * 2);
+    for (wchar_t c : s) {
+        if (c == L'"' || c == L'\\') out.push_back(L'\\');
+        out.push_back(c);
+    }
+    return out;
+}
+
+// Собираем командную строку для CreateProcessW.
+std::wstring BuildWindowsCommandLine(const std::string& command) {
+    const ShellInfo& si = GetShellInfo();
+    if (si.hasBash && !si.bashPath.empty()) {
+        const std::wstring wcmd = Utf8ToWide(command);
+        return L"\"" + si.bashPath + L"\" -c \"" + EscapeForBash(wcmd) + L"\"";
+    }
+    return L"cmd.exe /c \"" + Utf8ToWide(command) + L"\"";
+}
+
+// ============================================================================
+// Windows: Job Object + CREATE_SUSPENDED
+// ============================================================================
+
+// RAII для HANDLE.
 struct ScopedHandle {
     HANDLE h = nullptr;
     ScopedHandle() = default;
@@ -181,9 +270,6 @@ ExecResult SpawnWin(const std::string& command,
     ExecResult r;
 
     // ---- Job Object ----
-    // KILL_ON_JOB_CLOSE: когда последний HANDLE на job закроется (у нас это
-    // произойдёт в конце функции через деструктор ScopedHandle), все процессы
-    // в job будут убиты. Это и есть автоматическая зачистка "внуков".
     ScopedHandle job(CreateJobObjectW(nullptr, nullptr));
     if (!job) {
         r.error = "CreateJobObject failed (" + std::to_string(GetLastError()) + ")";
@@ -196,7 +282,6 @@ ExecResult SpawnWin(const std::string& command,
                                  JobObjectExtendedLimitInformation,
                                  &jeli, sizeof(jeli)))
     {
-        // Не фатально: без KILL_ON_JOB_CLOSE всё равно сможем TerminateJobObject.
         spdlog::warn("[RunCommandTool] SetInformationJobObject failed ({})",
                      GetLastError());
     }
@@ -216,7 +301,6 @@ ExecResult SpawnWin(const std::string& command,
         hRead  = ScopedHandle(rd);
         hWrite = ScopedHandle(wr);
     }
-    // Read-конец не должен наследоваться ребёнком — иначе не получим EOF.
     SetHandleInformation(hRead.get(), HANDLE_FLAG_INHERIT, 0);
 
     // ---- STARTUPINFO ----
@@ -228,19 +312,9 @@ ExecResult SpawnWin(const std::string& command,
     si.hStdOutput  = hWrite.get();
     si.hStdError   = hWrite.get();
 
-    std::wstring wcmd = L"cmd.exe /c \"" + Utf8ToWide(command) + L"\"";
-    // Ключ: PowerShell по умолчанию печатает в CP866 → кириллица идёт мусором.
-    // Принудительно ставим UTF-8 в начале команды, чтобы вывод стал читаемым.
-    // ([System.Text.Encoding]::UTF8 — заглавные; lowercase "utf-8" не разрешён .NET).
-    // std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-    //                     Utf8ToWide(command);
-    // Заставляем саму сессию PowerShell жестко интерпретировать всё как UTF-8 на входе и выходе
-// std::wstring wcmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
-//                     L"\"[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
-//                     L"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-//                     L"$OutputEncoding = [System.Text.Encoding]::UTF8; "
-//                     // Оборачиваем команду агента в ScriptBlock, чтобы внутренние ошибки не ломали сессию
-//                     L"Invoke-Expression -Command (inline-quiz:load?)\"" + Utf8ToWide(command) + L"\"";
+    // ---- Командная строка ----
+    // Если есть Git Bash — используем его; иначе cmd.exe /c.
+    std::wstring wcmd = BuildWindowsCommandLine(command);
 
     std::vector<wchar_t> cmdBuf(wcmd.begin(), wcmd.end());
     cmdBuf.push_back(L'\0');
@@ -248,14 +322,12 @@ ExecResult SpawnWin(const std::string& command,
     const std::wstring wcwd = cwd.wstring();
 
     // ---- Создаём процесс в suspended ----
-    // CREATE_SUSPENDED нужен, чтобы успеть положить процесс в job ДО того,
-    // как он породит детей. Иначе "внуки" не попадут в job и не будут убиты.
     PROCESS_INFORMATION pi{};
     const DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
 
     if (!CreateProcessW(nullptr, cmdBuf.data(),
                         nullptr, nullptr,
-                        TRUE,                // bInheritHandles
+                        TRUE,
                         flags,
                         nullptr, wcwd.c_str(),
                         &si, &pi))
@@ -269,10 +341,6 @@ ExecResult SpawnWin(const std::string& command,
     ScopedHandle hThread(pi.hThread);
 
     // ---- Помещаем в Job ----
-    // На Windows 8+ вложенные job'ы разрешены, ошибка маловероятна.
-    // На Windows 7 процесс мог уже быть в родительском job (CI, отладчик) —
-    // тогда AssignProcessToJobObject упадёт. Не фатально: убиваем только
-    // прямого ребёнка через TerminateProcess, "внуки" могут выжить.
     bool inJob = false;
     if (AssignProcessToJobObject(job.get(), hProcess.get())) {
         inJob = true;
@@ -282,21 +350,19 @@ ExecResult SpawnWin(const std::string& command,
                      GetLastError());
     }
 
-    // ---- Понеслась ----
     if (ResumeThread(hThread.get()) == static_cast<DWORD>(-1)) {
         const DWORD err = GetLastError();
         r.error = "ResumeThread failed (" + std::to_string(err) + ")";
         return r;
     }
 
-    // Свой write-конец закрываем: иначе не получим EOF при выходе ребёнка.
+    // Свой write-конец закрываем: иначе не получим EOF.
     hWrite = ScopedHandle{};
 
     auto start = std::chrono::steady_clock::now();
     bool done  = false;
 
     while (!done) {
-        // 1. Дочитываем всё, что накопилось.
         for (;;) {
             DWORD avail = 0;
             if (!PeekNamedPipe(hRead.get(), nullptr, 0, nullptr, &avail, nullptr)) break;
@@ -311,7 +377,6 @@ ExecResult SpawnWin(const std::string& command,
                 const std::size_t take = maxOutputBytes - r.output.size();
                 r.output.append(buf, take);
                 r.truncated = true;
-                // Убиваем всю job-группу.
                 if (inJob) TerminateJobObject(job.get(), 1);
                 else       TerminateProcess(hProcess.get(), 1);
                 WaitForSingleObject(hProcess.get(), 2000);
@@ -322,10 +387,8 @@ ExecResult SpawnWin(const std::string& command,
         }
         if (done) break;
 
-        // 2. Процесс завершился?
         if (WaitForSingleObject(hProcess.get(), 0) == WAIT_OBJECT_0) { done = true; break; }
 
-        // 3. Таймаут?
         auto elapsed = std::chrono::steady_clock::now() - start;
         if (elapsed > std::chrono::seconds(timeoutSec)) {
             if (inJob) TerminateJobObject(job.get(), 1);
@@ -364,9 +427,6 @@ ExecResult SpawnWin(const std::string& command,
         r.exitCode = -1;
 
     if (r.timedOut) r.exitCode = -1;
-
-    // ScopedHandle'ы сами закроют job/process/thread/pipe.
-    // KILL_ON_JOB_CLOSE добьёт всё, что осталось в job.
     return r;
 }
 
@@ -390,10 +450,6 @@ ExecResult SpawnPosix(const std::string& command,
     }
 
     if (pid == 0) {
-        // --- Child ---
-        // Ключевая строка: создаём собственную группу процессов. Тогда
-        // killpg(-pgid, SIGKILL) из родителя убьёт и нас, и всех наших
-        // потомков (даже "внуков", порождённых через fork/exec).
         setpgid(0, 0);
 
         close(pipefd[0]);
@@ -406,7 +462,6 @@ ExecResult SpawnPosix(const std::string& command,
         _exit(127);
     }
 
-    // --- Parent ---
     close(pipefd[1]);
 
     auto start = std::chrono::steady_clock::now();
@@ -417,7 +472,7 @@ ExecResult SpawnPosix(const std::string& command,
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(pipefd[0], &fds);
-        timeval tv{0, 100'000};   // 100 ms
+        timeval tv{0, 100'000};
         const int sel = select(pipefd[0] + 1, &fds, nullptr, nullptr, &tv);
 
         if (sel > 0 && FD_ISSET(pipefd[0], &fds)) {
@@ -427,7 +482,6 @@ ExecResult SpawnPosix(const std::string& command,
                     const std::size_t take = maxOutputBytes - r.output.size();
                     r.output.append(buf, take);
                     r.truncated = true;
-                    // Убиваем всю группу — и саму команду, и её потомков.
                     killpg(pid, SIGKILL);
                     waitpid(pid, nullptr, 0);
                     done = true;
@@ -440,7 +494,6 @@ ExecResult SpawnPosix(const std::string& command,
         int status = 0;
         const pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) {
-            // Дочитываем оставшееся из pipe.
             ssize_t n;
             while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
                 if (r.output.size() + static_cast<std::size_t>(n) > maxOutputBytes) {
@@ -486,31 +539,50 @@ std::string RunCommandTool::getName() const { return "run_command"; }
 std::string RunCommandTool::getDescription() const {
     return
         "Выполняет shell-команду в корне проекта и возвращает exit code + "
-        "объединённый вывод stdout/stderr. На Windows — cmd.exe /c, "
-        "на Unix — через /bin/sh -c.\n"
+        "объединённый вывод stdout/stderr.\n"
         "\n"
-        "ИСПОЛЬЗУЙ ТОЛЬКО ДЛЯ:\n"
-        "  - сборки и тестов (cmake --build, make, ctest, build.bat)\n"
-        "  - git (status, diff, log, add, commit — но не push --force)\n"
-        "  - запуска бинарников/скриптов проекта\n"
-        "  - диагностики окружения (where, which, echo %PATH%)\n"
+        "КАКОЙ SHELL ИСПОЛЬЗУЕТСЯ (Windows):\n"
+        "  - Если установлен Git for Windows — команда идёт в Git Bash "
+        "(bash.exe -c). Доступны: ls, cat, head, tail, grep, sed, awk, "
+        "find, wc, pipes |, redirects > >>, &&, $(), и т.д.\n"
+        "  - Если Git Bash нет — используется cmd.exe /c. Тогда Unix-утилит "
+        "(head, tail, cat, grep) НЕТ. Работают только dir, type, find, findstr, "
+        "copy, del, echo, set.\n"
+        "  - На Linux/macOS всегда используется /bin/sh -c.\n"
+        "\n"
+        "КАК ПИСАТЬ КОМАНДЫ:\n"
+        "  1. Сначала попробуй одну команду. Если она дала ошибку — НЕ повторяй "
+        "её много раз подряд. Проанализируй ошибку и поменяй подход.\n"
+        "  2. Если shell — bash: пиши Unix-синтаксис, пути через / (src/main.cpp). "
+        "Пример: `git log --oneline | head -20`.\n"
+        "  3. Если shell — cmd: без Unix-пайпов вроде `| head`, без $(). "
+        "Пример: `git log --oneline > tmp.txt` и потом читай файл через read_file.\n"
+        "  4. Кириллица на Windows:\n"
+        "       bash: обычно всё ок, вывод в UTF-8.\n"
+        "       cmd : в начало команды добавь `chcp 65001 >nul && `.\n"
+        "\n"
+        "ДЛЯ ЧЕГО ИСПОЛЬЗОВАТЬ:\n"
+        "  - Сборка и тесты: cmake --build build, make, ctest, build.bat\n"
+        "  - Git: git status, git diff, git log --oneline -10, git add, git commit\n"
+        "  - Запуск скриптов/бинарников проекта\n"
+        "  - Диагностика: where cmake, which python, echo $PATH, date\n"
         "НЕ ИСПОЛЬЗУЙ ДЛЯ:\n"
         "  - чтения файлов — есть read_file\n"
-        "  - записи/правки файлов — есть write_file, edit_file\n"
-        "  - навигации по директориям — есть list_dir\n"
+        "  - поиска текста — есть search_text\n"
+        "  - поиска файлов по имени — есть file_glob_search\n"
         "  - удаления файлов проекта — есть delete_dir\n"
         "\n"
         "ОСТОРОЖНО: это настоящий shell. Не выполняй деструктивные команды "
         "(rm -rf, del /s, format, shutdown), не трогай файлы вне проекта, "
         "не делай сетевых операций без явной просьбы пользователя.\n"
         "\n"
-        "Формат ответа:\n"
+        "ФОРМАТ ОТВЕТА:\n"
         "  [exit=<код>, <время>s]\n"
         "  <объединённый вывод>\n"
-        "Если команда не завершилась за timeout_sec — процесс (и все его "
-        "дочерние процессы) убивается, в ответе будет [timeout after Ns]. "
-        "Если вывод превысил лимит — обрезается, в конце добавляется "
-        "[... output truncated].";
+        "При timeout — [timeout after Ns]. При превышении лимита вывода "
+        "(32 КБ) — [... output truncated].\n"
+        "Если видишь `[... output truncated]` или пустой вывод — СУЗЬ команду "
+        "(меньше строк через head/grep, конкретный файл вместо всего проекта).";
 }
 
 nlohmann::json RunCommandTool::getParameters() const {
@@ -520,7 +592,7 @@ nlohmann::json RunCommandTool::getParameters() const {
             {"command", {
                 {"type", "string"},
                 {"description", "Shell-команда. Примеры: \"cmake --build build\", "
-                                "\"git status\", \"ctest --test-dir build\"."}
+                                "\"git status\", \"git log --oneline | head -20\"."}
             }},
             {"timeout_sec", {
                 {"type", "integer"},
@@ -610,10 +682,12 @@ std::string RunCommandTool::execute(const nlohmann::json& args) const {
     result.push_back('\n');
     result.append(out);
     if (!out.empty() && out.back() != '\n') result.push_back('\n');
-    if (res.truncated) result.append("[... output truncated]\n");
+    if (res.truncated)
+        result.append("[... output truncated at 32 KB. Narrow the command "
+                      "(head/grep/specific file) or redirect to a file and use read_file.]\n");
 
-    spdlog::info("[RunCommandTool] done: exit={} timeout={} bytes={}",
-                 res.exitCode, res.timedOut, result.size());
+    spdlog::info("[RunCommandTool] done: exit={} timeout={} bytes={} truncated={}",
+                 res.exitCode, res.timedOut, result.size(), res.truncated);
 
     return result;
 }

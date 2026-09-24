@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -50,16 +51,17 @@ std::string ReadFileTool::getDescription() const {
            "относительный путь от корня, например {\"path\": \"src/main.cpp\"}.\n"
            "Можно читать весь файл или диапазон строк:\n"
            "  - start_line (1-based, по умолчанию 1)\n"
-           "  - end_line   (включительно; по умолчанию start_line + 199, окно в 200 строк)\n"
+           "  - end_line   (включительно; по умолчанию start_line + 199)\n"
            "Формат ответа:\n"
            "  <путь> (lines X-Y of Z):\n"
            "  NNN | содержимое строки\n"
            "  ...\n"
            "  ... (K more line(s); use start_line=Y+1 to continue)\n"
            "Числа слева — номера строк, они НЕ являются частью файла.\n"
-           "Если файл большой, ответ обрезается, а в конце подсказка, "
-           "с какой строки продолжить. Не запрашивай весь файл сразу — "
-           "сначала прочитай шапку/начало, потом нужные места.";
+           "ВАЖНО: результат ограничен по размеру (~16 КБ) и по строкам (окно 200 строк). "
+           "Если видишь в конце подсказку 'use start_line=Y+1 to continue' — "
+           "вызови read_file ещё раз с этим start_line, чтобы получить следующую порцию. "
+           "Не запрашивай весь файл сразу — сначала прочитай шапку/начало, потом нужные места.";
 }
 
 nlohmann::json ReadFileTool::getParameters() const {
@@ -102,7 +104,7 @@ std::string ReadFileTool::execute(const nlohmann::json& args) const {
     }
     if (startLine < 1) startLine = 1;
 
-    // --- проверки пути (как раньше) ---
+    // --- проверки пути ---
     const std::filesystem::path root = std::filesystem::current_path();
     const std::filesystem::path abs  = (root / path).lexically_normal();
 
@@ -135,7 +137,7 @@ std::string ReadFileTool::execute(const nlohmann::json& args) const {
              + " in " + path;
     }
 
-    // --- окно ---
+    // --- окно по строкам ---
     constexpr int kDefaultWindow = 200;   // если end_line не задан
     constexpr int kMaxWindow     = 2000;  // жёсткий предел на один вызов
     if (endLine <= 0 || endLine < startLine)
@@ -144,29 +146,73 @@ std::string ReadFileTool::execute(const nlohmann::json& args) const {
         endLine = startLine + kMaxWindow - 1;
     if (endLine > totalLines) endLine = totalLines;
 
-    // --- проход 2: извлекаем окно с номерами строк ---
-    std::ostringstream out;
-    out << path << " (lines " << startLine << "-" << endLine
-        << " of " << totalLines << "):\n";
+    // --- байтовый лимит ---
+    // Одна гигантская строка (minified JSON, base64, лог) может весить сотни КБ.
+    // Ограничиваем результат, чтобы не пробить контекст модели.
+    constexpr std::size_t kMaxBytes = 16 * 1024;   // ~16 КБ на один вызов
 
-    // Ширина поля для выравнивания номеров.
+    // Ширина поля для выравнивания номеров (по totalLines, чтобы шапка была стабильна).
     int width = 1;
-    for (int n = endLine; n >= 10; n /= 10) ++width;
+    for (int n = totalLines; n >= 10; n /= 10) ++width;
+
+    // --- проход 2: читаем строки в буфер, следим за байтами ---
+    std::vector<std::string> lines;
+    lines.reserve(static_cast<std::size_t>(endLine - startLine + 1));
+
+    std::size_t bodyBytes  = 0;
+    int         actualEnd  = startLine - 1;
+    bool        byteLimit  = false;
 
     int n = 0;
-    std::string line;
-    while (std::getline(f, line)) {
+    std::string raw;
+    while (std::getline(f, raw)) {
         ++n;
         if (n < startLine) continue;
         if (n > endLine) break;
-        if (!line.empty() && line.back() == '\r') line.pop_back();  // CRLF
-        // out << std::setw(width) << n << " | " << line << '\n';
-        out << std::setw(width) << n << " | " << SanitizeUtf8(line) << '\n';
+
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();  // CRLF
+        std::string sanitized = SanitizeUtf8(raw);
+
+        // Прикидываем размер строки в выводе: номер + " | " + текст + '\n'.
+        const std::size_t lineCost =
+            static_cast<std::size_t>(width) + 3 + sanitized.size() + 1;
+
+        if (!lines.empty() && bodyBytes + lineCost > kMaxBytes) {
+            byteLimit = true;
+            break;
+        }
+
+        lines.push_back(std::move(sanitized));
+        bodyBytes += lineCost;
+        actualEnd  = n;
     }
 
-    if (endLine < totalLines) {
-        out << "... (" << (totalLines - endLine) << " more line(s); "
-            << "use start_line=" << (endLine + 1) << " to continue)\n";
+    if (lines.empty()) {
+        return "Error: line " + std::to_string(startLine)
+             + " exceeds byte limit " + std::to_string(kMaxBytes)
+             + " in " + path + " (single line too long)";
+    }
+
+    // --- формируем финальный вывод ---
+    std::ostringstream out;
+    out << path << " (lines " << startLine << "-" << actualEnd
+        << " of " << totalLines << "):\n";
+
+    int cur = startLine;
+    for (const auto& s : lines) {
+        out << std::setw(width) << cur << " | " << s << '\n';
+        ++cur;
+    }
+
+    const bool hasMore = (actualEnd < totalLines);
+    if (hasMore) {
+        out << "... (" << (totalLines - actualEnd) << " more line(s); "
+            << "use start_line=" << (actualEnd + 1) << " to continue)\n";
+    }
+    if (byteLimit) {
+        out << "   [Note: byte limit " << kMaxBytes
+            << " reached before end_line=" << endLine
+            << ". Continue with start_line=" << (actualEnd + 1) << ".]\n";
     }
 
     return out.str();

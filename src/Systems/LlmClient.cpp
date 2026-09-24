@@ -270,16 +270,51 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev,
     }
 
     nlohmann::json argsJson;
-    try { argsJson = nlohmann::json::parse(arguments); }
-    catch (...) { argsJson = nlohmann::json::object(); }
+    try {
+        argsJson = nlohmann::json::parse(arguments);
+    } catch (const std::exception& e) {
+        // Не валим весь ход — вернём ошибку как результат инструмента,
+        // чтобы модель увидела её и могла переформулировать вызов.
+        const std::string err = std::string("Error: bad JSON arguments for tool '")
+                              + name + "': " + e.what()
+                              + ". Raw arguments: " + Preview(arguments, 200);
+        spdlog::warn("[LlmClient] {}", err);
+
+        // Всё равно отдаём tool_result в UI, чтобы блок «Инструмент» не завис.
+        if (m_onToolResult) {
+            Events::ChatToolResult evRes;
+            evRes.clientId = ev.clientId;
+            evRes.chatId   = ev.chatId;
+            evRes.callId   = resolvedCallId;
+            evRes.name     = name;
+            evRes.result   = err;
+            m_onToolResult(evRes);
+        }
+
+        step.callId    = resolvedCallId;
+        step.name      = name;
+        step.arguments = arguments;
+        step.result    = err;
+        return err;
+    }
 
     std::string result;
 
-    // 1. Локальный приоритет — без префикса, вызов напрямую.
+    // 1. Локальный тул — приоритет.
     if (ITool* local = FindLocalTool(name)) {
-        result = local->execute(argsJson);
+        try {
+            result = local->execute(argsJson);
+        } catch (const std::exception& e) {
+            result = std::string("Error: tool '") + name
+                   + "' threw an exception: " + e.what();
+            spdlog::error("[LlmClient] local tool '{}' threw: {}", name, e.what());
+        } catch (...) {
+            result = std::string("Error: tool '") + name
+                   + "' threw an unknown exception";
+            spdlog::error("[LlmClient] local tool '{}' threw unknown exception", name);
+        }
     }
-    // 2. MCP: есть ли разделитель namespace "__"? Ищем клиента по его id и зовём оригинальным именем.
+    // 2. MCP: namespace "__".
     else if (auto pos = name.find("__"); pos != std::string::npos) {
         const std::string serverId = name.substr(0, pos);
         const std::string toolName = name.substr(pos + 2);
@@ -288,16 +323,41 @@ std::string LlmClient::ExecuteToolCall(const Events::ChatMessage& ev,
         for (const auto& c : m_mcp) {
             if (c && c->GetServerId() == serverId) { target = c.get(); break; }
         }
+
         if (target) {
-            result = target->CallTool(toolName, argsJson);
+            try {
+                result = target->CallTool(toolName, argsJson);
+            } catch (const std::exception& e) {
+                result = std::string("Error: MCP tool '") + name
+                       + "' threw: " + e.what();
+                spdlog::error("[LlmClient] MCP tool '{}' (server '{}') threw: {}",
+                              toolName, serverId, e.what());
+            } catch (...) {
+                result = std::string("Error: MCP tool '") + name
+                       + "' threw unknown exception";
+                spdlog::error("[LlmClient] MCP tool '{}' (server '{}') threw unknown exception",
+                              toolName, serverId);
+            }
         } else {
             spdlog::warn("[LlmClient] MCP server '{}' not found for tool '{}'", serverId, name);
             result = "Error: MCP server '" + serverId + "' not available for tool '" + name + "'";
         }
     }
-    // 3. Неизвестно системе вообще.
+    // 3. Неизвестный тул.
     else {
         result = "Error: tool '" + name + "' not found (no local tool, no matching MCP namespace)";
+    }
+
+    // --- Обрезка слишком длинного результата (защита контекста) ---
+    constexpr std::size_t kMaxToolResultBytes = 20 * 1024;
+    if (result.size() > kMaxToolResultBytes) {
+        const std::size_t originalSize = result.size();
+        result.resize(kMaxToolResultBytes);
+        result += "\n\n... [Result truncated: " + std::to_string(originalSize)
+                + " bytes total, showing first " + std::to_string(kMaxToolResultBytes)
+                + ". Use more specific parameters (path/pattern/glob) to narrow the result.]";
+        spdlog::warn("[LlmClient] tool '{}' result truncated {} -> {} bytes",
+                     name, originalSize, kMaxToolResultBytes);
     }
 
     if (m_onToolResult) {
@@ -398,6 +458,15 @@ void LlmClient::ConsumeSse(std::string& buffer,
 
         try {
             auto j = nlohmann::json::parse(payload);
+
+// Внутри ConsumeSse, после парсинга payload:
+if (j.contains("usage") && j["usage"].is_object()) {
+    const auto& u = j["usage"];
+    spdlog::info("[LlmClient] USAGE: prompt={} completion={} total={}",
+                 u.value("prompt_tokens", 0),
+                 u.value("completion_tokens", 0),
+                 u.value("total_tokens", 0));
+}
             if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) continue;
 
             const auto& delta = j["choices"][0].value("delta", nlohmann::json::object());
@@ -533,7 +602,10 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage&       input,
                 {"messages",    messages},
                 {"temperature", m_cfg.temperature},
                 {"max_tokens",  m_cfg.max_tokens},
-                {"stream",      true}
+                {"stream",      true},
+                {"stream_options", {
+                    {"include_usage", true}
+                }}
             };
             if (!tools_array.empty()) body["tools"] = tools_array;
 

@@ -19,6 +19,7 @@
 #include "Tools/FileGlobSearchTool.h"
 #include "Tools/WebSearchTool.h"
 #include "Tools/BrowseWebTool.h"
+#include "Tools/GrepTool.h"
 
 namespace SHam::Systems {
 
@@ -50,7 +51,7 @@ static std::string GenerateServerId(const std::string& url) {
         return false;
     }
     m_localTools = {
-        std::make_shared<GetTimeTool>(),
+        // std::make_shared<GetTimeTool>(),
         std::make_shared<ReadFileTool>(),
         std::make_shared<EditFileTool>(),
         std::make_shared<ListDirTool>(),
@@ -58,11 +59,11 @@ static std::string GenerateServerId(const std::string& url) {
         std::make_shared<DeleteFileTool>(),
         std::make_shared<RunCommandTool>(),
         std::make_shared<GitHubTool>(),
-        std::make_shared<WorkingDirectoryTool>(ctx.workingDirectory),
-        std::make_shared<WaitTool>(),
+        // std::make_shared<WorkingDirectoryTool>(ctx.workingDirectory),
+        std::make_shared<GrepTool>(),
         std::make_shared<FileGlobSearchTool>(),
-        std::make_shared<WebSearchTool>(ctx.config.Get<std::string>("core.web_search_api_key", "")),
-        std::make_shared<BrowseWebTool>()
+        // std::make_shared<WebSearchTool>(ctx.config.Get<std::string>("core.web_search_api_key", "")),
+        // std::make_shared<BrowseWebTool>()
     };
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
@@ -274,7 +275,10 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     LlmClient::ThinkResult result;
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
-
+if (!result.isError && result.content.empty() && !result.reasoning.empty()) {
+    // Модель ушла в размышления и не дала ответ
+    result.content = "⚠️ Модель не успела сформулировать ответ (превышен лимит токенов). Увеличьте max_tokens.";
+}
     // Tool-call'ы уже записаны LlmClient'ом внутри tool-loop (crash-safety: если процесс упадёт
     // на N-й итерации, всё до неё сохранено на диске). Повторно их писать НЕ надо — это приводило
     // к дублям tool_call в JSON.
