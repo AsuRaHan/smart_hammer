@@ -1,7 +1,7 @@
 // chats.js — список чатов: загрузка, создание, удаление, выбор.
 import { state, chatListEl, chatSearchEl, chatTitleEl, inputEl } from './store.js';
 import { api, formatSub } from './utils.js';
-import { renderMessages, abortAssistantTurn } from './messages.js';
+import { renderMessages } from './messages.js';
 import { updateSendState } from './composer.js';
 
 export function renderChatList(filter = '') {

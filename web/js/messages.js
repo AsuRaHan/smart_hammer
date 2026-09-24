@@ -44,9 +44,11 @@ export function renderMessages(messages) {
         } else if (m.role === 'tool_call' || m.role === 'tool_result') {
             appendToolMessageStatic(toolMessageFromData(m));
         } else if (m.role === 'reasoning') {
+            // Legacy: старые чаты хранили reasoning отдельным сообщением.
             appendReasoningStatic(m.content || '');
         } else {
-            appendAssistantStatic({ text: m.content });
+            // Новый формат: reasoning — поле внутри assistant-сообщения.
+            appendAssistantStatic({ text: m.content, reasoning: m.reasoning });
         }
     }
     setSticky(true);
@@ -109,12 +111,33 @@ export function appendError(text) {
 }
 
 // История: assistant-ответ без стрима (markdown-разметка).
-export function appendAssistantStatic({ text }) {
+export function appendAssistantStatic({ text, reasoning } = {}) {
     removeWelcome();
-    const el   = buildMessageEl('assistant');
-    const txt  = el.querySelector('.msg__text');
-    txt.classList.add('markdown');
-    txt.innerHTML = renderMarkdown(text);
+    const el = buildMessageEl('assistant');
+
+    // Если есть reasoning — переводим msg на «parts»-модель
+    // (как в live-стриме), чтобы reasoning-блок и content-блок
+    // жили рядом и одинаково стилизовались.
+    if (reasoning) {
+        el.querySelector('.msg__text')?.remove();
+        const body    = el.querySelector('.msg__body');
+        const partsEl = document.createElement('div');
+        partsEl.className = 'msg__parts';
+        body.appendChild(partsEl);
+
+        const rb = createReasoningBlock(partsEl);
+        rb.raw = reasoning;
+        rb.bodyEl.textContent = reasoning;
+
+        const cb = createContentBlock(partsEl);
+        cb.raw = text || '';
+        cb.bodyEl.innerHTML = renderMarkdown(text || '');
+    } else {
+        const txt = el.querySelector('.msg__text');
+        txt.classList.add('markdown');
+        txt.innerHTML = renderMarkdown(text || '');
+    }
+
     ensureInner().appendChild(el);
     pinToBottom(el);
     return el;
@@ -392,13 +415,6 @@ function syncToolMessage({ callId, name, arguments: args, result }) {
             role: 'tool_call', content: name,
             tools: [{ callId, name, arguments: args, result }],
         });
-    }
-}
-
-function syncReasoning(reasoning) {
-    if (!reasoning) return;
-    if (!state.activeMessages.some(x => x.role === 'reasoning')) {
-        state.activeMessages.push({ role: 'reasoning', content: reasoning });
     }
 }
 

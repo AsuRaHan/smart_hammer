@@ -2,7 +2,7 @@
 #include "Core/Config.h"
 #include "Systems/ChatStore.h"
 #include "Core/SystemManager.h"
-#include "Systems/ChatStore.h"
+#include "Systems/ChatJson.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -246,28 +246,8 @@ bool HttpServer::Init(Core::SystemContext& ctx)
             return;
         }
         nlohmann::json msgs = nlohmann::json::array();
-        for (auto& m : chat->messages) {
-            nlohmann::json mobj = {
-                {"role", m.role}, {"content", m.content}, {"ts", m.ts}
-            };
-            if (!m.attachments.empty()) {
-                nlohmann::json att = nlohmann::json::array();
-                for (auto& p : m.attachments) att.push_back("/uploads/" + p);   // -> <img src>..
-                mobj["attachments"] = att;
-            }
-            if (!m.reasoning.empty()) mobj["reasoning"] = m.reasoning;
-            if (!m.tools.empty()) {
-                nlohmann::json arr = nlohmann::json::array();
-                for (const auto& t : m.tools) {
-                    arr.push_back({
-                        {"callId", t.callId}, {"name", t.name},
-                        {"arguments", t.arguments}, {"result", t.result}
-                    });
-                }
-                mobj["tools"] = arr;
-            }
-            msgs.push_back(mobj);
-        }
+        for (const auto& m : chat->messages)
+            msgs.push_back(MessageToJson(m, "/uploads/"));
         nlohmann::json out = {
             {"id", chat->id}, {"title", chat->title},
             {"created_at", chat->created_at}, {"updated_at", chat->updated_at},

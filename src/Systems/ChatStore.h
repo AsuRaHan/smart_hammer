@@ -75,8 +75,11 @@ public:
                        const std::string& content,
                        const std::vector<std::string>& attachments = {});
 
-    // Final reasoning, идущее вместе с финальным ответом.
-    bool AppendReasoning(const std::string& chatId, const std::string& reasoning);
+    // Финальное assistant-сообщение turn'а: content + опциональный reasoning.
+    // Единый атомарный append (reasoning уже в поле сообщения, без отдельной записи).
+    bool AppendAssistantMessage(const std::string& chatId,
+                                const std::string& content,
+                                const std::string& reasoning = "");
 
     // Один шаг инструмента: вызов модели + результат.
     bool AppendToolStep(const std::string& chatId, const StoredToolStep& step);

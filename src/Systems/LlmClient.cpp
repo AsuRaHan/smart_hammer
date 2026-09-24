@@ -486,8 +486,9 @@ LlmClient::ThinkResult LlmClient::Chat(const Events::ChatMessage&       input,
                 return out;
             }
 
-            // Накапливаем сразу — иначе при abort в tool-loop теряются прошлые итерации.
-            finalContent   += iterContent;
+            // Финальный content берём только из последней итерации — это финальный ответ модели;
+            // промежуточный текст уже отправлен UI через delta, повторно его не нужно накапливать.
+            finalContent   = iterContent;
             finalReasoning += iterReasoning;
 
             if (stopped) {

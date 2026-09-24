@@ -86,9 +86,14 @@ function handleServerMessage(raw) {
                 text:      payload?.text ?? '',
                 reasoning: payload?.reasoning ?? '',
             });
-            // Полный финальный ответ кладём в activeMessages.
+            // Полный финальный ответ кладём в activeMessages — вместе с reasoning,
+            // чтобы локальный стейт совпадал с тем, что вернёт сервер при reload.
             if (payload?.text) {
-                state.activeMessages.push({ role: 'assistant', content: payload.text });
+                state.activeMessages.push({
+                    role:      'assistant',
+                    content:   payload.text,
+                    reasoning: payload.reasoning || '',
+                });
             }
             break;
         }

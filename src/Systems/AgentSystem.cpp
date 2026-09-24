@@ -204,17 +204,13 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
 
-    // Размышления агента и выполненные шаги инструментов кладём в историю
-    // отдельными полями (перед финальным assistant-ответом).
-    if (!result.reasoning.empty()) {
-        m_store->AppendReasoning(ev.chatId, result.reasoning);
-    }
-    for (const auto& step : result.tools) {
-        m_store->AppendToolStep(ev.chatId, step);
-    }
-
+    // Tool-call'ы уже записаны LlmClient'ом внутри tool-loop (crash-safety: если процесс упадёт
+    // на N-й итерации, всё до неё сохранено на диске). Повторно их писать НЕ надо — это приводило
+    // к дублям tool_call в JSON.
+    //
+    // Финальное assistant-сообщение turn'а — одно, с полем reasoning.
     if (!result.isError && !result.content.empty()) {
-        m_store->AppendMessage(ev.chatId, "assistant", result.content);
+        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning);
     }
 
     Events::ChatResponse resp;

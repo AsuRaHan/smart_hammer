@@ -2,6 +2,7 @@
 #include "Core/SystemManager.h"
 #include "Core/Config.h"
 #include "Systems/ChatStore.h"
+#include "Systems/ChatJson.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -391,19 +392,8 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
     if (!chat) return;
 
     nlohmann::json msgs = nlohmann::json::array();
-    for (auto& m : chat->messages) {
-        nlohmann::json mobj = {
-            {"role",    m.role},
-            {"content", m.content},
-            {"ts",      m.ts}
-        };
-        if (!m.attachments.empty()) {
-            nlohmann::json att = nlohmann::json::array();
-            for (auto& p : m.attachments) att.push_back("/uploads/" + p);
-            mobj["attachments"] = att;
-        }
-        msgs.push_back(std::move(mobj));
-    }
+    for (const auto& m : chat->messages)
+        msgs.push_back(MessageToJson(m, "/uploads/"));
     nlohmann::json j = {
         {"type", "chat_history"},
         {"payload", {{"chatId", chatId}, {"messages", msgs}}}

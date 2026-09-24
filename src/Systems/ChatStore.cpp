@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <utility>
+#include <string_view>
 
 namespace SHam::Systems {
 
@@ -263,19 +265,6 @@ bool ChatStore::AppendMessage(const std::string& chatId,
     return AppendStoredMessageLocked(chatId, std::move(m));
 }
 
-bool ChatStore::AppendReasoning(const std::string& chatId, const std::string& reasoning)
-{
-    if (reasoning.empty()) return false;
-
-    std::lock_guard lk(m_mtx);
-
-    StoredMessage m;
-    m.role    = "reasoning";
-    m.content = reasoning;
-    m.ts      = ChatUtils::NowIso();
-    return AppendStoredMessageLocked(chatId, std::move(m));
-}
-
 bool ChatStore::AppendToolStep(const std::string& chatId, const StoredToolStep& step)
 {
     std::lock_guard lk(m_mtx);
@@ -287,6 +276,23 @@ bool ChatStore::AppendToolStep(const std::string& chatId, const StoredToolStep& 
     m.tools   = { step };
     return AppendStoredMessageLocked(chatId, std::move(m));
 }
+
+// Финальное assistant-сообщение turn'а: content + опциональный reasoning.
+bool ChatStore::AppendAssistantMessage(const std::string& chatId,
+                                       const std::string& content,
+                                       const std::string& reasoning)
+{
+    std::lock_guard lk(m_mtx);
+
+    StoredMessage m;
+    m.role      = "assistant";
+    m.content   = content;
+    m.reasoning = reasoning;
+    m.ts        = ChatUtils::NowIso();
+    return AppendStoredMessageLocked(chatId, std::move(m));
+}
+
+// ─── Assistant message / JSON export ────────────────────────────────────────
 
 // ─── Attachments ───────────────────────────────────────────────────────────
 
