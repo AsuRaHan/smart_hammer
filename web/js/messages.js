@@ -38,16 +38,26 @@ export function renderMessages(messages) {
         return;
     }
     ensureInner();
+    
     for (const m of messages) {
         if (m.role === 'user') {
             appendUserMessage({ text: m.content, images: m.attachments });
-        } else if (m.role === 'tool_call' || m.role === 'tool_result') {
-            appendToolMessageStatic(toolMessageFromData(m));
-        } else if (m.role === 'reasoning') {
+        } 
+        else if (m.role === 'assistant' && Array.isArray(m.tools) && m.tools.length > 0) {
+            // НОВОЕ: Рендерим ассистента вместе с вложенными тулами
+            renderToolBlocks(m);
+        } 
+        else if (m.role === 'tool') {
+            // НОВОЕ: Пропускаем отдельные tool-сообщения. 
+            // Они уже отрисованы внутри m.tools предыдущего assistant-сообщения.
+            continue;
+        } 
+        else if (m.role === 'reasoning') {
             // Legacy: старые чаты хранили reasoning отдельным сообщением.
             appendReasoningStatic(m.content || '');
-        } else {
-            // Новый формат: reasoning — поле внутри assistant-сообщения.
+        } 
+        else {
+            // Обычный ответ ассистента без инструментов
             appendAssistantStatic({ text: m.content, reasoning: m.reasoning });
         }
     }
@@ -55,17 +65,55 @@ export function renderMessages(messages) {
     pinToBottom();
 }
 
-// Перехватывает tool-сообщение из хранилища: имя/аргументы/результат могут
-// лежать либо в m.content (имя), либо в m.tools[].{name,arguments,result}.
+// Рисует один пузырь ассистента, внутри которого лежат блоки инструментов.
+function renderToolBlocks(m) {
+    removeWelcome();
+    const el = buildMessageEl('assistant');
+    el.querySelector('.msg__text')?.remove();
+    const body = el.querySelector('.msg__body');
+    const partsEl = document.createElement('div');
+    partsEl.className = 'msg__parts';
+    body.appendChild(partsEl);
+
+    // 1. Сначала рисуем текст ассистента, если он есть
+    if (m.content) {
+        const cb = createContentBlock(partsEl);
+        cb.raw = m.content;
+        cb.bodyEl.innerHTML = renderMarkdown(m.content);
+    }
+
+    // 2. Затем рисуем блоки инструментов
+    for (const t of m.tools) {
+        const toolEl = createToolBlock(partsEl, {
+            name: t.name,
+            args: t.arguments ?? '',
+            result: t.result ?? ''
+        });
+        toolEl.open = true; // В истории раскрываем сразу
+    }
+
+    ensureInner().appendChild(el);
+    pinToBottom(el);
+}
+
+// Оставляем для совместимости со старыми чатами (если где-то еще вызывается)
 function toolMessageFromData(m) {
+    // 1. Новый формат бэкенда: плоский объект { role: "tool", content: "<результат>", tool_call_id }
+    if (m.role === 'tool') {
+        return {
+            name:      m.name || 'tool',
+            arguments: m.arguments ?? '',
+            result:    m.content || '',
+            isError:   !!m.isError,
+        };
+    }
+    // 2. Legacy/вложенный формат
     const step = (m.tools && m.tools.length && m.tools[0]) || {};
     return {
-      // Имя инструмента берем из step.name, а НЕ из m.content.
-      // m.content — это текст ассистента, а не имя тула.
-      name:       step.name || m.content || 'unknown',
-      arguments:  step.arguments ?? '',
-      result:     step.result ?? '',
-      isError:    !!m.isError,
+        name:      step.name || m.content || 'unknown',
+        arguments: step.arguments ?? '',
+        result:    step.result ?? '',
+        isError:   !!m.isError,
     };
 }
 
