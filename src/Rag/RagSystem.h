@@ -2,6 +2,10 @@
 
 #include "Core/Config.h"
 
+// hnswlib header-only; подключаем в заголовке, чтобы unique_ptr<HierarchicalNSW>
+// и SpaceInterface имели полный тип, а namespace был глобальным hnswlib.
+#include "hnswlib/hnswlib.h"
+
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -119,8 +123,9 @@ private:
     void save_index();
     void build_keyword_index();
 
-    RagConfig cfg_;
-    mutable std::mutex mutex_;
+    // HNSW helpers
+    void init_hnsw(size_t dim);
+    void reset_hnsw();
 
     // Parsers
     std::vector<std::string> parse_syntax(const std::string& filename,
@@ -129,14 +134,21 @@ private:
     std::vector<std::string> chunk(const std::string& content,
                                    const ChunkingConfig& cfg) const;
 
+    RagConfig cfg_;
+    mutable std::mutex mutex_;
+
     // Indices
     std::vector<IndexedChunk> chunks_;
     std::unordered_map<std::string, std::vector<DocumentId>> keyword_docs_;
-
-    // Embeddings cache
     mutable std::unordered_map<std::string, std::vector<float>> embed_cache_;
 
     DocumentId next_doc_id_ = 1;
+
+    // HNSW (hnswlib)
+    std::unique_ptr<hnswlib::SpaceInterface<float>> hnsw_space_;
+    std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_index_;
+    size_t hnsw_dim_ = 0;
+    size_t hnsw_max_elements_ = 1024;
 };
 
 // Forward declaration for the remote embedder implementation in RagSystem.cpp

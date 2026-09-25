@@ -73,6 +73,15 @@ uint32_t hash_string(const std::string& s) {
     return h;
 }
 
+// L2-нормализация — InnerProductSpace + нормализованный вектор = косинус.
+static std::vector<float> l2_normalize(std::vector<float> v) {
+    float n = 0.0f;
+    for (float x : v) n += x * x;
+    n = std::sqrt(n);
+    if (n > 0.0f) for (float& x : v) x /= n;
+    return v;
+}
+
 std::string normalize_ext(const std::string& path) {
     auto dot = path.find_last_of('.');
     if (dot == std::string::npos) return {};
@@ -432,7 +441,7 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
             line_end = line_start + (int)std::count(text.begin(), text.end(), '\n');
         }
 
-        std::vector<float> emb = embed(text);
+        std::vector<float> emb = l2_normalize(embed(text));
 
         IndexedChunk chunk_obj;
         chunk_obj.document_id = doc_id;
@@ -444,6 +453,23 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
         chunk_obj.embedding = std::move(emb);
 
         chunks_.push_back(std::move(chunk_obj));
+
+        // HNSW vector index (ANN). Label = global chunk index.
+        try {
+            if (!hnsw_index_ || hnsw_dim_ != emb.size()) {
+                init_hnsw(emb.size());
+            }
+            if (hnsw_index_) {
+                if (hnsw_index_->getCurrentElementCount() >= hnsw_index_->getMaxElements()) {
+                    hnsw_max_elements_ = std::max<size_t>(hnsw_max_elements_ * 2,
+                                                          hnsw_index_->getCurrentElementCount() + 256);
+                    hnsw_index_->resizeIndex(hnsw_max_elements_);
+                }
+                (void)hnsw_index_->addPoint(emb.data(), (hnswlib::labeltype)chunks_.size());
+            }
+        } catch (const std::exception& ex) {
+            spdlog::warn("[Rag] HNSW addPoint failed: {}", ex.what());
+        }
 
         // Keyword index.
         std::vector<std::string> tokens = tokenize(text);
@@ -548,37 +574,59 @@ RagSystem::search(const std::string& query, int top_k, bool with_meta) const {
         float score;
     };
     std::vector<Scored> scored;
-    scored.reserve(chunks_.size());
 
-    for (size_t gi = 0; gi < chunks_.size(); ++gi) {
-        const auto& ch = chunks_[gi];
-
-        std::vector<float> c = ch.embedding;
-        float cn = 0.0f;
-        for (float v : c) cn += v * v;
-        cn = std::sqrt(cn);
-
-        float dot = 0.0f;
-        if (cn > 0.0f) {
-            for (float& v : c) v /= cn;
-            size_t n = std::min(q_emb.size(), c.size());
-            for (size_t i = 0; i < n; ++i) dot += q_emb[i] * c[i];
+    // ANN-индекс (HNSW) при наличии; иначе линейный перебор (fallback).
+    if (hnsw_index_ && !q_emb.empty() && hnsw_dim_ == q_emb.size()) {
+        hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
+        size_t k = std::min<size_t>(chunks_.size(),
+                                    std::max<size_t>((size_t)top_k * 4, 64));
+        auto result = hnsw_index_->searchKnn(q_emb.data(), k);
+        try {
+            while (!result.empty()) {
+                auto top = result.top();
+                result.pop();
+                float sim = 1.0f - top.first; // hnswlib InnerProductSpace: distance = 1 - cos
+                if (sim < 0.0f) sim = 0.0f;
+                scored.push_back({(size_t)top.second, sim});
+            }
+        } catch (const std::exception& ex) {
+            spdlog::warn("[Rag] HNSW searchKnn failed: {}", ex.what());
         }
-        if (dot < 0.0f) dot = 0.0f;
+    } else {
+        for (size_t gi = 0; gi < chunks_.size(); ++gi) {
+            const auto& ch = chunks_[gi];
 
-        float kw = 0.0f;
-        if (cfg_.index.hybrid.enabled) {
+            std::vector<float> c = ch.embedding;
+            float cn = 0.0f;
+            for (float v : c) cn += v * v;
+            cn = std::sqrt(cn);
+
+            float dot = 0.0f;
+            if (cn > 0.0f) {
+                for (float& v : c) v /= cn;
+                size_t n = std::min(q_emb.size(), c.size());
+                for (size_t i = 0; i < n; ++i) dot += q_emb[i] * c[i];
+            }
+            if (dot < 0.0f) dot = 0.0f;
+
+            scored.push_back({gi, dot});
+        }
+    }
+
+    // Гибридное переранжирование по кандидатам (только для них).
+    if (cfg_.index.hybrid.enabled) {
+        for (auto& s : scored) {
+            float kw = 0.0f;
             for (const auto& kv : q_counts) {
                 auto it = keyword_docs_.find(kv.first);
                 if (it == keyword_docs_.end()) continue;
                 const auto& ids = it->second;
-                if (std::find(ids.begin(), ids.end(), ch.document_id) != ids.end()) {
+                if (std::find(ids.begin(), ids.end(), s.global_idx) != ids.end()) {
                     kw += (float)kv.second * (float)cfg_.index.hybrid.keyword_weight;
                 }
             }
+            s.score += kw;
         }
-
-        scored.push_back({gi, dot + kw});
     }
 
     std::sort(scored.begin(), scored.end(),
@@ -606,6 +654,34 @@ RagSystem::search(const std::string& query, int top_k, bool with_meta) const {
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
+
+void RagSystem::init_hnsw(size_t dim) {
+    if (dim == 0) return;
+
+    // Если размерность изменилась — старый индекс несовместим.
+    if (hnsw_index_ && hnsw_dim_ != dim) {
+        reset_hnsw();
+    }
+    if (hnsw_index_) return; // уже готов
+
+    hnsw_dim_ = dim;
+    hnsw_max_elements_ = std::max<size_t>(1024, chunks_.size() + 256);
+
+    // Для cosine hnswlib сам нормализует векторы — InnerProductSpace + L2-норм = косинус.
+    hnsw_space_ = std::make_unique<hnswlib::InnerProductSpace>(dim);
+    hnsw_index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
+        hnsw_space_.get(),
+        hnsw_max_elements_,
+        cfg_.index.hnsw.M,
+        cfg_.index.hnsw.ef_construction);
+    hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
+}
+
+void RagSystem::reset_hnsw() {
+    hnsw_index_.reset();
+    hnsw_space_.reset();
+    hnsw_dim_ = 0;
+}
 
 void RagSystem::save_index() {
     if (!cfg_.enabled) return;
@@ -646,6 +722,16 @@ void RagSystem::save_index() {
             kw << kv.first << '\x1f' << kv.second.size();
             for (auto id : kv.second) kw << ' ' << id;
             kw << '\n';
+        }
+    }
+
+    // HNSW binary index (if built).
+    if (hnsw_index_) {
+        try {
+            std::filesystem::path hnsw_path = dir / "hnsw.bin";
+            hnsw_index_->saveIndex(hnsw_path.string());
+        } catch (const std::exception& ex) {
+            spdlog::warn("[Rag] HNSW saveIndex failed: {}", ex.what());
         }
     }
 
@@ -720,6 +806,25 @@ void RagSystem::load_index() {
         }
     }
 
+    // Rebuild HNSW vector index from persisted embeddings.
+    // dim is taken from the first chunk's embedding (embedder dimension).
+    size_t dim = chunks_.empty() ? 0 : chunks_[0].embedding.size();
+    if (dim > 0) {
+        init_hnsw(dim);
+        if (hnsw_index_) {
+            std::error_code ec;
+            std::filesystem::path hnsw_path = dir / "hnsw.bin";
+            if (std::filesystem::exists(hnsw_path, ec)) {
+                try {
+                    hnsw_index_->loadIndex(hnsw_path.string(), hnsw_space_.get(), hnsw_index_->getMaxElements());
+                    hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
+                } catch (const std::exception& ex) {
+                    spdlog::warn("[Rag] HNSW loadIndex failed: {}", ex.what());
+                }
+            }
+        }
+    }
+
     spdlog::info("[Rag] loaded {} chunks from {}", chunks_.size(), cfg_.index.dir);
 }
 
@@ -748,6 +853,7 @@ void RagSystem::clear() {
     chunks_.clear();
     keyword_docs_.clear();
     embed_cache_.clear();
+    reset_hnsw();
     next_doc_id_ = 1;
     spdlog::info("[Rag] index cleared");
 }
