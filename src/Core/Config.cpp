@@ -42,15 +42,17 @@ void Config::ApplyDefaults()
             {"api_key", ""},
             {"base_url", "http://localhost:8080"},
             {"enabled", true},
-            {"max_tokens", 262144},
+            {"max_tokens", 8192},
             {"max_tool_iterations", 1000},
             {"model", "Ornith-1.5-9B-Q8_0"},
             {"system_prompt",
-                "Ты — Smart Hammer AI-ассистент. Отвечай кратко и по делу. "
-                "[ВАЖНО] Прочитай agent.md если его нет напомни пользователю его создать."},
+                "Ты — Smart Hammer AI-ассистент. Ты разработчик C++ "
+                "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."},
             {"temperature", 0.7},
             {"timeout_sec", 120},
-            {"vision", true}
+            {"vision", true},
+            {"n_ctx", 262144},            // должно совпадать с --ctx-size в llama-server.bat
+            {"safety_margin", 4000}       // запас на неточность оценки
         }},
 
         {"log", {

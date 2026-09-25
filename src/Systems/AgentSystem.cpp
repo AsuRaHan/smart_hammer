@@ -50,6 +50,7 @@ static std::string GenerateServerId(const std::string& url) {
         spdlog::error("[AgentSystem] ChatStore not found");
         return false;
     }
+    // пока так. планируется создать менежера инструментов
     m_localTools = {
         // std::make_shared<GetTimeTool>(),
         std::make_shared<ReadFileTool>(),
@@ -73,10 +74,11 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.system_prompt = ctx.config.Get<std::string>("llm.system_prompt",
                         "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
     m_llmConfig.timeout_sec  = ctx.config.Get<int>("llm.timeout_sec", 120);
-    m_llmConfig.max_tokens   = ctx.config.Get<int>("llm.max_tokens", 262144);
+    m_llmConfig.max_tokens   = ctx.config.Get<int>("llm.max_tokens", 8192);
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
-    m_llmConfig.max_tool_iterations =
-        ctx.config.Get<int>("llm.max_tool_iterations", 1000);
+    m_llmConfig.n_ctx        = ctx.config.Get<int>("llm.n_ctx", 262144);
+    m_llmConfig.safety_margin = ctx.config.Get<int>("llm.safety_margin", 4000);
+    m_llmConfig.max_tool_iterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
     // vision — класть картинки в промпт как multimodal content. По умолчанию включено.
     m_llmConfig.vision = ctx.config.Get<bool>("llm.vision", true);
     // --- Локальные тулы (по одному классу на файл).

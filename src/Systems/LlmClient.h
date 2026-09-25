@@ -27,6 +27,14 @@ struct LlmConfig {
     double       temperature  = 0.7;
     int          max_tool_iterations = 30;
     bool         vision       = true;
+
+    // Реальный размер контекста сервера (n_ctx в llama-server).
+    // Должен совпадать с --ctx-size в .bat файле.
+    int          n_ctx        = 262144;
+
+    // Запас на неточность оценки (в токенах).
+    // 2000-4000 обычно хватает.
+    int          safety_margin = 4000;
 };
 
 class LlmClient {
@@ -123,6 +131,11 @@ private:
     ChatStore*                          m_store = nullptr;
 
     std::atomic<bool>                   m_abort{false};
+
+    // Точное число prompt_tokens из последнего успешного ответа сервера.
+    // Обновляется в ConsumeSse, когда приходит usage.
+    // Используется для оценки оставшегося бюджета.
+    std::atomic<std::size_t> m_lastPromptTokens{0};
 };
 
 } // namespace SHam::Systems

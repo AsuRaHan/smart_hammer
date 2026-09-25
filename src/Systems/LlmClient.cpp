@@ -154,24 +154,155 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
     if (!m_cfg.system_prompt.empty())
         messages.push_back({{"role", "system"}, {"content", m_cfg.system_prompt}});
 
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        const auto& m = history[i];
+    // =========================================================================
+    // НАСТРОЙКИ БЮДЖЕТА
+    // =========================================================================
+
+    // Вкл/выкл весь механизм бюджета.
+    // false = старое поведение по фиксированному count (ниже).
+    constexpr bool kUseTokenBudget = true;
+
+    // Сколько токенов в среднем приходится на 1 байт текста.
+    //   4.0 — чистый английский
+    //   3.0 — смесь RU/EN/JSON (типично для чата с тулами)
+    //   2.0 — чистый русский / много не-ASCII
+    // Если оценка ошибается в большую сторону — рискуешь недорезать.
+    // Если в меньшую — режешь больше, чем нужно.
+    constexpr double kBytesPerToken = 3.0;
+
+    // Фиксированный fallback, если бюджет почему-то не сработал.
+    constexpr std::size_t kFallbackMaxMessages = 60;
+    constexpr std::size_t kFallbackMaxRollback = 20;
+
+    // =========================================================================
+    // РАСЧЁТ БЮДЖЕТА
+    // =========================================================================
+
+    std::size_t startIdx = 0;
+
+    if (kUseTokenBudget) {
+        // Сколько токенов доступно под ПРОМПТ (system + история).
+        const std::size_t ctxSize      = static_cast<std::size_t>(m_cfg.n_ctx);
+        const std::size_t maxTokens    = static_cast<std::size_t>(m_cfg.max_tokens > 0
+                                                                  ? m_cfg.max_tokens
+                                                                  : 4096);
+        const std::size_t safety       = static_cast<std::size_t>(m_cfg.safety_margin);
+        const std::size_t promptBudget = (ctxSize > maxTokens + safety)
+                                       ? (ctxSize - maxTokens - safety)
+                                       : 1024;  // защита от underflow
+
+        // Системный промпт + его обвязка JSON уже сидят в бюджете.
+        // Оцениваем их и вычитаем.
+        std::size_t usedTokens = 0;
+        if (!m_cfg.system_prompt.empty())
+            usedTokens += m_cfg.system_prompt.size() / static_cast<std::size_t>(kBytesPerToken);
+
+        // Оценка размера инструментов (JSON-схема tools[]).
+        // Идём по m_specs и прикидываем.
+        for (const auto& spec : m_specs) {
+            usedTokens += spec.name.size() / static_cast<std::size_t>(kBytesPerToken);
+            usedTokens += spec.description.size() / static_cast<std::size_t>(kBytesPerToken);
+            usedTokens += spec.parameters.dump().size() / static_cast<std::size_t>(kBytesPerToken);
+        }
+
+        spdlog::debug("[LlmClient] Budget: ctx={} max_tokens={} safety={} prompt_budget={} used_by_system_tools={}",
+                      ctxSize, maxTokens, safety, promptBudget, usedTokens);
+
+        // Идём с КОНЦА истории. Набираем сообщения, пока не упрёмся в бюджет.
+        // Каждое новое сообщение прибавляет ~bytes / kBytesPerToken токенов.
+        std::size_t accumulated = 0;
+        std::size_t i = history.size();
+
+        while (i > 0) {
+            const auto& m = history[i - 1];
+
+            // Примерный размер сообщения в байтах.
+            std::size_t msgBytes = m.content.size() + m.reasoning.size();
+
+            // tool_calls (для assistant).
+            if (m.toolCalls.is_array())
+                msgBytes += m.toolCalls.dump().size();
+
+            // tools[] (для UI — не уходят в модель, но пусть для перестраховки).
+            for (const auto& t : m.tools)
+                msgBytes += t.arguments.size() + t.result.size();
+
+            // Обвязка JSON: role, кавычки, скобки и пр.
+            msgBytes += 64;
+
+            const std::size_t msgTokens = msgBytes / static_cast<std::size_t>(kBytesPerToken);
+
+            // Если добавление этого сообщения пробьёт бюджет — останавливаемся.
+            // Но всегда добавляем хотя бы одно последнее сообщение (текущий user-turn).
+            if (usedTokens + accumulated + msgTokens > promptBudget && accumulated > 0) {
+                break;
+            }
+
+            accumulated += msgTokens;
+            --i;
+        }
+
+        startIdx = i;
+
+        // Откатываемся назад, чтобы не разорвать пару assistant(tool_calls) -> tool.
+        // Идём к началу, пока не встанем на user/system.
+        std::size_t rolled = 0;
+        constexpr std::size_t kMaxRollback = 20;
+        while (startIdx > 0 &&
+               history[startIdx].role != "user" &&
+               history[startIdx].role != "system" &&
+               rolled < kMaxRollback)
+        {
+            --startIdx;
+            ++rolled;
+        }
+
+        spdlog::warn("[LlmClient] History budgeted: {} -> {} messages "
+                     "(est_tokens={} + sys_tools={} vs budget={}, startIdx={}, rolled={})",
+                     history.size(),
+                     history.size() - startIdx,
+                     accumulated,
+                     usedTokens,
+                     promptBudget,
+                     startIdx,
+                     rolled);
+    } else {
+        // Fallback: фиксированный count (старое поведение).
+        if (history.size() > kFallbackMaxMessages) {
+            startIdx = history.size() - kFallbackMaxMessages;
+            std::size_t rolled = 0;
+            while (startIdx > 0 &&
+                   history[startIdx].role != "user" &&
+                   history[startIdx].role != "system" &&
+                   rolled < kFallbackMaxRollback)
+            {
+                --startIdx;
+                ++rolled;
+            }
+            spdlog::warn("[LlmClient] History truncated (fallback): {} -> {} messages",
+                         history.size(), history.size() - startIdx);
+        }
+    }
+
+    // =========================================================================
+    // СБОРКА СООБЩЕНИЙ
+    // =========================================================================
+
+    for (std::size_t j = startIdx; j < history.size(); ++j) {
+        const auto& m = history[j];
 
         // --- user / system ---
         if (m.role == "user" || m.role == "system") {
-            const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
+            const bool isCurrentTurn = (m.role == "user") && (j + 1 == history.size());
 
-            // Если у сообщения есть вложения — для СТАРЫХ turns заменяем их
-            // текстовой заглушкой, чтобы не сжигать n_ctx на base64-картинки.
-            // Для ТЕКУЩЕГО turn'а шлём data-URL как есть.
             if (!m.attachments.empty()) {
                 if (isCurrentTurn && m_cfg.vision) {
                     std::vector<std::string> urls = ResolveImageUrls(m, input, true);
-                    messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+                    messages.push_back({{"role", m.role},
+                                        {"content", BuildContent(m.content, urls)}});
                 } else {
                     std::string text = m.content;
                     for (const auto& p : m.attachments) {
-                        // Имя файла: берём последний компонент пути.
                         std::string name = p;
                         if (auto slash = name.find_last_of('/'); slash != std::string::npos)
                             name = name.substr(slash + 1);
@@ -185,7 +316,7 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
             continue;
         }
 
-        // --- assistant (может нести tool_calls) ---
+        // --- assistant ---
         if (m.role == "assistant") {
             nlohmann::json msg = {{"role", "assistant"}};
             msg["content"] = m.content.empty() ? nlohmann::json(nullptr)
@@ -196,7 +327,7 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
             continue;
         }
 
-        // --- tool (ответ на конкретный tool_call) ---
+        // --- tool ---
         if (m.role == "tool") {
             messages.push_back({
                 {"role",         "tool"},
@@ -206,11 +337,10 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
             continue;
         }
 
-        // Прочие роли (старые tool_call, reasoning и т.п.) — тихо пропускаем.
+        // Прочие роли — тихо пропускаем.
     }
 
-    // Аварийный путь: если в истории нет ни одного user-сообщения,
-    // добавляем текущий input как user.
+    // Аварийный путь: если в промпте нет ни одного user.
     const bool hasUserTurn = std::any_of(messages.begin(), messages.end(),
         [](const auto& m) { return m.value("role", "") == "user"; });
     if (!hasUserTurn) {
@@ -218,8 +348,89 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
         if (!input.images.empty() && m_cfg.vision) urls = input.images;
         messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
     }
+
+    spdlog::debug("[LlmClient] BuildMessages: history_in={}, messages_out={}, startIdx={}, last_prompt_tokens={}",
+                  history.size(), messages.size(), startIdx,
+                  m_lastPromptTokens.load(std::memory_order_relaxed));
+
     return messages;
 }
+// эксперементальная!!!!!!!!! не удалять не менять. не напоминать пока не спрошу
+// nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
+//                                         const std::vector<StoredMessage>& history) const
+// {
+//     nlohmann::json messages = nlohmann::json::array();
+
+//     if (!m_cfg.system_prompt.empty())
+//         messages.push_back({{"role", "system"}, {"content", m_cfg.system_prompt}});
+
+//     for (std::size_t i = 0; i < history.size(); ++i) {
+//         const auto& m = history[i];
+
+//         // --- user / system ---
+//         if (m.role == "user" || m.role == "system") {
+//             const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
+
+//             // Если у сообщения есть вложения — для СТАРЫХ turns заменяем их
+//             // текстовой заглушкой, чтобы не сжигать n_ctx на base64-картинки.
+//             // Для ТЕКУЩЕГО turn'а шлём data-URL как есть.
+//             if (!m.attachments.empty()) {
+//                 if (isCurrentTurn && m_cfg.vision) {
+//                     std::vector<std::string> urls = ResolveImageUrls(m, input, true);
+//                     messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+//                 } else {
+//                     std::string text = m.content;
+//                     for (const auto& p : m.attachments) {
+//                         // Имя файла: берём последний компонент пути.
+//                         std::string name = p;
+//                         if (auto slash = name.find_last_of('/'); slash != std::string::npos)
+//                             name = name.substr(slash + 1);
+//                         text += " [image: " + name + "]";
+//                     }
+//                     messages.push_back({{"role", m.role}, {"content", text}});
+//                 }
+//             } else {
+//                 messages.push_back({{"role", m.role}, {"content", m.content}});
+//             }
+//             continue;
+//         }
+
+//         // --- assistant (может нести tool_calls) ---
+//         if (m.role == "assistant") {
+//             nlohmann::json msg = {{"role", "assistant"}};
+//             msg["content"] = m.content.empty() ? nlohmann::json(nullptr)
+//                                                : nlohmann::json(m.content);
+//             if (m.toolCalls.is_array() && !m.toolCalls.empty())
+//                 msg["tool_calls"] = m.toolCalls;
+//             messages.push_back(std::move(msg));
+//             continue;
+//         }
+
+//         // --- tool (ответ на конкретный tool_call) ---
+//         if (m.role == "tool") {
+//             messages.push_back({
+//                 {"role",         "tool"},
+//                 {"tool_call_id", m.toolCallId},
+//                 {"content",      m.content}
+//             });
+//             continue;
+//         }
+
+//         // Прочие роли (старые tool_call, reasoning и т.п.) — тихо пропускаем.
+//     }
+
+//     // Аварийный путь: если в истории нет ни одного user-сообщения,
+//     // добавляем текущий input как user.
+//     const bool hasUserTurn = std::any_of(messages.begin(), messages.end(),
+//         [](const auto& m) { return m.value("role", "") == "user"; });
+//     if (!hasUserTurn) {
+//         std::vector<std::string> urls;
+//         if (!input.images.empty() && m_cfg.vision) urls = input.images;
+//         messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
+//     }
+//     return messages;
+// }
+
 
 nlohmann::json LlmClient::BuildToolsArray() const
 {
@@ -462,10 +673,16 @@ void LlmClient::ConsumeSse(std::string& buffer,
 // Внутри ConsumeSse, после парсинга payload:
 if (j.contains("usage") && j["usage"].is_object()) {
     const auto& u = j["usage"];
+    const auto promptTok = static_cast<std::size_t>(u.value("prompt_tokens", 0));
     spdlog::info("[LlmClient] USAGE: prompt={} completion={} total={}",
-                 u.value("prompt_tokens", 0),
+                 promptTok,
                  u.value("completion_tokens", 0),
                  u.value("total_tokens", 0));
+
+    // Запоминаем точное значение — оно понадобится для расчёта бюджета
+    // в следующем запросе.
+    if (promptTok > 0)
+        m_lastPromptTokens.store(promptTok, std::memory_order_relaxed);
 }
             if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) continue;
 
