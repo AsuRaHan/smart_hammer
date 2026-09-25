@@ -4,6 +4,7 @@
 #include "Systems/HttpServer.h"
 #include "Systems/WebSocketServer.h"
 #include "Systems/AgentSystem.h"
+#include "Rag/RagSystem.h"
 #include "Core/Log.h"
 
 #include <spdlog/spdlog.h>
@@ -125,6 +126,29 @@ bool Application::Init()
     m_systems->Add<SHam::Systems::ChatStore>();       // <-- первым
     m_systems->Add<SHam::Systems::HttpServer>();
     m_systems->Add<SHam::Systems::WebSocketServer>();
+
+    // RAG: конфиг из config.json (rag.enabled / rag.index.dir / rag.embedder...).
+    // Регистрируем до AgentSystem — агенту нужен доступ к RagSystem для тула rag_search.
+    {
+        const bool ragEnabled = m_config->Get<bool>("rag.enabled", false);
+        if (!ragEnabled) {
+            spdlog::info("[Core] rag.enabled=false — RagSystem не регистрируется.");
+        }
+        SHam::RagSystem::RagConfig ragCfg;
+        ragCfg.enabled = ragEnabled;
+        ragCfg.embedder.base_url = m_config->Get<std::string>("rag.embedder.base_url",
+                                                              ragCfg.embedder.base_url);
+        ragCfg.embedder.api_key  = m_config->Get<std::string>("rag.embedder.api_key",
+                                                              ragCfg.embedder.api_key);
+        ragCfg.embedder.model   = m_config->Get<std::string>("rag.embedder.model",
+                                                              ragCfg.embedder.model);
+        ragCfg.index.dir        = m_config->Get<std::string>("rag.index.dir",
+                                                             ragCfg.index.dir);
+        ragCfg.index.top_k      = m_config->Get<int>("rag.index.top_k",
+                                                     ragCfg.index.top_k);
+        m_systems->Add<SHam::RagSystem>(ragCfg);
+    }
+
     m_systems->Add<SHam::Systems::AgentSystem>();
 
     if (!m_systems->InitAll()) {

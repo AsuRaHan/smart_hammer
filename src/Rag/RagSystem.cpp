@@ -97,43 +97,24 @@ bool glob_to_regex(const std::string& glob, std::string& out) {
     out = "^";
     for (size_t i = 0; i < glob.size(); ++i) {
         char c = glob[i];
-        switch (c) {
-            case '*': out += ".*"; break;
-            case '?': out += ".";  break;
-            case '.': out += "\\."; break;
-            case '+': out += "\\+"; break;
-            case '(': out += "\\("; break;
-            case ')': out += "\\)"; break;
-            case '[': {
-                size_t j = i + 1;
-                std::string cls = "[";
-                if (j < glob.size() && (glob[j] == '!' || glob[j] == '^')) {
-                    cls += "^";
-                    ++j;
-                }
-                bool closed = false;
-                while (j < glob.size()) {
-                    char d = glob[j];
-                    if (d == ']') { closed = true; break; }
-                    if (d == '\\') cls += "\\\\";
-                    else cls += d;
-                    ++j;
-                }
-                if (closed) {
-                    cls += "]";
-                    out += cls;
-                    i = j;
-                } else {
-                    out += "\\[";
-                }
-                break;
+        if (c == '*') {
+            // ** → любой путь, включая "/"
+            if (i + 1 < glob.size() && glob[i + 1] == '*') {
+                out += ".*";
+                ++i;
+            } else {
+                out += "[^/]*";
             }
-            case '^': case '$': case '|': case '{': case '}': case '\\':
-                out += "\\";
-                out += c;
-                break;
-            default:
-                out += c;
+        } else if (c == '?') {
+            out += "[^/]";
+        } else if (c == '.') {
+            out += "\\.";
+        } else if (c == '/' || std::isalnum((unsigned char)c) ||
+                   c == '_' || c == '-' || c == '+' || c == ' ') {
+            out += c;
+        } else {
+            out += "\\";
+            out += c;
         }
     }
     out += "$";
@@ -489,36 +470,71 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
     CorpusStats stats;
     std::error_code ec;
 
-    std::filesystem::recursive_directory_iterator it(
-        root_path, std::filesystem::directory_options::skip_permission_denied, ec);
+    std::filesystem::path root_abs = std::filesystem::absolute(root_path, ec);
     if (ec) {
-        spdlog::warn("[Rag] cannot iterate {}: {}", root_path, ec.message());
+        spdlog::warn("[Rag] cannot resolve {}: {}", root_path, ec.message());
         return stats;
     }
 
+    std::filesystem::recursive_directory_iterator it(
+        root_abs, std::filesystem::directory_options::skip_permission_denied, ec);
+    if (ec) {
+        spdlog::warn("[Rag] cannot iterate {}: {}", root_abs.string(), ec.message());
+        return stats;
+    }
+
+    const auto& sources = cfg_.index.sources;
     std::filesystem::recursive_directory_iterator end;
+
     for (; it != end; it.increment(ec)) {
         if (ec) { ec.clear(); continue; }
 
         const auto& entry = *it;
+
+        // Относительный путь от корня, всегда с прямыми слэшами.
+        std::filesystem::path rel_path;
+        try {
+            rel_path = std::filesystem::relative(entry.path(), root_abs, ec);
+            if (ec) { ec.clear(); rel_path = entry.path().filename(); }
+        } catch (...) {
+            rel_path = entry.path().filename();
+        }
+        std::string rel = rel_path.generic_string();  // "src/Core/Config.cpp"
+        if (rel.empty()) continue;
+
+        // --- директории: если матчится exclude — пропускаем всё поддерево ---
+        if (entry.is_directory(ec) && !ec) {
+            // Проверяем и "build", и "build/" — чтобы работали оба варианта паттерна.
+            bool skip = path_matches_glob(rel, sources.exclude_globs)
+                     || path_matches_glob(rel + "/", sources.exclude_globs)
+                     || path_matches_glob(rel + "/**", sources.exclude_globs);
+            if (skip) {
+                it.disable_recursion_pending();
+                spdlog::debug("[Rag] skipping dir {}", rel);
+            }
+            continue;
+        }
+        if (ec) { ec.clear(); continue; }
+
         if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
 
-        const std::string full = entry.path().string();
-        const std::string rel = entry.path().filename().string();
-
-        std::string ext = normalize_ext(full);
-        if (!ext_matches(ext, cfg_.index.sources.include_ext)) continue;
-        if (path_matches_glob(rel, cfg_.index.sources.exclude_globs)) continue;
-        if (!cfg_.index.sources.include_globs.empty() &&
-            !path_matches_glob(rel, cfg_.index.sources.include_globs)) {
+        // --- файлы ---
+        std::string ext = normalize_ext(rel);
+        if (!ext_matches(ext, sources.include_ext)) continue;
+        if (path_matches_glob(rel, sources.exclude_globs)) {
+            spdlog::debug("[Rag] skipping file {}", rel);
+            continue;
+        }
+        if (!sources.include_globs.empty() &&
+            !path_matches_glob(rel, sources.include_globs)) {
             continue;
         }
 
-        std::ifstream in(full, std::ios::binary);
+        std::ifstream in(entry.path(), std::ios::binary);
         if (!in) continue;
         std::string content;
         char buf[8192];
-        while (in && content.size() < cfg_.index.sources.max_file_bytes) {
+        while (in && content.size() < sources.max_file_bytes) {
             in.read(buf, sizeof(buf));
             std::streamsize r = in.gcount();
             if (r > 0) content.append(buf, (size_t)r);

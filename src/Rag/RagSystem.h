@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Core/System.h"
 
 // hnswlib header-only; подключаем в заголовке, чтобы unique_ptr<HierarchicalNSW>
 // и SpaceInterface имели полный тип, а namespace был глобальным hnswlib.
@@ -15,7 +16,7 @@
 
 namespace SHam {
 
-class RagSystem {
+class RagSystem final : public Core::System {
 public:
     enum class EmbedderMode { kRemote, kNone };
 
@@ -85,6 +86,8 @@ public:
     };
 
     explicit RagSystem(const RagConfig& cfg);
+
+    std::string_view Name() const override { return "rag"; }
 
     // Configuration ------------------------------------------------------
     bool enabled() const;

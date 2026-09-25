@@ -20,6 +20,7 @@
 #include "Tools/WebSearchTool.h"
 #include "Tools/BrowseWebTool.h"
 #include "Tools/GrepTool.h"
+#include "Tools/RagTool.h"
 
 namespace SHam::Systems {
 
@@ -66,6 +67,13 @@ static std::string GenerateServerId(const std::string& url) {
         // std::make_shared<WebSearchTool>(ctx.config.Get<std::string>("core.web_search_api_key", "")),
         // std::make_shared<BrowseWebTool>()
     };
+
+    // RAG-инструмент — только если RagSystem зарегистрирована (rag.enabled).
+    // Вынесен из инициализатора: ternary с std::make_shared ломает
+    // vector(initializer_list) на MSVC 14.44 (VS Build Tools 2022).
+    if (auto* rag = ctx.systems.Get<SHam::RagSystem>()) {
+        m_localTools.push_back(std::make_shared<RagTool>(rag));
+    }
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
     m_llmConfig.base_url     = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");

@@ -1,5 +1,3 @@
-## rag.md
-
 # RAG: как пользоваться
 
 Модуль: `src/Rag/RagSystem.{h,cpp}`.
@@ -28,6 +26,9 @@
 
 ```cpp
 #include "Rag/RagSystem.h"
+#include "Core/Log.h"
+
+#include <filesystem>
 
 using namespace SHam;
 
@@ -35,37 +36,128 @@ int main() {
     RagSystem::RagConfig cfg;
     cfg.enabled = true;
 
-    cfg.embedder.mode     = RagSystem::EmbedderMode::kRemote;
-    cfg.embedder.base_url = "http://127.0.0.1:11434/v1";  // Ollama
-    cfg.embedder.model    = "nomic-embed-text";
+    // ---- Embedder ----
+    cfg.embedder.mode        = RagSystem::EmbedderMode::kRemote;
+    cfg.embedder.base_url    = "http://127.0.0.1:11434/v1";
+    cfg.embedder.model       = "nomic-embed-text";
     cfg.embedder.timeout_sec = 30;
 
-    cfg.index.dir = "data/rag";
-    cfg.index.top_k = 4;
-    cfg.index.chunking = { .chunk_size = 800, .chunk_overlap = 100, .min_chunk_size = 80 };
-    cfg.index.hybrid = { .enabled = true, .keyword_weight = 0.15 };
-    cfg.index.hnsw = { .M = 16, .ef_construction = 200, .ef_search = 64 };
-    cfg.index.sources.include_ext = {".cpp", ".h", ".hpp", ".md"};
-    cfg.index.sources.exclude_globs = {};          // матчится по имени файла, не по пути
-    cfg.index.sources.max_file_bytes = 1 << 20;
+    // ---- Индекс ----
+    cfg.index.dir   = "data/rag";
+    cfg.index.top_k = 5;
 
+    cfg.index.chunking = {
+        .chunk_size     = 800,
+        .chunk_overlap  = 100,
+        .min_chunk_size = 80,
+    };
+
+    cfg.index.hybrid = {
+        .enabled        = true,
+        .keyword_weight = 0.15,
+    };
+
+    cfg.index.hnsw = {
+        .M               = 16,
+        .ef_construction = 200,
+        .ef_search       = 64,
+    };
+
+    // ---- Что индексировать ----
+    cfg.index.sources.include_ext = {
+        ".cpp", ".cc", ".cxx",
+        ".h",   ".hpp", ".hxx",
+        ".md",  ".txt",
+    };
+
+    // ---- Что НЕ индексировать ----
+    // Пути относительны корню, переданному в index_directory().
+    cfg.index.sources.exclude_globs = {
+        // Сборочные артефакты и кэши
+        "build/**",
+        "out/**",
+        "bin/**",
+        "obj/**",
+        ".vs/**",
+        ".vscode/**",
+        ".idea/**",
+        "CMakeFiles/**",
+        "CMakeCache.txt",
+
+        // Сторонние библиотеки
+        "external/**",
+        "third_party/**",
+        "vendor/**",
+
+        // Данные и артефакты самого RAG
+        "data/**",
+        "logs/**",
+        "*.log",
+
+        // Тесты (если не хотите их в корпусе)
+        "**/test/**",
+        "**/tests/**",
+        "*_test.cpp",
+
+        // Сгенерированное / минифицированное
+        "*.min.js",
+        "*.min.css",
+        "*.generated.*",
+        "*.pb.cc",
+        "*.pb.h",
+
+        // Мусор ОС и редакторов
+        "*.tmp",
+        "*.bak",
+        "*.swp",
+        "*~",
+        "Thumbs.db",
+        ".DS_Store",
+    };
+
+    // Опционально: белый список — если непустой, индексируются только совпавшие.
+    // Оставьте пустым, чтобы не ограничивать.
+    cfg.index.sources.include_globs = {
+        // "src/**",
+        // "docs/**/*.md",
+    };
+
+    cfg.index.sources.max_file_bytes = 1 << 20;  // 1 МБ
+
+    // ---- Создаём систему ----
     RagSystem rag(cfg);
-    if (!rag.enabled()) return 1;
-
-    // Индексация директории (обходит рекурсивно, читает файлы с фильтром).
-    auto stats = rag.index_directory("src");
-    spdlog::info("indexed {} files, {} chunks", stats.file_count, stats.chunk_count);
-
-    // Поиск.
-    auto hits = rag.search("как работает index_directory", 5, /*with_meta=*/true);
-    for (const auto& h : hits) {
-        spdlog::info("[{:.3f}] {}:{}-{} | {}", h.score,
-                     h.filename, h.line_start, h.line_end,
-                     h.chunk_text.substr(0, 120));
+    if (!rag.enabled()) {
+        spdlog::error("RAG disabled");
+        return 1;
     }
 
-    // Сохранить индекс (иначе потеряется при выходе).
+    // ---- Индексация ----
+    // ВАЖНО: паттерны выше написаны в расчёте на корень "." или папку проекта.
+    spdlog::info("indexing...");
+    auto stats = rag.index_directory(".");
+    spdlog::info("indexed {} files, {} chunks, {} bytes",
+                 stats.file_count, stats.chunk_count, stats.byte_count);
+
+    // ---- Сохраняем (иначе потеряется) ----
     rag.save_index();
+
+    // ---- Поиск ----
+    const char* queries[] = {
+        "как работает index_directory",
+        "HNSW searchKnn ef_search",
+        "chunking overlap",
+        "remote_embed Ollama",
+    };
+    for (const char* q : queries) {
+        spdlog::info("=== query: {} ===", q);
+        auto hits = rag.search(q, 3, /*with_meta=*/true);
+        for (const auto& h : hits) {
+            spdlog::info("  [{:.3f}] {}:{}-{} | {}",
+                         h.score, h.filename, h.line_start, h.line_end,
+                         h.chunk_text.substr(0, 100));
+        }
+    }
+
     return 0;
 }
 ```
@@ -187,3 +279,60 @@ auto hits = rag.search(query, top_k, with_meta);
 - Дедупликация `document_id` в `keyword_docs_`.
 - Стемминг/лемматизация в `tokenize`.
 - Матчинг glob'ов по относительному пути, а не по имени файла.
+
+## 11. Синтаксис паттернов
+
+| Паттерн | Что исключает |
+|---|---|
+| `"*.tmp"` | все `.tmp` в любой папке |
+| `"Config.cpp"` | конкретный файл в любой папке |
+| `"src/Core/Config.cpp"` | конкретный файл по пути |
+| `"build"` | папку `build` в корне и поддерево |
+| `"build/"` | то же (для читаемости) |
+| `"build/**"` | всё под `build` |
+| `"**/build/**"` | любую `build` на любом уровне |
+| `"**/test/**"` | всё в папках `test` на любом уровне |
+| `"external/**"` | всю `external` |
+| `"*.min.js"` | минифицированные JS |
+| `"data/**/*.json"` | JSON внутри `data` (включая подпапки) |
+
+Паттерны задаются как `std::vector<std::string>` в `cfg.index.sources.exclude_globs`. Матчинг идёт **относительно корня** `index_directory(root)`. То есть если вы зовёте `index_directory("src")`, то пути будут `Core/Config.cpp`, `Rag/RagSystem.cpp` и т.д. Если зовёте `index_directory(".")`, пути будут `src/Core/Config.cpp`, `external/...` и т.д. **Учитывайте это при написании паттернов.**
+
+## Частые сценарии
+
+### 1 Индексировать только `src`, исключить `src/Rag`
+
+```cpp
+cfg.index.sources.include_globs = {"src/**"};
+cfg.index.sources.exclude_globs = {"src/Rag/**", "build/**"};
+rag.index_directory(".");
+```
+
+### 2 Индексировать проект целиком, но без всего, что в `external` и `data`
+
+```cpp
+cfg.index.sources.exclude_globs = {
+    "external/**", "data/**", "build/**", ".git/**",
+};
+rag.index_directory(".");
+```
+
+### 3 Хочу видеть, что реально индексируется
+
+Добавьте в `add_document` перед `spdlog::info` в конце:
+
+```cpp
+spdlog::debug("[Rag] + {} ({} chunks)", filename, parts.size());
+```
+
+И выставьте уровень логов в `debug`. Либо добавьте счётчик и выводите список пропущенных в `index_directory` — сейчас там `spdlog::debug` на skip, его видно при `debug`.
+
+### 4 Индексировать несколько независимых корней
+
+```cpp
+rag.index_directory("src");
+rag.index_directory("docs");
+rag.save_index();
+```
+
+Паттерны применяются к **каждому** вызову относительно его корня. То есть `"build/**"` в `index_directory("src")` будет искать `src/build/...`. Если нужно исключать по абсолютному пути — либо делайте отдельные конфиги, либо зовите `index_directory` от общего корня.
