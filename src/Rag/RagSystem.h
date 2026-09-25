@@ -156,6 +156,8 @@ private:
     std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_index_;
     size_t hnsw_dim_ = 0;
     size_t hnsw_max_elements_ = 1024;
+    
+    size_t saved_chunk_count_ = 0;  // сколько чанков уже записано в chunks.bin
 };
 
 // Forward declaration for the remote embedder implementation in RagSystem.cpp

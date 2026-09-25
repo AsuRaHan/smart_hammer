@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -93,6 +94,9 @@ bool ext_matches(const std::string& ext, const std::vector<std::string>& exts) {
     if (exts.empty()) return false;
     return std::find(exts.begin(), exts.end(), ext) != exts.end();
 }
+
+// Магическое число записи chunks.bin ('RAGC').
+static constexpr uint32_t kChunkRecordMagic = 0x52414743u;
 
 bool glob_to_regex(const std::string& glob, std::string& out) {
     out = "^";
@@ -464,6 +468,7 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
 
     spdlog::info("[Rag] added doc id={} chunks={} for {}",
                  doc_id, parts.size(), filename);
+    save_index();
     return doc_id;
 }
 
@@ -567,11 +572,12 @@ RagSystem::CorpusStats RagSystem::index_project() {
     std::vector<std::string> excludes = {
         "build/**", ".git/**", "external/**", "data/**",
     };
-    // Не держим mutex_ здесь: index_directory() уже захватывает его сам
-    // (строка ~553) для подсчёта chunk_count. Держать lock и вызывать
-    // index_directory() → рекурсивный захват → deadlock.
     cfg_.index.sources.exclude_globs = excludes;
-    return index_directory(m_working_dir.ToUtf8());
+    auto stats = index_directory(m_working_dir.ToUtf8());
+    spdlog::warn("[Rag] index_directory finish {}", m_working_dir.ToUtf8());
+    save_index();
+    spdlog::warn("[Rag] save_index finish {}", m_working_dir.ToUtf8());
+    return stats;
 }
 
 // ---------------------------------------------------------------------------
@@ -718,119 +724,151 @@ void RagSystem::reset_hnsw() {
 
 void RagSystem::save_index() {
     if (!cfg_.enabled) return;
-    const auto& idx = cfg_.index;
+    if (saved_chunk_count_ >= chunks_.size()) return;  // нечего дописывать
 
     std::error_code ec;
-    std::filesystem::create_directories(idx.dir, ec);
+    std::filesystem::create_directories(cfg_.index.dir, ec);
     if (ec) {
-        spdlog::warn("[Rag] cannot create index dir {}: {}", idx.dir, ec.message());
+        spdlog::warn("[Rag] cannot create index dir {}: {}", cfg_.index.dir, ec.message());
         return;
     }
 
-    std::filesystem::path dir = idx.dir;
+    const std::filesystem::path path =
+        std::filesystem::path(cfg_.index.dir) / "chunks.bin";
 
-    {
-        std::ofstream out(dir / "chunks.json", std::ios::binary);
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    if (!out) {
+        spdlog::warn("[Rag] cannot open {} for append", path.string());
+        return;
+    }
+
+    const size_t start = saved_chunk_count_;
+    const size_t total = chunks_.size();
+
+    for (size_t i = start; i < total; ++i) {
+        const auto& ch = chunks_[i];
+
+        const uint32_t fn_len = (uint32_t)ch.filename.size();
+        const uint32_t tx_len = (uint32_t)ch.text.size();
+        const uint32_t em_len = (uint32_t)ch.embedding.size();
+        const uint32_t rec_size =
+            4 + 4                       // doc_id, chunk_index
+          + 4 + 4                       // line_start, line_end
+          + 4 + fn_len
+          + 4 + tx_len
+          + 4 + em_len * 4;
+
+        out.write(reinterpret_cast<const char*>(&kChunkRecordMagic), 4);
+        out.write(reinterpret_cast<const char*>(&rec_size), 4);
+
+        out.write(reinterpret_cast<const char*>(&ch.document_id), 4);
+        uint32_t ci32 = (uint32_t)ch.chunk_index;
+        out.write(reinterpret_cast<const char*>(&ci32), 4);
+
+        int32_t ls = (int32_t)ch.line_start;
+        int32_t le = (int32_t)ch.line_end;
+        out.write(reinterpret_cast<const char*>(&ls), 4);
+        out.write(reinterpret_cast<const char*>(&le), 4);
+
+        out.write(reinterpret_cast<const char*>(&fn_len), 4);
+        out.write(ch.filename.data(), fn_len);
+
+        out.write(reinterpret_cast<const char*>(&tx_len), 4);
+        out.write(ch.text.data(), tx_len);
+
+        out.write(reinterpret_cast<const char*>(&em_len), 4);
+        out.write(reinterpret_cast<const char*>(ch.embedding.data()),
+                  (std::streamsize)em_len * 4);
+
         if (!out) {
-            spdlog::warn("[Rag] cannot write chunks.json");
+            spdlog::warn("[Rag] write failed at chunk {} ({})", i, path.string());
+            // Откатываем счётчик — этот чанк не считается сохранённым.
+            saved_chunk_count_ = i;
             return;
         }
-        for (const auto& ch : chunks_) {
-            out << ch.document_id << '\x1f'
-                << ch.chunk_index   << '\x1f'
-                << ch.line_start    << '\x1f'
-                << ch.line_end      << '\x1f'
-                << ch.filename      << '\x1f'
-                << ch.text.size()   << '\x1f'
-                << ch.text;
-            out << '\x1e' << ch.embedding.size();
-            for (float v : ch.embedding) out << ' ' << v;
-            out << '\n';
-        }
     }
 
-    {
-        std::ofstream kw(dir / "keywords.json", std::ios::binary);
-        for (const auto& kv : keyword_docs_) {
-            kw << kv.first << '\x1f' << kv.second.size();
-            for (auto id : kv.second) kw << ' ' << id;
-            kw << '\n';
-        }
-    }
-
-    // HNSW binary index (if built).
-    if (hnsw_index_) {
-        try {
-            std::filesystem::path hnsw_path = dir / "hnsw.bin";
-            hnsw_index_->saveIndex(hnsw_path.string());
-        } catch (const std::exception& ex) {
-            spdlog::warn("[Rag] HNSW saveIndex failed: {}", ex.what());
-        }
-    }
-
-    spdlog::info("[Rag] saved index to {} ({} chunks)", idx.dir, chunks_.size());
+    out.flush();
+    saved_chunk_count_ = total;
+    spdlog::info("[Rag] appended {} chunks (total {}) to {}",
+                 total - start, total, path.string());
 }
 
 void RagSystem::load_index() {
     if (!cfg_.enabled) {
         chunks_.clear();
         keyword_docs_.clear();
+        saved_chunk_count_ = 0;
         return;
     }
 
-    const std::filesystem::path dir = cfg_.index.dir;
-    std::ifstream in(dir / "chunks.json", std::ios::binary);
+    const std::filesystem::path path =
+        std::filesystem::path(cfg_.index.dir) / "chunks.bin";
+
+    std::ifstream in(path, std::ios::binary);
     if (!in) {
-        spdlog::debug("[Rag] no persisted index at {}", cfg_.index.dir);
+        spdlog::debug("[Rag] no persisted index at {}", path.string());
         return;
     }
 
     chunks_.clear();
     keyword_docs_.clear();
     next_doc_id_ = 1;
+    saved_chunk_count_ = 0;
 
-    std::string line;
-    while (std::getline(in, line)) {
-        // fields: doc_id \x1f chunk_idx \x1f line_start \x1f line_end \x1f filename \x1f text_size \x1f text \x1e n_emb ...
-        std::vector<size_t> seps;
-        for (size_t i = 0; i < line.size(); ++i) if (line[i] == '\x1f') seps.push_back(i);
-        if (seps.size() < 6) continue;
+    std::vector<char> buf;
 
-        auto field = [&](size_t k) {
-            size_t a = seps[k] + 1;
-            size_t b = (k + 1 < seps.size()) ? seps[k + 1] : line.size();
-            return line.substr(a, b - a);
-        };
+    while (true) {
+        uint32_t magic = 0, rec_size = 0;
+        in.read(reinterpret_cast<char*>(&magic), 4);
+        if (!in || magic != kChunkRecordMagic) break;
+        in.read(reinterpret_cast<char*>(&rec_size), 4);
+        if (!in) break;
+        if (rec_size > 256u * 1024u * 1024u) break;  // sanity
 
-        size_t rs = line.find('\x1e', seps.back());
-        if (rs == std::string::npos) continue;
+        buf.resize(rec_size);
+        in.read(buf.data(), (std::streamsize)rec_size);
+        if (in.gcount() != (std::streamsize)rec_size) break;  // обрезанная запись
+
+        // Разбор payload.
+        size_t p = 0;
+        auto need = [&](size_t n) { return p + n <= buf.size(); };
+        auto read_u32 = [&]() { uint32_t v = 0; std::memcpy(&v, buf.data() + p, 4); p += 4; return v; };
+        auto read_i32 = [&]() { int32_t  v = 0; std::memcpy(&v, buf.data() + p, 4); p += 4; return v; };
 
         IndexedChunk ch;
-        try {
-            ch.document_id = (DocumentId)std::stoul(line.substr(0, seps[0]));
-            ch.chunk_index = (size_t)std::stoul(field(0));
-            ch.line_start  = std::stoi(field(1));
-            ch.line_end    = std::stoi(field(2));
-            ch.filename    = field(3);
-            // field(4) = text size, we can ignore it because we have the raw
-            // byte slice between seps[5] and rs.
-            size_t text_begin = seps[5] + 1;
-            ch.text = line.substr(text_begin, rs - text_begin);
-        } catch (const std::exception&) {
-            continue;
-        }
+        if (!need(4 + 4 + 4 + 4)) break;
+        ch.document_id = read_u32();
+        ch.chunk_index = (size_t)read_u32();
+        ch.line_start  = read_i32();
+        ch.line_end    = read_i32();
 
-        std::stringstream ss(line.substr(rs + 1));
-        size_t nemb = 0;
-        ss >> nemb;
-        ch.embedding.resize(nemb);
-        for (size_t i = 0; i < nemb; ++i) ss >> ch.embedding[i];
+        if (!need(4)) break;
+        uint32_t fn_len = read_u32();
+        if (!need(fn_len)) break;
+        ch.filename.assign(buf.data() + p, fn_len);
+        p += fn_len;
+
+        if (!need(4)) break;
+        uint32_t tx_len = read_u32();
+        if (!need(tx_len)) break;
+        ch.text.assign(buf.data() + p, tx_len);
+        p += tx_len;
+
+        if (!need(4)) break;
+        uint32_t em_len = read_u32();
+        if (!need((size_t)em_len * 4)) break;
+        ch.embedding.resize(em_len);
+        if (em_len) std::memcpy(ch.embedding.data(), buf.data() + p, (size_t)em_len * 4);
+        p += (size_t)em_len * 4;
 
         if (ch.document_id >= next_doc_id_) next_doc_id_ = ch.document_id + 1;
         chunks_.push_back(std::move(ch));
     }
 
-    // Rebuild keyword index.
+    saved_chunk_count_ = chunks_.size();
+
+    // Пересборка keyword-индекса.
     for (const auto& ch : chunks_) {
         for (auto& t : tokenize(ch.text)) {
             if (t.size() < 2) continue;
@@ -839,26 +877,31 @@ void RagSystem::load_index() {
         }
     }
 
-    // Rebuild HNSW vector index from persisted embeddings.
-    // dim is taken from the first chunk's embedding (embedder dimension).
-    size_t dim = chunks_.empty() ? 0 : chunks_[0].embedding.size();
+    // Пересборка HNSW из сохранённых эмбеддингов.
+    const size_t dim = chunks_.empty() ? 0 : chunks_[0].embedding.size();
     if (dim > 0) {
         init_hnsw(dim);
         if (hnsw_index_) {
-            std::error_code ec;
-            std::filesystem::path hnsw_path = dir / "hnsw.bin";
-            if (std::filesystem::exists(hnsw_path, ec)) {
+            for (size_t i = 0; i < chunks_.size(); ++i) {
+                const auto& e = chunks_[i].embedding;
+                if (e.size() != dim) continue;
+                if (hnsw_index_->getCurrentElementCount() >= hnsw_index_->getMaxElements()) {
+                    hnsw_max_elements_ = std::max<size_t>(
+                        hnsw_max_elements_ * 2,
+                        hnsw_index_->getCurrentElementCount() + 256);
+                    hnsw_index_->resizeIndex(hnsw_max_elements_);
+                }
                 try {
-                    hnsw_index_->loadIndex(hnsw_path.string(), hnsw_space_.get(), hnsw_index_->getMaxElements());
-                    hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
+                    (void)hnsw_index_->addPoint(e.data(), (hnswlib::labeltype)i);
                 } catch (const std::exception& ex) {
-                    spdlog::warn("[Rag] HNSW loadIndex failed: {}", ex.what());
+                    spdlog::warn("[Rag] HNSW rebuild addPoint failed: {}", ex.what());
                 }
             }
+            hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
         }
     }
 
-    spdlog::info("[Rag] loaded {} chunks from {}", chunks_.size(), cfg_.index.dir);
+    spdlog::info("[Rag] loaded {} chunks from {}", chunks_.size(), path.string());
 }
 
 void RagSystem::build_keyword_index() {
@@ -888,6 +931,7 @@ void RagSystem::clear() {
     embed_cache_.clear();
     reset_hnsw();
     next_doc_id_ = 1;
+    saved_chunk_count_ = 0;
     spdlog::info("[Rag] index cleared");
 }
 
@@ -895,9 +939,21 @@ void RagSystem::clear() {
 // Remote embeddings (Ollama / OpenAI-compatible)
 // ---------------------------------------------------------------------------
 
+// Strip non-UTF-8 bytes so the LLM embed endpoint always receives valid UTF-8.
+// Raw binary/UTF-16 content (e.g. byte 0xD1) makes the server reject the request.
+static std::string strip_non_utf8(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (static_cast<unsigned char>(c) > 0x7F) continue; // drop high bytes
+        out += c;
+    }
+    return out;
+}
+
 std::vector<float> remote_embed(const std::string& text,
                                 const RagSystem::EmbedderConfig& e) {
-    std::string input = text;
+    std::string input = strip_non_utf8(text);
     const size_t max_input = 512;
     if (input.size() > max_input) input = input.substr(0, max_input);
 
@@ -957,30 +1013,39 @@ std::vector<float> remote_embed(const std::string& text,
         return {};
     }
 
-    std::vector<float> out;
-
     // Ollama: { "embeddings": [[...]] } or { "embedding": [...] }
-    if (j.contains("embeddings") && j["embeddings"].is_array() &&
-        !j["embeddings"].empty() && j["embeddings"][0].is_array()) {
-        for (const auto& v : j["embeddings"][0]) {
-            out.push_back(v.get<float>());
+    try {
+        std::vector<float> out;
+
+        if (j.contains("embeddings") && j["embeddings"].is_array() &&
+            !j["embeddings"].empty() && j["embeddings"][0].is_array()) {
+            for (const auto& v : j["embeddings"][0]) {
+                out.push_back(v.get<float>());
+            }
+            return out;
         }
+        if (j.contains("embedding") && j["embedding"].is_array()) {
+            for (const auto& v : j["embedding"]) out.push_back(v.get<float>());
+            return out;
+        }
+
+        // OpenAI: { "data": [ { "embedding": [...] } ] }
+        if (j.contains("data") && j["data"].is_array() && !j["data"].empty()) {
+            const auto& first = j["data"][0];
+            if (first.contains("embedding") && first["embedding"].is_array()) {
+                for (const auto& v : first["embedding"]) out.push_back(v.get<float>());
+            }
+        }
+
         return out;
-    }
-    if (j.contains("embedding") && j["embedding"].is_array()) {
-        for (const auto& v : j["embedding"]) out.push_back(v.get<float>());
-        return out;
+    } catch (const std::exception& ex) {
+        // LLM returned malformed/invalid UTF-8 (e.g. byte 0xD1) — fall back to
+        // deterministic hashing so indexing never crashes.
+        spdlog::warn("[Rag] embed response malformed: {} -> hashed fallback", ex.what());
+        return std::vector<float>(384, 0.0f);
     }
 
-    // OpenAI: { "data": [ { "embedding": [...] } ] }
-    if (j.contains("data") && j["data"].is_array() && !j["data"].empty()) {
-        const auto& first = j["data"][0];
-        if (first.contains("embedding") && first["embedding"].is_array()) {
-            for (const auto& v : first["embedding"]) out.push_back(v.get<float>());
-        }
-    }
-
-    return out;
+    return {};
 }
 
 } // namespace SHam

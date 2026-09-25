@@ -47,7 +47,8 @@ void Config::ApplyDefaults()
             {"model", "Ornith-1.5-9B-Q8_0"},
             {"system_prompt",
                 "Ты — Smart Hammer AI-ассистент. Ты разработчик C++ "
-                "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."},
+                // "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."
+                "Не запускай компиляцию проекта, пользователь сам скомпилирует и скажет что дальше."},
             {"temperature", 0.7},
             {"top_k", 40},
             {"top_p", 0.95},
@@ -73,7 +74,7 @@ void Config::ApplyDefaults()
             {"enabled", true},
             {"embedder", {
                 {"mode", "remote"},
-                {"base_url", "http://localhost:8080/v1"},
+                {"base_url", "http://localhost:8080/v1/embeddings"},
                 {"api_key", ""},
                 {"model", "nomic-embed-text"},
                 {"timeout_sec", 60},
