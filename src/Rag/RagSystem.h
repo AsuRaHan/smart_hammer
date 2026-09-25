@@ -101,6 +101,9 @@ public:
     // Ingestion ----------------------------------------------------------
     DocumentId add_document(const std::string& filename, const std::string& content);
     CorpusStats index_directory(const std::string& root_path);
+    // Индексирует корень рабочей директории с дефолтными exclude-globs
+    // (build/**, .git/**, external/**, data/**).
+    CorpusStats index_project();
 
     // Search -------------------------------------------------------------
     std::vector<SearchResult> search(const std::string& query,
@@ -138,7 +141,8 @@ private:
                                    const ChunkingConfig& cfg) const;
 
     RagConfig cfg_;
-    mutable std::mutex mutex_;
+    Core::WorkingDirectory m_working_dir;
+    mutable std::recursive_mutex mutex_;
 
     // Indices
     std::vector<IndexedChunk> chunks_;

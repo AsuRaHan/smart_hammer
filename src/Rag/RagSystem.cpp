@@ -2,6 +2,7 @@
 
 #include "Core/Log.h"
 #include "Core/Platform.h"
+#include "Core/WorkingDirectory.h"
 
 // External libraries (RAG stack):
 #include "hnswlib/hnswlib.h"              // vector index
@@ -156,7 +157,7 @@ void split_url(const std::string& url, std::string& base, std::string& path) {
 // ---------------------------------------------------------------------------
 
 RagSystem::RagSystem(const RagConfig& cfg)
-    : cfg_(cfg) {
+    : cfg_(cfg), m_working_dir() {
     load_index();
 }
 
@@ -169,7 +170,7 @@ const RagSystem::IndexConfig& RagSystem::index_config() const {
 }
 
 void RagSystem::set_index_config(const IndexConfig& cfg) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     cfg_.index = cfg;
 }
 
@@ -189,7 +190,7 @@ std::vector<float> RagSystem::embed(const std::string& text) const {
     const auto& e = cfg_.embedder;
     std::string cache_key = std::to_string(hash_string(text));
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto it = embed_cache_.find(cache_key);
         if (it != embed_cache_.end()) return it->second;
     }
@@ -197,7 +198,7 @@ std::vector<float> RagSystem::embed(const std::string& text) const {
     std::vector<float> result = remote_embed(text, e);
 
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (embed_cache_.size() > 1024) {
             embed_cache_.erase(embed_cache_.begin());
         }
@@ -383,7 +384,7 @@ std::vector<std::string> RagSystem::chunk(const std::string& content,
 
 RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
                                               const std::string& content) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     if (chunks_.empty()) next_doc_id_ = 1; // fresh index
 
@@ -549,12 +550,28 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
     }
 
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
         stats.chunk_count = chunks_.size();
     }
     spdlog::info("[Rag] indexed {} files, {} chunks, {} bytes",
                  stats.file_count, stats.chunk_count, stats.byte_count);
     return stats;
+}
+
+// Индексирует корень рабочей директории с дефолтными exclude-globs
+// (build/**, .git/**, external/**, data/**).
+RagSystem::CorpusStats RagSystem::index_project() {
+    // Дефолтные exclude-globs для индексации всего проекта целиком.
+    // Меняем только sources.exclude_globs — не трогаем embedder и другие
+    // настройки индекса, заданные в RagConfig.
+    std::vector<std::string> excludes = {
+        "build/**", ".git/**", "external/**", "data/**",
+    };
+    // Не держим mutex_ здесь: index_directory() уже захватывает его сам
+    // (строка ~553) для подсчёта chunk_count. Держать lock и вызывать
+    // index_directory() → рекурсивный захват → deadlock.
+    cfg_.index.sources.exclude_globs = excludes;
+    return index_directory(m_working_dir.ToUtf8());
 }
 
 // ---------------------------------------------------------------------------
@@ -567,7 +584,7 @@ RagSystem::search(const std::string& query, int top_k, bool with_meta) const {
     if (top_k <= 0) top_k = cfg_.index.top_k;
     if (top_k <= 0) top_k = 10;
 
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     std::vector<float> q_emb = embed(query);
     float qn = 0.0f;
@@ -857,7 +874,7 @@ void RagSystem::build_keyword_index() {
 }
 
 RagSystem::CorpusStats RagSystem::stats() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     CorpusStats s;
     s.chunk_count = chunks_.size();
     for (const auto& ch : chunks_) s.byte_count += ch.text.size();
@@ -865,7 +882,7 @@ RagSystem::CorpusStats RagSystem::stats() const {
 }
 
 void RagSystem::clear() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     chunks_.clear();
     keyword_docs_.clear();
     embed_cache_.clear();

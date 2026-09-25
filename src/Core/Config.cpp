@@ -70,10 +70,10 @@ void Config::ApplyDefaults()
         }},
 
         {"rag", {
-            {"enabled", false},
+            {"enabled", true},
             {"embedder", {
                 {"mode", "remote"},
-                {"base_url", "http://127.0.0.1:11434/v1"},
+                {"base_url", "http://localhost:8080/v1"},
                 {"api_key", ""},
                 {"model", "nomic-embed-text"},
                 {"timeout_sec", 60},

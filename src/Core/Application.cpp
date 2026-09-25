@@ -146,7 +146,32 @@ bool Application::Init()
                                                              ragCfg.index.dir);
         ragCfg.index.top_k      = m_config->Get<int>("rag.index.top_k",
                                                      ragCfg.index.top_k);
+        // Источники для индексации: include_ext / include_globs / exclude_globs / max_file_bytes.
+        // Без include_ext (по умолчанию пустой) ext_matches() всегда false → ни один файл не индексируется.
+        auto& src = ragCfg.index.sources;
+        src.include_ext = m_config->Get<std::vector<std::string>>("rag.index.sources.include_ext",
+                                                                  src.include_ext);
+        src.include_globs = m_config->Get<std::vector<std::string>>("rag.index.sources.include_globs",
+                                                                    src.include_globs);
+        src.exclude_globs = m_config->Get<std::vector<std::string>>("rag.index.sources.exclude_globs",
+                                                                    src.exclude_globs);
+        src.max_file_bytes = m_config->Get<size_t>("rag.index.sources.max_file_bytes",
+                                                   src.max_file_bytes);
         m_systems->Add<SHam::RagSystem>(ragCfg);
+
+        // Авто-индексация всего проекта (если rag.enabled).
+        // Индексируем корень рабочей директории, исключая build/**, .git/**,
+        // external/**, data/**.
+        if (ragEnabled && m_config->Get<bool>("rag.index_project", true)) {
+            auto* rag = m_systems->Get<SHam::RagSystem>();
+            if (rag) {
+                spdlog::info("[Core] indexing project from {}",
+                             m_workingDir.CurrentDir().string());
+                auto stats = rag->index_project();
+                spdlog::info("[Core] indexed {} files, {} chunks, {} bytes",
+                             stats.file_count, stats.chunk_count, stats.byte_count);
+            }
+        }
     }
 
     m_systems->Add<SHam::Systems::AgentSystem>();
