@@ -3,7 +3,7 @@
 #include <regex>
 
 // Включаем cpp-httplib (должен быть определен макрос CPPHTTPLIB_OPENSSL_SUPPORT для https)
-#define CPPHTTPLIB_OPENSSL_SUPPORT
+// #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include <httplib.h>
 
 namespace SHam::Systems {

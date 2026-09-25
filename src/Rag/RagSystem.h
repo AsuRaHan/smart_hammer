@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Core/Config.h"
-#include "Core/Config.h"
 
 #include <cstdint>
 #include <memory>
@@ -12,18 +11,6 @@
 
 namespace SHam {
 
-/**
- * @brief Facade for the Retrieval-Augmented Generation subsystem.
- *
- * Owns and coordinates the document ingestion pipeline (syntax-aware parsing
- * with tree-sitter, markdown block parsing, chunking), the vector index
- * (hnswlib) plus a keyword index (TF-IDF), and the embedding provider
- * (remote: Ollama / OpenAI-compatible).
- *
- * The facade is intentionally single-instance and thread-safe: ingestion and
- * search are serialized through an internal mutex because hnswlib mutates its
- * internal graph on addPoint().
- */
 class RagSystem {
 public:
     enum class EmbedderMode { kRemote, kNone };
@@ -102,29 +89,16 @@ public:
 
     // Embedding provider -------------------------------------------------
     EmbedderMode embedder_mode() const;
-    std::vector<float> embed(const std::string& text);
+    std::vector<float> embed(const std::string& text) const;
 
     // Ingestion ----------------------------------------------------------
-    /**
-     * @brief Parse a single in-memory document and add it to the index.
-     * @return The assigned document id, or 0 on failure.
-     */
     DocumentId add_document(const std::string& filename, const std::string& content);
-
-    /**
-     * @brief Discover and index files on disk according to the source filter.
-     * @return Statistics about the ingested corpus.
-     */
     CorpusStats index_directory(const std::string& root_path);
 
     // Search -------------------------------------------------------------
-    /**
-     * @brief Search the index for the given query.
-     * @param query    Natural-language or keyword query.
-     * @param top_k    Number of results (respects configured top_k if <= 0).
-     * @param with_meta If true, enrich results with filename/line ranges.
-     */
-    std::vector<SearchResult> search(const std::string& query, int top_k = 0, bool with_meta = true) const;
+    std::vector<SearchResult> search(const std::string& query,
+                                     int top_k = 0,
+                                     bool with_meta = true) const;
 
     // Diagnostics --------------------------------------------------------
     CorpusStats stats() const;
@@ -132,12 +106,12 @@ public:
 
 private:
     struct IndexedChunk {
-        DocumentId document_id;
-        size_t chunk_index;
+        DocumentId document_id = 0;
+        size_t chunk_index = 0;
         std::string text;
         std::string filename;
-        int line_start;
-        int line_end;
+        int line_start = 0;
+        int line_end = 0;
         std::vector<float> embedding;
     };
 
@@ -145,21 +119,28 @@ private:
     void save_index();
     void build_keyword_index();
 
-    const RagConfig& cfg_;
+    RagConfig cfg_;
     mutable std::mutex mutex_;
 
     // Parsers
-    std::shared_ptr<std::vector<std::string>> parse_syntax(const std::string& filename, const std::string& content);
-    std::vector<std::string> parse_markdown(const std::string& content);
-    std::vector<std::string> chunk(const std::string& content, const ChunkingConfig& cfg);
+    std::vector<std::string> parse_syntax(const std::string& filename,
+                                          const std::string& content) const;
+    std::vector<std::string> parse_markdown(const std::string& content) const;
+    std::vector<std::string> chunk(const std::string& content,
+                                   const ChunkingConfig& cfg) const;
 
     // Indices
     std::vector<IndexedChunk> chunks_;
-    std::vector<std::string> keyword_docs_;   // flattened keyword -> doc ids (space separated)
-    std::unordered_map<std::string, std::vector<DocumentId>> keyword_index_;
+    std::unordered_map<std::string, std::vector<DocumentId>> keyword_docs_;
 
-    // Embeddings cache (bounded map keyed by text hash)
-    std::unordered_map<std::string, std::vector<float>> embed_cache_;
+    // Embeddings cache
+    mutable std::unordered_map<std::string, std::vector<float>> embed_cache_;
+
+    DocumentId next_doc_id_ = 1;
 };
+
+// Forward declaration for the remote embedder implementation in RagSystem.cpp
+std::vector<float> remote_embed(const std::string& text,
+                                const RagSystem::EmbedderConfig& e);
 
 } // namespace SHam

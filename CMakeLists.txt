@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
+if(POLICY CMP0169)
+  cmake_policy(SET CMP0169 OLD)
+endif()
+# Разрешаем создание дублирующих целевых (для работы с несколькими tree-sitter грамматиками)
+set(ALLOW_DUPLICATE_CUSTOM_TARGETS ON)
 
 set(APP_NAME SHam)
 project(${APP_NAME} LANGUAGES CXX)
@@ -7,30 +12,91 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Проверка архитектуры
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(ARCHITECTURE "x64")
+else()
+    set(ARCHITECTURE "x86")
+endif()
+message(STATUS "Building for architecture: ${ARCHITECTURE}")
+
+# Find OpenSSL for HTTPS support in httplib
+find_package(OpenSSL REQUIRED)
+
 # --- external/spdlog ---
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_TESTS   OFF CACHE BOOL "" FORCE)
-# EXCLUDE_FROM_ALL заставит CMake собирать spdlog только ОДИН раз 
-# и больше не трогать его при изменениях в src/
 add_subdirectory(external/spdlog EXCLUDE_FROM_ALL)
+
 # --- external/nlohmann_json ---
 add_subdirectory(external/json EXCLUDE_FROM_ALL)
+
 # --- external/cpp-httplib ---
 add_subdirectory(external/cpp-httplib EXCLUDE_FROM_ALL)
 
+# --- external/hnswlib (vector index for RAG) ---
+add_library(hnswlib INTERFACE)
+add_library(hnswlib::hnswlib ALIAS hnswlib)
+target_include_directories(hnswlib INTERFACE "${CMAKE_SOURCE_DIR}/external/hnswlib")
 
-# # --- Подключаем локальный llama.cpp из вашей директории ---
-# # Включаем аппаратное ускорение видеокарты (например, NVIDIA CUDA)
-# set(GGML_CUDA ON CACHE BOOL "" FORCE)
-# # Указываем путь к исходникам и билд-директорию внутри нашего проекта
-# # Сохраняем ваш стандарт C++20 во временную переменную
-# set(OLD_CMAKE_CXX_STANDARD ${CMAKE_CXX_STANDARD})
-# # Временно переключаем глобальный флаг CMake на C++17 перед подключением llama.cpp
-# set(CMAKE_CXX_STANDARD 17)
-# # Подключаем локальный llama.cpp (теперь он сконфигурируется как C++17 проект)
-# add_subdirectory("E:/ai_training/llama.cpp" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp_build")
-# # Возвращаем ваш стандарт C++20 обратно для вашего проекта Smart Hammer
-# set(CMAKE_CXX_STANDARD ${OLD_CMAKE_CXX_STANDARD})
+# --- Включаем поддержку языка C ---
+enable_language(C)
+
+# --- external/tree-sitter (ЯДРО) ---
+add_library(tree_sitter_core STATIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/src/lib.c"
+)
+target_include_directories(tree_sitter_core PUBLIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/include"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/src"
+)
+# Принудительно устанавливаем язык C и стандарт C11 для ядра
+set_target_properties(tree_sitter_core PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    LINKER_LANGUAGE C
+)
+
+# --- external/tree-sitter-cpp ---
+add_library(tree_sitter_cpp STATIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/scanner.c"
+)
+target_include_directories(tree_sitter_cpp PUBLIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/cpp"
+)
+set_target_properties(tree_sitter_cpp PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    LINKER_LANGUAGE C
+)
+
+# --- external/tree-sitter-markdown ---
+add_library(tree_sitter_markdown STATIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src/scanner.c"
+)
+target_include_directories(tree_sitter_markdown PUBLIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src"
+)
+set_target_properties(tree_sitter_markdown PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    LINKER_LANGUAGE C
+)
+
+# --- КРИТИЧЕСКИ ВАЖНО: Принудительно указываем язык C для всех .c файлов ---
+# Это нужно, чтобы MSVC не пытался компилировать их как C++
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/src/lib.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src/scanner.c"
+    PROPERTIES LANGUAGE C
+)
 
 # --- наш проект: Исходный код C++ ---
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
@@ -50,9 +116,7 @@ file(GLOB_RECURSE WEB_FILES CONFIGURE_DEPENDS
 foreach(FILE IN LISTS WEB_FILES)
     file(RELATIVE_PATH REL_PATH "${CMAKE_SOURCE_DIR}/web" "${FILE}")
     get_filename_component(DIR_PATH "${REL_PATH}" DIRECTORY)
-    
     string(REPLACE "/" "\\" VS_DIR "${DIR_PATH}")
-    
     if(VS_DIR)
         source_group("web\\${VS_DIR}" FILES "${FILE}")
     else()
@@ -60,20 +124,26 @@ foreach(FILE IN LISTS WEB_FILES)
     endif()
 endforeach()
 
-# Создаем проект в VS, передавая исходники и веб-файлы
+# Создаем проект в VS
 add_executable(${APP_NAME} ${SOURCES} ${WEB_FILES})
+
 # --- Специфичные настройки для Windows (Манифест UTF-8) ---
 if(WIN32)
-    # 1. Добавляем файл манифеста в список исходников таргета
     target_sources(${APP_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app.manifest")
-    
-    # 2. Если сборка идет через MSVC (Visual Studio), настраиваем линкер
     if(MSVC)
         target_link_options(${APP_NAME} PRIVATE "/MANIFEST:EMBED")
     endif()
 endif()
 
-target_include_directories(${APP_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src")
+# --- Пути включения для нашего приложения ---
+target_include_directories(${APP_NAME} PRIVATE 
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/cpp"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src"
+)
 
 target_compile_definitions(${APP_NAME} PRIVATE
     CPPHTTPLIB_WEBSOCKET_SUPPORT
@@ -83,7 +153,12 @@ target_link_libraries(${APP_NAME} PRIVATE
     spdlog::spdlog
     nlohmann_json::nlohmann_json
     httplib::httplib
-    # llama
+    tree_sitter_core
+    tree_sitter_cpp
+    tree_sitter_markdown
+    hnswlib::hnswlib
+    OpenSSL::SSL 
+    OpenSSL::Crypto
 )
 
 # Куда сохранять скомпилированный .exe файл
@@ -93,15 +168,7 @@ set_target_properties(${APP_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}"
 )
 
-# Автоматически прописываем «Рабочий каталог» в свойствах проекта Visual Studio
+# Рабочий каталог для отладки в Visual Studio
 set_target_properties(${APP_NAME} PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-
-# Копирование (опционально, если нужно изолировать бинарник в будущем)
-# add_custom_command(TARGET ${APP_NAME} POST_BUILD
-#     COMMAND ${CMAKE_COMMAND} -E copy_directory
-#     "${CMAKE_SOURCE_DIR}/web"
-#     "$<TARGET_FILE_DIR:${APP_NAME}>/web_dist"
-#     COMMENT "Copying web assets next to the executable..."
-# )
