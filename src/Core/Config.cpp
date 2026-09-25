@@ -49,8 +49,17 @@ void Config::ApplyDefaults()
                 "Ты — Smart Hammer AI-ассистент. Ты разработчик C++ "
                 "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."},
             {"temperature", 0.7},
+            {"top_k", 40},
+            {"top_p", 0.95},
+            {"min_p", 0.05},
+            {"repeat_penalty", 1.0},
+            {"presence_penalty", 0.0},
+            {"frequency_penalty", 0.0},
+            {"seed", -1},
+            {"repeat_last_n", 64},
             {"timeout_sec", 120},
             {"vision", true},
+            {"recent_tool_results_full", 6},
             {"n_ctx", 262144},            // должно совпадать с --ctx-size в llama-server.bat
             {"safety_margin", 4000}       // запас на неточность оценки
         }},

@@ -25,16 +25,30 @@ struct LlmConfig {
     int          timeout_sec  = 120;
     int          max_tokens   = 262144;
     double       temperature  = 0.7;
+
+    // --- Параметры сэмплирования (JSON-ключи == официальные ключи llama-server).
+    //     top_k=0/top_p=1.0/min_p=0.0 → соответствующий sampler отключён, как в README.
+    int          top_k         = 40;
+    double       top_p         = 0.95;
+    double       min_p         = 0.05;
+    double       repeat_penalty = 1.0;
+    double       presence_penalty = 0.0;
+    double       frequency_penalty = 0.0;
+    int          seed          = -1;   // -1 = случайный (LLAMA_DEFAULT_SEED)
+    int          repeat_last_n = 64;
+
     int          max_tool_iterations = 30;
     bool         vision       = true;
 
     // Реальный размер контекста сервера (n_ctx в llama-server).
     // Должен совпадать с --ctx-size в .bat файле.
     int          n_ctx        = 262144;
-
     // Запас на неточность оценки (в токенах).
     // 2000-4000 обычно хватает.
     int          safety_margin = 4000;
+    // Сколько последних tool-результатов хранить в полном виде.
+    // Всё, что старше — сжимается в заглушку.
+    int recent_tool_results_full = 6;
 };
 
 class LlmClient {
@@ -136,6 +150,10 @@ private:
     // Обновляется в ConsumeSse, когда приходит usage.
     // Используется для оценки оставшегося бюджета.
     std::atomic<std::size_t> m_lastPromptTokens{0};
+        // Детект зацикливания: сколько раз подряд вызывался один и тот же
+    // инструмент с одинаковыми аргументами. Ключ: "name|arguments".
+    // Сбрасывается в начале каждого turn'а (в Chat).
+    std::unordered_map<std::string, int> m_toolCallRepeats;
 };
 
 } // namespace SHam::Systems
