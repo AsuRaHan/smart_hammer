@@ -290,10 +290,10 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     LlmClient::ThinkResult result;
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
-if (!result.isError && result.content.empty() && !result.reasoning.empty()) {
-    // Модель ушла в размышления и не дала ответ
-    result.content = "⚠️ Модель не успела сформулировать ответ (превышен лимит токенов). Увеличьте max_tokens.";
-}
+// if (!result.isError && result.content.empty() && !result.reasoning.empty()) {
+//     // Модель ушла в размышления и не дала ответ
+//     result.content = "⚠️ Модель не успела сформулировать ответ (превышен лимит токенов). Увеличьте max_tokens.";
+// }
     // Tool-call'ы уже записаны LlmClient'ом внутри tool-loop (crash-safety: если процесс упадёт
     // на N-й итерации, всё до неё сохранено на диске). Повторно их писать НЕ надо — это приводило
     // к дублям tool_call в JSON.

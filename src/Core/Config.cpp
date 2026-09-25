@@ -69,6 +69,42 @@ void Config::ApplyDefaults()
             {"level", "trace"}
         }},
 
+        {"rag", {
+            {"enabled", false},
+            {"embedder", {
+                {"mode", "remote"},
+                {"base_url", "http://127.0.0.1:11434/v1"},
+                {"api_key", ""},
+                {"model", "nomic-embed-text"},
+                {"timeout_sec", 60},
+                {"batch_size", 16}
+            }},
+            {"index", {
+                {"dir", "data/rag"},
+                {"top_k", 4},
+                {"hnsw", {
+                    {"M", 16},
+                    {"ef_construction", 200},
+                    {"ef_search", 64}
+                }},
+                {"chunking", {
+                    {"chunk_size", 1000},
+                    {"chunk_overlap", 150},
+                    {"min_chunk_size", 80}
+                }},
+                {"hybrid", {
+                    {"enabled", true},
+                    {"keyword_weight", 0.15}
+                }},
+                {"sources", {
+                    {"include_ext", json::array({".cpp", ".h", ".hpp", ".c", ".cc", ".md", ".json", ".bat", ".ps1"})},
+                    {"include_globs", json::array({"src/**", "*.md", "*.json", "*.bat"})},
+                    {"exclude_globs", json::array({"build/**", "data/**", "third_party/**", "**/*.min.*", "**/.git/**"})},
+                    {"max_file_bytes", 1048576}
+                }}
+            }}
+        }},
+
         {"mcp", {
             {"enabled", true},
             {"servers", json::array({

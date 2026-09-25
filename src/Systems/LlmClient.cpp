@@ -141,14 +141,6 @@ std::vector<std::string> LlmClient::ResolveImageUrls(const StoredMessage& m,
 }
 
 // эксперементальная!!!!!!!!! не удалять не менять. не напоминать пока не спрошу
-// nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
-//                                         const std::vector<StoredMessage>& history) const
-// {
-//     ... (без изменений, как в исходнике) ...
-// }
-
-
-
 nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
                                         const std::vector<StoredMessage>& history) const
 {
@@ -157,16 +149,159 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
     if (!m_cfg.system_prompt.empty())
         messages.push_back({{"role", "system"}, {"content", m_cfg.system_prompt}});
 
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        const auto& m = history[i];
+    // =========================================================================
+    // НАСТРОЙКИ
+    // =========================================================================
 
+    // Сколько последних tool-результатов оставить в полном виде.
+    // Всё, что старше — сжимается в короткую заглушку.
+    const std::size_t kRecentToolResultsFull =
+        static_cast<std::size_t>(std::max(0, m_cfg.recent_tool_results_full));
+
+    // Размер заглушки. Модель должна понять, что данные были и что их можно
+    // запросить заново, если понадобится.
+    constexpr std::size_t kStubMaxChars = 240;
+
+    // Коэффициент для оценки токенов из байтов.
+    constexpr double kBytesPerToken = 3.0;
+
+    // Жёсткий кап на итоговое количество сообщений (защита от 200+ сообщений).
+    constexpr std::size_t kHardMaxMessages = 80;
+
+    // Максимальный откат при поиске границы user/system.
+    constexpr std::size_t kMaxRollback = 20;
+
+    // =========================================================================
+    // ШАГ 1: определяем, какие tool-результаты сжимать
+    // =========================================================================
+    //
+    // Идём от конца истории к началу. Первые kRecentToolResultsFull
+    // встреченных role=="tool" остаются полными. Всё, что дальше — заглушки.
+    //
+    // Правило: user и assistant никогда не трогаем. Только содержимое
+    // role=="tool" сжимается.
+
+    std::vector<bool> stubTool(history.size(), false);
+
+    {
+        std::size_t toolsSeen = 0;
+        for (std::size_t i = history.size(); i-- > 0; ) {
+            if (history[i].role == "tool") {
+                if (toolsSeen >= kRecentToolResultsFull) {
+                    stubTool[i] = true;
+                }
+                ++toolsSeen;
+            }
+        }
+    }
+
+    // =========================================================================
+    // ШАГ 2: вычисляем бюджет и определяем startIdx
+    // =========================================================================
+
+    const std::size_t ctxSize      = static_cast<std::size_t>(m_cfg.n_ctx);
+    const std::size_t maxTokens    = static_cast<std::size_t>(m_cfg.max_tokens > 0
+                                                              ? m_cfg.max_tokens : 4096);
+    const std::size_t safety       = static_cast<std::size_t>(m_cfg.safety_margin);
+    const std::size_t promptBudget = (ctxSize > maxTokens + safety)
+                                   ? (ctxSize - maxTokens - safety)
+                                   : 1024;
+
+    // Считаем, сколько уже занято system + tools-схемами.
+    std::size_t systemAndTools = 0;
+    if (!m_cfg.system_prompt.empty())
+        systemAndTools += m_cfg.system_prompt.size() / static_cast<std::size_t>(kBytesPerToken);
+    for (const auto& spec : m_specs) {
+        systemAndTools += spec.name.size() / static_cast<std::size_t>(kBytesPerToken);
+        systemAndTools += spec.description.size() / static_cast<std::size_t>(kBytesPerToken);
+        systemAndTools += spec.parameters.dump().size() / static_cast<std::size_t>(kBytesPerToken);
+    }
+
+    // Функция оценки размера одного сообщения в токенах.
+    auto estimateMsgTokens = [&](const StoredMessage& m, bool stub) -> std::size_t {
+        // role=="tool" с включённой заглушкой — фиксированный маленький размер.
+        if (m.role == "tool" && stub) {
+            return kStubMaxChars / static_cast<std::size_t>(kBytesPerToken) + 32;
+        }
+
+        std::size_t bytes = m.content.size() + m.reasoning.size();
+
+        // tool_calls (аргументы) — оставляем всегда, они маленькие.
+        if (m.toolCalls.is_array())
+            bytes += m.toolCalls.dump().size();
+
+        // Обвязка JSON: role, id, скобки.
+        bytes += 64;
+
+        return bytes / static_cast<std::size_t>(kBytesPerToken);
+    };
+
+    // Идём с конца, копим токены, пока не упрёмся в бюджет.
+    std::size_t accumulated = 0;
+    std::size_t startIdx    = history.size();
+
+    while (startIdx > 0) {
+        const auto& m = history[startIdx - 1];
+        const bool stub = stubTool[startIdx - 1];
+        const std::size_t cost = estimateMsgTokens(m, stub);
+
+        // Всегда берём хотя бы одно последнее сообщение (текущий turn).
+        if (startIdx < history.size() &&
+            systemAndTools + accumulated + cost > promptBudget) {
+            break;
+        }
+
+        accumulated += cost;
+        --startIdx;
+    }
+
+    // Откатываемся до границы user/system — не рвать пару assistant(tool_calls)->tool.
+    std::size_t rolled = 0;
+    while (startIdx > 0 &&
+           history[startIdx].role != "user" &&
+           history[startIdx].role != "system" &&
+           rolled < kMaxRollback)
+    {
+        --startIdx;
+        ++rolled;
+    }
+
+    // Жёсткий кап по количеству сообщений.
+    if (history.size() - startIdx > kHardMaxMessages) {
+        startIdx = history.size() - kHardMaxMessages;
+        spdlog::warn("[LlmClient] hard cap applied: {} messages", kHardMaxMessages);
+    }
+
+    spdlog::warn("[LlmClient] History: {} -> {} messages, "
+                 "est_tokens={} + sys_tools={} vs budget={}, "
+                 "tool_stubs={}, startIdx={}, rolled={}",
+                 history.size(),
+                 history.size() - startIdx,
+                 accumulated,
+                 systemAndTools,
+                 promptBudget,
+                 std::count(stubTool.begin() + static_cast<std::ptrdiff_t>(startIdx),
+                            stubTool.end(), true),
+                 startIdx,
+                 rolled);
+
+    // =========================================================================
+    // ШАГ 3: сборка сообщений
+    // =========================================================================
+
+    for (std::size_t i = startIdx; i < history.size(); ++i) {
+        const auto& m = history[i];
+        const bool stub = stubTool[i];
+
+        // --- user / system ---
         if (m.role == "user" || m.role == "system") {
             const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
 
             if (!m.attachments.empty()) {
                 if (isCurrentTurn && m_cfg.vision) {
                     std::vector<std::string> urls = ResolveImageUrls(m, input, true);
-                    messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+                    messages.push_back({{"role", m.role},
+                                        {"content", BuildContent(m.content, urls)}});
                 } else {
                     std::string text = m.content;
                     for (const auto& p : m.attachments) {
@@ -183,6 +318,7 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
             continue;
         }
 
+        // --- assistant ---
         if (m.role == "assistant") {
             nlohmann::json msg = {{"role", "assistant"}};
             msg["content"] = m.content.empty() ? nlohmann::json(nullptr)
@@ -193,16 +329,30 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
             continue;
         }
 
+        // --- tool (сжатие старого результата) ---
         if (m.role == "tool") {
+            std::string content;
+            if (stub) {
+                // Заглушка: сообщаем модели, что данные были, но убраны для экономии.
+                const std::size_t origSize = m.content.size();
+                content = "[tool result removed to save context: "
+                        + std::to_string(origSize)
+                        + " bytes. Call the tool again if you need this data.]";
+            } else {
+                content = m.content;
+            }
             messages.push_back({
                 {"role",         "tool"},
                 {"tool_call_id", m.toolCallId},
-                {"content",      m.content}
+                {"content",      std::move(content)}
             });
             continue;
         }
+
+        // Прочие роли — пропускаем.
     }
 
+    // Аварийный путь: нет ни одного user.
     const bool hasUserTurn = std::any_of(messages.begin(), messages.end(),
         [](const auto& m) { return m.value("role", "") == "user"; });
     if (!hasUserTurn) {
@@ -210,8 +360,77 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
         if (!input.images.empty() && m_cfg.vision) urls = input.images;
         messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
     }
+
     return messages;
 }
+
+
+
+// nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
+//                                         const std::vector<StoredMessage>& history) const
+// {
+//     nlohmann::json messages = nlohmann::json::array();
+
+//     if (!m_cfg.system_prompt.empty())
+//         messages.push_back({{"role", "system"}, {"content", m_cfg.system_prompt}});
+
+//     for (std::size_t i = 0; i < history.size(); ++i) {
+//         const auto& m = history[i];
+
+//         if (m.role == "user" || m.role == "system") {
+//             const bool isCurrentTurn = (m.role == "user") && (i + 1 == history.size());
+
+//             if (!m.attachments.empty()) {
+//                 if (isCurrentTurn && m_cfg.vision) {
+//                     std::vector<std::string> urls = ResolveImageUrls(m, input, true);
+//                     messages.push_back({{"role", m.role}, {"content", BuildContent(m.content, urls)}});
+//                 } else {
+//                     std::string text = m.content;
+//                     for (const auto& p : m.attachments) {
+//                         std::string name = p;
+//                         if (auto slash = name.find_last_of('/'); slash != std::string::npos)
+//                             name = name.substr(slash + 1);
+//                         text += " [image: " + name + "]";
+//                     }
+//                     messages.push_back({{"role", m.role}, {"content", text}});
+//                 }
+//             } else {
+//                 messages.push_back({{"role", m.role}, {"content", m.content}});
+//             }
+//             continue;
+//         }
+
+//         if (m.role == "assistant") {
+//             nlohmann::json msg = {{"role", "assistant"}};
+//             msg["content"] = m.content.empty() ? nlohmann::json(nullptr)
+//                                                : nlohmann::json(m.content);
+//             if (m.toolCalls.is_array() && !m.toolCalls.empty())
+//                 msg["tool_calls"] = m.toolCalls;
+//             messages.push_back(std::move(msg));
+//             continue;
+//         }
+
+//         if (m.role == "tool") {
+//             messages.push_back({
+//                 {"role",         "tool"},
+//                 {"tool_call_id", m.toolCallId},
+//                 {"content",      m.content}
+//             });
+//             continue;
+//         }
+//     }
+
+//     const bool hasUserTurn = std::any_of(messages.begin(), messages.end(),
+//         [](const auto& m) { return m.value("role", "") == "user"; });
+//     if (!hasUserTurn) {
+//         std::vector<std::string> urls;
+//         if (!input.images.empty() && m_cfg.vision) urls = input.images;
+//         messages.push_back({{"role", "user"}, {"content", BuildContent(input.text, urls)}});
+//     }
+//     return messages;
+// }
+
+
 
 nlohmann::json LlmClient::BuildToolsArray() const
 {
