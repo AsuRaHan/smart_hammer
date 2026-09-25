@@ -60,7 +60,30 @@ public:
         ChunkingConfig chunking;
         HybridConfig hybrid;
         SourceFilterConfig sources;
+        bool incremental = true;  // true — index_directory пропускает файлы с неизменным mtime+size
     };
+
+    // Мета-карта файлов для инкрементальной индексации: mtime/size/doc_id.
+    struct FileRecord {
+        std::string path;              // относительный путь (как в filename чанка)
+        std::uint64_t mtime = 0;       // file_time_type::time_since_epoch().count()
+        std::uint64_t size = 0;
+        std::uint32_t document_id = 0; // чанки с этим doc_id принадлежат файлу
+    };
+
+    std::unordered_map<std::string, FileRecord> file_records_;
+
+    // Проверка изменённости файла по mtime+size (заполняет out_*. true = изменился).
+    bool file_changed(const std::filesystem::path& full,
+                      const std::string& rel,
+                      std::uint64_t& out_mtime,
+                      std::uint64_t& out_size) const;
+    // Удаляет чанки doc_id из chunks_/keyword_docs_ (HNSW пересоберётся позже).
+    void remove_document_locked(std::uint32_t doc_id);
+    // Полная пересборка HNSW из актуального chunks_.
+    void rebuild_hnsw_locked();
+    // Дописывает FileRecord в files.bin (append-only).
+    void append_file_record_locked(const FileRecord& rec);
 
     struct RagConfig {
         bool enabled = false;

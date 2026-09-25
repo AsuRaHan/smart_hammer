@@ -102,7 +102,8 @@ void Config::ApplyDefaults()
                     {"include_globs", json::array({"src/**", "*.md", "*.json", "*.bat"})},
                     {"exclude_globs", json::array({"build/**", "data/**", "third_party/**", "**/*.min.*", "**/.git/**"})},
                     {"max_file_bytes", 1048576}
-                }}
+                }},
+                {"incremental", true}
             }}
         }},
 

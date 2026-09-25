@@ -323,6 +323,112 @@ std::vector<std::string> RagSystem::parse_markdown(const std::string& content) c
 }
 
 // ---------------------------------------------------------------------------
+// Incremental indexing: file meta-map + removal + HNSW rebuild
+// ---------------------------------------------------------------------------
+
+namespace {
+    static constexpr uint32_t kFileRecordMagic = 0x52414746u; // 'RAGF'
+
+    static std::uint64_t file_mtime_count(const std::filesystem::path& p) {
+        std::error_code ec;
+        auto t = std::filesystem::last_write_time(p, ec);
+        if (ec) return 0;
+        return (std::uint64_t)t.time_since_epoch().count();
+    }
+}
+
+// remove_document_locked: удаляет чанки doc_id из chunks_/keyword_docs_.
+// HNSW не трогаем точечно — помечаем пересборку целиком (hnswlib штатно удалить не умеет,
+// а chunks_ нужно переиндексировать, чтобы индексы совпадали).
+void RagSystem::remove_document_locked(std::uint32_t doc_id) {
+    // 1) Удаляем чанки и собираем оставшиеся, чтобы не трогать их позиции.
+    std::vector<IndexedChunk> kept;
+    kept.reserve(chunks_.size());
+    for (auto& ch : chunks_) {
+        if (ch.document_id != doc_id) kept.push_back(std::move(ch));
+    }
+    chunks_.swap(kept);
+
+    // 2) Удаляем doc_id из keyword-индекса.
+    for (auto it = keyword_docs_.begin(); it != keyword_docs_.end(); ) {
+        auto& v = it->second;
+        v.erase(std::remove(v.begin(), v.end(), doc_id), v.end());
+        if (v.empty()) it = keyword_docs_.erase(it);
+        else ++it;
+    }
+}
+
+// file_changed: сверяет mtime+size файла с мета-картой. true = файл изменился.
+bool RagSystem::file_changed(const std::filesystem::path& full,
+                             const std::string& rel,
+                             std::uint64_t& out_mtime,
+                             std::uint64_t& out_size) const {
+    out_mtime = file_mtime_count(full);
+    std::error_code ec;
+    out_size = (std::uint64_t)std::filesystem::file_size(full, ec);
+    if (ec) out_size = 0;
+
+    auto it = file_records_.find(rel);
+    if (it == file_records_.end()) return true;              // новый файл
+    if (it->second.mtime != out_mtime) return true;          // изменён
+    if (it->second.size != out_size) return true;            // изменён
+    return false;
+}
+
+// rebuild_hnsw_locked: полная пересборка HNSW из актуального chunks_.
+// Дорого, но срабатывает только когда что-то реально поменялось.
+void RagSystem::rebuild_hnsw_locked() {
+    reset_hnsw();
+    if (chunks_.empty()) return;
+
+    const size_t dim = chunks_[0].embedding.size();
+    if (dim == 0) return;
+
+    init_hnsw(dim);
+    if (!hnsw_index_) return;
+
+    for (size_t i = 0; i < chunks_.size(); ++i) {
+        const auto& e = chunks_[i].embedding;
+        if (e.size() != dim) continue;
+        if (hnsw_index_->getCurrentElementCount() >= hnsw_index_->getMaxElements()) {
+            hnsw_max_elements_ = std::max<size_t>(
+                hnsw_max_elements_ * 2,
+                hnsw_index_->getCurrentElementCount() + 256);
+            hnsw_index_->resizeIndex(hnsw_max_elements_);
+        }
+        try {
+            (void)hnsw_index_->addPoint(e.data(), (hnswlib::labeltype)i);
+        } catch (const std::exception& ex) {
+            spdlog::warn("[Rag] HNSW rebuild addPoint failed: {}", ex.what());
+        }
+    }
+}
+
+// append_file_record_locked: дописывает FileRecord в files.bin (append-only).
+void RagSystem::append_file_record_locked(const FileRecord& rec) {
+    std::error_code ec;
+    std::filesystem::create_directories(cfg_.index.dir, ec);
+    if (ec) return;
+
+    std::filesystem::path path =
+        std::filesystem::path(cfg_.index.dir) / "files.bin";
+
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    if (!out) return;
+
+    const uint32_t path_len = (uint32_t)rec.path.size();
+    const uint32_t rec_size = 4 + path_len + 8 + 8 + 4; // magic + rec_size + path_len + mtime + size + document_id
+
+    out.write(reinterpret_cast<const char*>(&kFileRecordMagic), 4);
+    out.write(reinterpret_cast<const char*>(&rec_size), 4);
+    out.write(reinterpret_cast<const char*>(&path_len), 4);
+    out.write(rec.path.data(), path_len);
+    out.write(reinterpret_cast<const char*>(&rec.mtime), 8);
+    out.write(reinterpret_cast<const char*>(&rec.size), 8);
+    out.write(reinterpret_cast<const char*>(&rec.document_id), 4);
+    out.flush();
+}
+
 // Chunking
 // ---------------------------------------------------------------------------
 
@@ -492,6 +598,10 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
     const auto& sources = cfg_.index.sources;
     std::filesystem::recursive_directory_iterator end;
 
+    // Файлы, переиндексированные или удалённые в этом обходе — HNSW пересоберём один раз.
+    bool need_hnsw_rebuild = false;
+    std::vector<std::string> seen_paths;
+
     for (; it != end; it.increment(ec)) {
         if (ec) { ec.clear(); continue; }
 
@@ -536,6 +646,23 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
             continue;
         }
 
+        seen_paths.push_back(rel);
+
+        // --- инкрементальная проверка (пропускаем файлы с неизменным mtime+size) ---
+        if (cfg_.index.incremental) {
+            std::uint64_t mt = 0, sz = 0;
+            if (!file_changed(entry.path(), rel, mt, sz)) {
+                spdlog::debug("[Rag] unchanged: {}", rel);
+                continue;
+            }
+            // Если файл уже индексировался — удаляем его старые чанки.
+            auto rec_it = file_records_.find(rel);
+            if (rec_it != file_records_.end()) {
+                remove_document_locked(rec_it->second.document_id);
+                need_hnsw_rebuild = true;
+            }
+        }
+
         std::ifstream in(entry.path(), std::ios::binary);
         if (!in) continue;
         std::string content;
@@ -551,7 +678,39 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
         if (id != 0) {
             ++stats.file_count;
             stats.byte_count += content.size();
+
+            // Запоминаем mtime/size для этого файла (новая версия записи).
+            FileRecord rec;
+            rec.path = rel;
+            rec.size = (std::uint64_t)content.size();
+            rec.mtime = file_mtime_count(entry.path());
+            rec.document_id = id;
+            file_records_[rel] = rec;
+            append_file_record_locked(rec);
         }
+    }
+
+    // Удалённые с диска файлы: если был в file_records_, но не встретился в обходе — снимаем.
+    if (cfg_.index.incremental) {
+        std::vector<std::string> to_remove;
+        for (const auto& kv : file_records_) {
+            if (std::find(seen_paths.begin(), seen_paths.end(), kv.first) == seen_paths.end()) {
+                to_remove.push_back(kv.first);
+            }
+        }
+        for (const auto& p : to_remove) {
+            auto it2 = file_records_.find(p);
+            if (it2 == file_records_.end()) continue;
+            remove_document_locked(it2->second.document_id);
+            file_records_.erase(it2);
+            need_hnsw_rebuild = true;
+            spdlog::info("[Rag] removed missing file {}", p);
+        }
+    }
+
+    // Один раз пересобираем HNSW, если были удаления/замены.
+    if (need_hnsw_rebuild) {
+        rebuild_hnsw_locked();
     }
 
     {
@@ -867,6 +1026,46 @@ void RagSystem::load_index() {
     }
 
     saved_chunk_count_ = chunks_.size();
+
+    // Восстанавливаем мета-карту файлов (для инкрементальной индексации).
+    // Старая запись для пути перезаписывается новой — при загрузке берём последнюю.
+    file_records_.clear();
+    {
+        std::filesystem::path fpath =
+            std::filesystem::path(cfg_.index.dir) / "files.bin";
+        std::ifstream fin(fpath, std::ios::binary);
+        if (fin) {
+            std::vector<char> buf;
+            while (true) {
+                uint32_t magic = 0, rec_size = 0;
+                fin.read(reinterpret_cast<char*>(&magic), 4);
+                if (!fin || magic != kFileRecordMagic) break;
+                fin.read(reinterpret_cast<char*>(&rec_size), 4);
+                if (!fin) break;
+                if (rec_size > 16u * 1024u * 1024u) break;  // sanity
+
+                buf.resize(rec_size);
+                fin.read(buf.data(), (std::streamsize)rec_size);
+                if (fin.gcount() != (std::streamsize)rec_size) break;  // обрезанная запись
+
+                size_t p = 0;
+                auto read_u32 = [&]() { uint32_t v = 0; std::memcpy(&v, buf.data() + p, 4); p += 4; return v; };
+                auto read_u64 = [&]() { uint64_t v = 0; std::memcpy(&v, buf.data() + p, 8); p += 8; return v; };
+
+                if (p + 4 > buf.size()) break;
+                uint32_t plen = read_u32();
+                if (p + plen + 8 + 8 + 4 > buf.size()) break;
+
+                FileRecord rec;
+                rec.path.assign(buf.data() + p, plen); p += plen;
+                rec.mtime = read_u64();
+                rec.size  = read_u64();
+                rec.document_id = read_u32();
+
+                file_records_[rec.path] = std::move(rec);
+            }
+        }
+    }
 
     // Пересборка keyword-индекса.
     for (const auto& ch : chunks_) {
