@@ -7,3 +7,21 @@
 [submodule "external/cpp-httplib"]
 	path = external/cpp-httplib
 	url = https://github.com/yhirose/cpp-httplib.git
+[submodule "external/hnswlib"]
+	path = external/hnswlib
+	url = https://github.com/nmslib/hnswlib.git
+[submodule "external/tree-sitter"]
+	path = external/tree-sitter
+	url = https://github.com/tree-sitter/tree-sitter.git
+[submodule "external/tree-sitter-cpp"]
+	path = external/tree-sitter-cpp
+	url = https://github.com/tree-sitter/tree-sitter-cpp
+[submodule "external/tree-sitter-css"]
+	path = external/tree-sitter-css
+	url = https://github.com/tree-sitter/tree-sitter-css.git
+[submodule "external/tree-sitter-markdown"]
+	path = external/tree-sitter-markdown
+	url = https://github.com/tree-sitter-grammars/tree-sitter-markdown.git
+[submodule "external/tree-sitter-javascript"]
+	path = external/tree-sitter-javascript
+	url = https://github.com/tree-sitter/tree-sitter-javascript.git
