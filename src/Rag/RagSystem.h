@@ -8,8 +8,10 @@
 #include "hnswlib/hnswlib.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
+#include <ostream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -73,18 +75,6 @@ public:
 
     std::unordered_map<std::string, FileRecord> file_records_;
 
-    // Проверка изменённости файла по mtime+size (заполняет out_*. true = изменился).
-    bool file_changed(const std::filesystem::path& full,
-                      const std::string& rel,
-                      std::uint64_t& out_mtime,
-                      std::uint64_t& out_size) const;
-    // Удаляет чанки doc_id из chunks_/keyword_docs_ (HNSW пересоберётся позже).
-    void remove_document_locked(std::uint32_t doc_id);
-    // Полная пересборка HNSW из актуального chunks_.
-    void rebuild_hnsw_locked();
-    // Дописывает FileRecord в files.bin (append-only).
-    void append_file_record_locked(const FileRecord& rec);
-
     struct RagConfig {
         bool enabled = false;
         EmbedderConfig embedder;
@@ -128,6 +118,11 @@ public:
     // (build/**, .git/**, external/**, data/**).
     CorpusStats index_project();
 
+    // Maintenance ---------------------------------------------------------
+    // Перезаписать chunks.bin и files.bin только актуальными данными
+    // (схлопнуть append-журнал в снимок). Возвращает true, если сжато.
+    bool compact_index();
+
     // Search -------------------------------------------------------------
     std::vector<SearchResult> search(const std::string& query,
                                      int top_k = 0,
@@ -156,6 +151,21 @@ private:
     void init_hnsw(size_t dim);
     void reset_hnsw();
 
+    // Incremental indexing helpers (declared here — defined in RagSystem.cpp)
+    void remove_document_locked(std::uint32_t doc_id);
+    bool file_changed(const std::filesystem::path& full,
+                      const std::string& rel,
+                      std::uint64_t& out_mtime,
+                      std::uint64_t& out_size) const;
+    void rebuild_hnsw_locked();
+    void append_file_record_locked(const FileRecord& rec);
+
+    static void write_chunk_record(std::ostream& out, const IndexedChunk& ch);
+    static void write_file_record(std::ostream& out, const FileRecord& rec);
+
+    // Compaction (internal, assumes mutex_ held)
+    bool compact_index_locked();
+
     // Parsers
     std::vector<std::string> parse_syntax(const std::string& filename,
                                           const std::string& content) const;
@@ -174,12 +184,17 @@ private:
 
     DocumentId next_doc_id_ = 1;
 
+    // Инкрементальная индексация
+    static constexpr double kCompactThreshold = 2.0;      // физ. записей / живых > 2 => сжимать
+    static constexpr size_t kCompactMinRecords = 200;     // не дёргаться на мелочи
+    size_t loaded_record_count_ = 0;                       // записей реально прочитано из chunks.bin
+
     // HNSW (hnswlib)
     std::unique_ptr<hnswlib::SpaceInterface<float>> hnsw_space_;
     std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_index_;
     size_t hnsw_dim_ = 0;
     size_t hnsw_max_elements_ = 1024;
-    
+
     size_t saved_chunk_count_ = 0;  // сколько чанков уже записано в chunks.bin
 };
 

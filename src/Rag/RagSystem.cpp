@@ -953,6 +953,148 @@ void RagSystem::save_index() {
                  total - start, total, path.string());
 }
 
+// write_chunk_record: сериализует один IndexedChunk в chunks.bin-формат.
+void RagSystem::write_chunk_record(std::ostream& out, const IndexedChunk& ch) {
+    const uint32_t fn_len = (uint32_t)ch.filename.size();
+    const uint32_t tx_len = (uint32_t)ch.text.size();
+    const uint32_t em_len = (uint32_t)ch.embedding.size();
+    const uint32_t rec_size =
+        4 + 4 + 4 + 4 + 4 + fn_len + 4 + tx_len + 4 + em_len * 4;
+
+    out.write(reinterpret_cast<const char*>(&kChunkRecordMagic), 4);
+    out.write(reinterpret_cast<const char*>(&rec_size), 4);
+
+    out.write(reinterpret_cast<const char*>(&ch.document_id), 4);
+    uint32_t ci32 = (uint32_t)ch.chunk_index;
+    out.write(reinterpret_cast<const char*>(&ci32), 4);
+
+    int32_t ls = (int32_t)ch.line_start;
+    int32_t le = (int32_t)ch.line_end;
+    out.write(reinterpret_cast<const char*>(&ls), 4);
+    out.write(reinterpret_cast<const char*>(&le), 4);
+
+    out.write(reinterpret_cast<const char*>(&fn_len), 4);
+    out.write(ch.filename.data(), fn_len);
+    out.write(reinterpret_cast<const char*>(&tx_len), 4);
+    out.write(ch.text.data(), tx_len);
+
+    out.write(reinterpret_cast<const char*>(&em_len), 4);
+    out.write(reinterpret_cast<const char*>(ch.embedding.data()),
+              (std::streamsize)em_len * 4);
+}
+
+// write_file_record: сериализует один FileRecord в files.bin-формат.
+void RagSystem::write_file_record(std::ostream& out, const FileRecord& rec) {
+    const uint32_t path_len = (uint32_t)rec.path.size();
+    const uint32_t rec_size = 4 + path_len + 8 + 8 + 4;
+
+    out.write(reinterpret_cast<const char*>(&kFileRecordMagic), 4);
+    out.write(reinterpret_cast<const char*>(&rec_size), 4);
+    out.write(reinterpret_cast<const char*>(&path_len), 4);
+    out.write(rec.path.data(), path_len);
+    out.write(reinterpret_cast<const char*>(&rec.mtime), 8);
+    out.write(reinterpret_cast<const char*>(&rec.size), 8);
+    out.write(reinterpret_cast<const char*>(&rec.document_id), 4);
+}
+
+// atomic_replace: атомарно перезаписывает tmp -> target.
+// POSIX: rename атомарен. Windows: цель может существовать — пробуем remove+rename.
+static bool atomic_replace(const std::filesystem::path& tmp,
+                           const std::filesystem::path& target) {
+    std::error_code ec;
+    std::filesystem::rename(tmp, target, ec);
+    if (!ec) return true;
+
+    // Windows-путь: цель существует — удаляем и пробуем снова.
+    ec.clear();
+    std::filesystem::remove(target, ec);
+    ec.clear();
+    std::filesystem::rename(tmp, target, ec);
+    return !ec;
+}
+
+// compact_index: перезаписать chunks.bin и files.bin только актуальными данными.
+// Возвращает true, если сжатие выполнено. Потокобезопасно (под mutex_).
+bool RagSystem::compact_index() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return compact_index_locked();
+}
+
+bool RagSystem::compact_index_locked() {
+    if (!cfg_.enabled) return false;
+
+    std::error_code ec;
+    std::filesystem::create_directories(cfg_.index.dir, ec);
+    if (ec) {
+        spdlog::warn("[Rag] compaction: cannot create {}: {}",
+                     cfg_.index.dir, ec.message());
+        return false;
+    }
+
+    const std::filesystem::path dir = cfg_.index.dir;
+
+    // ---- chunks.bin ----
+    {
+        const auto target = dir / "chunks.bin";
+        const auto tmp    = dir / "chunks.bin.tmp";
+
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                spdlog::warn("[Rag] compaction: cannot write {}", tmp.string());
+                return false;
+            }
+            for (const auto& ch : chunks_) write_chunk_record(out, ch);
+            out.flush();
+            if (!out) {
+                out.close();
+                std::filesystem::remove(tmp, ec);
+                return false;
+            }
+        }
+
+        if (!atomic_replace(tmp, target)) {
+            spdlog::warn("[Rag] compaction: replace chunks.bin failed");
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+
+    // ---- files.bin ----
+    {
+        const auto target = dir / "files.bin";
+        const auto tmp    = dir / "files.bin.tmp";
+
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                spdlog::warn("[Rag] compaction: cannot write {}", tmp.string());
+                return false;
+            }
+            for (const auto& kv : file_records_) write_file_record(out, kv.second);
+            out.flush();
+            if (!out) {
+                out.close();
+                std::filesystem::remove(tmp, ec);
+                return false;
+            }
+        }
+
+        if (!atomic_replace(tmp, target)) {
+            spdlog::warn("[Rag] compaction: replace files.bin failed");
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+
+    saved_chunk_count_  = chunks_.size();
+    loaded_record_count_ = chunks_.size();
+
+    spdlog::info("[Rag] compacted index: {} live chunks, {} tracked files",
+                 chunks_.size(), file_records_.size());
+    return true;
+}
+
 void RagSystem::load_index() {
     if (!cfg_.enabled) {
         chunks_.clear();
@@ -974,6 +1116,7 @@ void RagSystem::load_index() {
     keyword_docs_.clear();
     next_doc_id_ = 1;
     saved_chunk_count_ = 0;
+    size_t records_read = 0;
 
     std::vector<char> buf;
 
@@ -988,6 +1131,8 @@ void RagSystem::load_index() {
         buf.resize(rec_size);
         in.read(buf.data(), (std::streamsize)rec_size);
         if (in.gcount() != (std::streamsize)rec_size) break;  // обрезанная запись
+
+        ++records_read;
 
         // Разбор payload.
         size_t p = 0;
@@ -1026,6 +1171,7 @@ void RagSystem::load_index() {
     }
 
     saved_chunk_count_ = chunks_.size();
+    loaded_record_count_ = records_read;
 
     // Восстанавливаем мета-карту файлов (для инкрементальной индексации).
     // Старая запись для пути перезаписывается новой — при загрузке берём последнюю.
@@ -1101,6 +1247,16 @@ void RagSystem::load_index() {
     }
 
     spdlog::info("[Rag] loaded {} chunks from {}", chunks_.size(), path.string());
+
+    // Автокомпактификация: если физ. записей много относительно живых чанков
+    // (из-за устаревших версий от инкрементной индексации) — схлопываем журнал.
+    if (cfg_.enabled &&
+        loaded_record_count_ >= kCompactMinRecords &&
+        (double)loaded_record_count_ > (double)chunks_.size() * kCompactThreshold) {
+        spdlog::info("[Rag] compaction: {} physical records -> {} live chunks",
+                     loaded_record_count_, chunks_.size());
+        compact_index_locked();
+    }
 }
 
 void RagSystem::build_keyword_index() {
