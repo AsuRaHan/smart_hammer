@@ -229,6 +229,35 @@ std::optional<ChatData> ChatStore::Get(const std::string& id) const
     return it->second;
 }
 
+// ─── Cursor-based pagination ─────────────────────────────────────────────────
+// ts хранится как фикс-ширинная ISO8601 строка с UTC → сравнение «как строка»
+// эквивалентно хронологическому. append-only → порядок не ломается.
+
+std::size_t ChatStore::GetChatMessagesCount(const std::string& id) const
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(id);
+    return (it == m_chats.end()) ? 0u : it->second.messages.size();
+}
+
+std::vector<const StoredMessage*> ChatStore::GetPaginatedMessages(
+        const std::string& id, const std::string& before, std::size_t limit) const
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(id);
+    if (it == m_chats.end()) return {};
+
+    const auto& messages = it->second.messages;
+    std::vector<const StoredMessage*> out;
+    out.reserve(limit);
+    for (const auto& m : messages) {
+        if (out.size() >= limit) break;
+        if (!before.empty() && m.ts <= before) continue;  // пропускаем ≤ курсора
+        out.push_back(&m);
+    }
+    return out;
+}
+
 std::vector<ChatSummary> ChatStore::List() const
 {
     std::lock_guard lk(m_mtx);

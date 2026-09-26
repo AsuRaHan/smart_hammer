@@ -8,6 +8,8 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <cstddef>
+#include <cstdlib>
 #include <system_error>
 
 namespace SHam::Systems {
@@ -256,6 +258,55 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
                     "application/json");
     });
+
+    // --- GET /api/chats/:id/messages?before=&limit= ---
+    // Cursor-based pagination для бесконечной прокрутки истории (загрузка старых
+    // сообщений «наверх», не тащим всё в браузер сразу).
+    // before — ISO-8601 timestamp (курсор «до»); limit — сколько порции.
+    m_server->Get(R"(/api/chats/([^/]+)/messages)",
+        [this](const httplib::Request& req, httplib::Response& res)
+    {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; return; }
+
+        std::string id = req.matches[1];
+        auto chat = store->Get(id);
+        if (!chat) {
+            res.status = 404;
+            res.set_content("{\"error\":\"not_found\"}", "application/json");
+            return;
+        }
+
+        std::string before;
+        std::size_t limit = 50;
+        for (const auto& kv : req.params) {
+            if (kv.first == "before")       before = kv.second;
+            else if (kv.first == "limit") {
+                limit = static_cast<std::size_t>(std::strtoull(kv.second.data(), nullptr, 10));
+            }
+        }
+        if (limit == 0) limit = 50;
+        if (limit > 500) limit = 500;
+
+        auto msgs = store->GetPaginatedMessages(id, before, limit);
+        std::size_t total = store->GetChatMessagesCount(id);
+        std::size_t loaded = msgs.size();
+        nlohmann::json msgArr = nlohmann::json::array();
+        for (const auto* m : msgs)
+            msgArr.push_back(MessageToJson(*m, "/uploads/"));
+
+        nlohmann::json out = {
+            {"id", chat->id}, {"title", chat->title},
+            {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
+            {"total", total}, {"limit", limit},
+            {"loaded", loaded},
+            {"has_more", loaded < limit},
+            {"before", before},
+            {"messages", msgArr}
+        };
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                     "application/json");
+     });
 
     // --- DELETE /api/chats/:id ---
     m_server->Delete(R"(/api/chats/([^/]+))",

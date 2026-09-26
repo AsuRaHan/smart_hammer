@@ -81,6 +81,15 @@ public:
     std::optional<ChatData>  Get(const std::string& id) const;
     std::vector<ChatSummary> List() const;
 
+    // Cursor-based pagination (для бесконечной прокрутки истории чата).
+    // `before` — ISO-8601 timestamp; возвращает `limit` сообщений СТАРШЕ него
+    // (т.е. более ранних, «наверх»). Возвращает константные указатели в
+    // хранимый вектор — вызывающий должен лишь читать.
+    std::size_t GetChatMessagesCount(const std::string& id) const;
+    std::vector<const StoredMessage*> GetPaginatedMessages(const std::string& id,
+                                                           const std::string& before,
+                                                           std::size_t limit) const;
+
     bool AppendMessage(const std::string& chatId,
                        const std::string& role,
                        const std::string& content,
