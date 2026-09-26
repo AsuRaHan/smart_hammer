@@ -342,6 +342,7 @@ namespace {
 // а chunks_ нужно переиндексировать, чтобы индексы совпадали).
 void RagSystem::remove_document_locked(std::uint32_t doc_id) {
     // 1) Удаляем чанки и собираем оставшиеся, чтобы не трогать их позиции.
+    spdlog::debug("[Rag] remove_document_locked: removing doc_id={} (have {} chunks)", doc_id, chunks_.size());
     std::vector<IndexedChunk> kept;
     kept.reserve(chunks_.size());
     for (auto& ch : chunks_) {
@@ -378,6 +379,9 @@ bool RagSystem::file_changed(const std::filesystem::path& full,
 // rebuild_hnsw_locked: полная пересборка HNSW из актуального chunks_.
 // Дорого, но срабатывает только когда что-то реально поменялось.
 void RagSystem::rebuild_hnsw_locked() {
+    spdlog::info("[Rag] rebuild_hnsw: {} chunks dim={} (was {} elements)",
+                 chunks_.size(), chunks_.empty() ? 0 : chunks_[0].embedding.size(),
+                 hnsw_index_ ? hnsw_index_->getCurrentElementCount() : 0);
     reset_hnsw();
     if (chunks_.empty()) return;
 
@@ -495,12 +499,14 @@ std::vector<std::string> RagSystem::chunk(const std::string& content,
 RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
                                               const std::string& content) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    spdlog::info("[Rag] add_document: parsing {} ({} bytes)", filename, content.size());
 
     if (chunks_.empty()) next_doc_id_ = 1; // fresh index
 
     DocumentId doc_id = next_doc_id_++;
 
     std::vector<std::string> blocks = parse_syntax(filename, content);
+    spdlog::debug("[Rag] add_document: parse_syntax({}) -> {} blocks", filename, blocks.size());
     if (blocks.empty()) {
         spdlog::warn("[Rag] parse produced no blocks for {}", filename);
         return 0;
@@ -534,6 +540,7 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
         }
 
         std::vector<float> emb = l2_normalize(embed(text));
+        spdlog::debug("[Rag] add_document: chunk {}/{} emb_dim={} text_len={}", ci + 1, parts.size(), emb.size(), text.size());
 
         IndexedChunk chunk_obj;
         chunk_obj.document_id = doc_id;
@@ -544,23 +551,28 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
         chunk_obj.line_end = line_end;
         chunk_obj.embedding = std::move(emb);
 
+        // Label = 0-based index in chunks_ (matches load_index / rebuild_hnsw_locked).
+        // Запоминаем ДО push_back, чтобы он совпал с индексом только что добавленного чанка.
+        const size_t label = chunks_.size();
         chunks_.push_back(std::move(chunk_obj));
 
         // HNSW vector index (ANN). Label = global chunk index.
         try {
-            if (!hnsw_index_ || hnsw_dim_ != emb.size()) {
-                init_hnsw(emb.size());
+            const auto& stored_emb = chunks_[label].embedding;
+
+            if (!hnsw_index_ || hnsw_dim_ != stored_emb.size()) {
+                init_hnsw(stored_emb.size());
             }
-            if (hnsw_index_) {
+            if (hnsw_index_ && !stored_emb.empty()) {
                 if (hnsw_index_->getCurrentElementCount() >= hnsw_index_->getMaxElements()) {
                     hnsw_max_elements_ = std::max<size_t>(hnsw_max_elements_ * 2,
                                                           hnsw_index_->getCurrentElementCount() + 256);
                     hnsw_index_->resizeIndex(hnsw_max_elements_);
                 }
-                (void)hnsw_index_->addPoint(emb.data(), (hnswlib::labeltype)chunks_.size());
+                (void)hnsw_index_->addPoint(stored_emb.data(), (hnswlib::labeltype)label);
             }
         } catch (const std::exception& ex) {
-            spdlog::warn("[Rag] HNSW addPoint failed: {}", ex.what());
+            spdlog::warn("[Rag] HNSW addPoint failed for {}: {}", filename, ex.what());
         }
 
         // Keyword index.
@@ -572,7 +584,9 @@ RagSystem::DocumentId RagSystem::add_document(const std::string& filename,
         }
     }
 
-    spdlog::info("[Rag] added doc id={} chunks={} for {}",
+    spdlog::info("[Rag] added doc id={} chunks={} for {} (total chunks={})",
+                 doc_id, parts.size(), filename, chunks_.size());
+    spdlog::info("[Rag] save_index (add_document): doc={} chunks={} -> {}",
                  doc_id, parts.size(), filename);
     save_index();
     return doc_id;
@@ -676,6 +690,7 @@ RagSystem::CorpusStats RagSystem::index_directory(const std::string& root_path) 
 
         DocumentId id = add_document(rel, content);
         if (id != 0) {
+            spdlog::debug("[Rag] indexed {} -> doc_id={} (file_count={} chunks={})", rel, id, stats.file_count, chunks_.size());
             ++stats.file_count;
             stats.byte_count += content.size();
 
@@ -733,7 +748,8 @@ RagSystem::CorpusStats RagSystem::index_project() {
     };
     cfg_.index.sources.exclude_globs = excludes;
     auto stats = index_directory(m_working_dir.ToUtf8());
-    spdlog::warn("[Rag] index_directory finish {}", m_working_dir.ToUtf8());
+    spdlog::info("[Rag] index_project: {} files indexed, {} chunks, {} bytes",
+                 stats.file_count, stats.chunk_count, stats.byte_count);
     save_index();
     spdlog::warn("[Rag] save_index finish {}", m_working_dir.ToUtf8());
     return stats;
@@ -855,6 +871,8 @@ RagSystem::search(const std::string& query, int top_k, bool with_meta) const {
 
 void RagSystem::init_hnsw(size_t dim) {
     if (dim == 0) return;
+    spdlog::debug("[Rag] init_hnsw: dim={} max_elements={} M={} ef_construction={}",
+                  dim, hnsw_max_elements_, cfg_.index.hnsw.M, cfg_.index.hnsw.ef_construction);
 
     // Если размерность изменилась — старый индекс несовместим.
     if (hnsw_index_ && hnsw_dim_ != dim) {
@@ -892,12 +910,15 @@ void RagSystem::save_index() {
         return;
     }
 
-    const std::filesystem::path path =
+    const std::filesystem::path chunks_path =
         std::filesystem::path(cfg_.index.dir) / "chunks.bin";
 
-    std::ofstream out(path, std::ios::binary | std::ios::app);
+    spdlog::info("[Rag] save_index: appending {} new chunk(s) to {} (saved={} -> {})",
+                 chunks_.size() - saved_chunk_count_, chunks_path.string(), saved_chunk_count_, chunks_.size());
+
+    std::ofstream out(chunks_path, std::ios::binary | std::ios::app);
     if (!out) {
-        spdlog::warn("[Rag] cannot open {} for append", path.string());
+        spdlog::warn("[Rag] cannot open {} for append", chunks_path.string());
         return;
     }
 
@@ -940,7 +961,7 @@ void RagSystem::save_index() {
                   (std::streamsize)em_len * 4);
 
         if (!out) {
-            spdlog::warn("[Rag] write failed at chunk {} ({})", i, path.string());
+            spdlog::warn("[Rag] write failed at chunk {} ({})", i, chunks_path.string());
             // Откатываем счётчик — этот чанк не считается сохранённым.
             saved_chunk_count_ = i;
             return;
@@ -950,7 +971,7 @@ void RagSystem::save_index() {
     out.flush();
     saved_chunk_count_ = total;
     spdlog::info("[Rag] appended {} chunks (total {}) to {}",
-                 total - start, total, path.string());
+                 total - start, total, chunks_path.string());
 }
 
 // write_chunk_record: сериализует один IndexedChunk в chunks.bin-формат.
