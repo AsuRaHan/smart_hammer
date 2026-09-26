@@ -1099,7 +1099,9 @@ void RagSystem::load_index() {
     if (!cfg_.enabled) {
         chunks_.clear();
         keyword_docs_.clear();
+        next_doc_id_ = 1;
         saved_chunk_count_ = 0;
+        spdlog::info("[Rag] load_index: disabled — clearing state");
         return;
     }
 
@@ -1108,7 +1110,7 @@ void RagSystem::load_index() {
 
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        spdlog::debug("[Rag] no persisted index at {}", path.string());
+        spdlog::info("[Rag] load_index: no persisted chunks.bin at {} — starting fresh", path.string());
         return;
     }
 
@@ -1116,6 +1118,7 @@ void RagSystem::load_index() {
     keyword_docs_.clear();
     next_doc_id_ = 1;
     saved_chunk_count_ = 0;
+    spdlog::info("[Rag] load_index: clearing state before read of {}", path.string());
     size_t records_read = 0;
 
     std::vector<char> buf;
@@ -1123,14 +1126,19 @@ void RagSystem::load_index() {
     while (true) {
         uint32_t magic = 0, rec_size = 0;
         in.read(reinterpret_cast<char*>(&magic), 4);
-        if (!in || magic != kChunkRecordMagic) break;
+        if (!in) { spdlog::warn("[Rag] load_index: chunks.bin read error at {} bytes", records_read*8); break; }
+        if (magic != kChunkRecordMagic) {
+            spdlog::warn("[Rag] load_index: BAD magic 0x{:08x} at record #{}", (unsigned)magic, records_read);
+            break;
+        }
         in.read(reinterpret_cast<char*>(&rec_size), 4);
         if (!in) break;
-        if (rec_size > 256u * 1024u * 1024u) break;  // sanity
+        if (rec_size > 256u * 1024u * 1024u) { spdlog::warn("[Rag] load_index: record #{} size {} too big", records_read, rec_size); break; }
+        spdlog::debug("[Rag] load_index: record #{} size {} bytes", records_read, rec_size);
 
         buf.resize(rec_size);
         in.read(buf.data(), (std::streamsize)rec_size);
-        if (in.gcount() != (std::streamsize)rec_size) break;  // обрезанная запись
+        if (in.gcount() != (std::streamsize)rec_size) { spdlog::warn("[Rag] load_index: record #{} truncated, read {} of {}", records_read, in.gcount(), rec_size); break; }
 
         ++records_read;
 
@@ -1141,30 +1149,32 @@ void RagSystem::load_index() {
         auto read_i32 = [&]() { int32_t  v = 0; std::memcpy(&v, buf.data() + p, 4); p += 4; return v; };
 
         IndexedChunk ch;
-        if (!need(4 + 4 + 4 + 4)) break;
+        if (!need(4 + 4 + 4 + 4)) { spdlog::warn("[Rag] load_index: record #{} header truncated", records_read); break; }
         ch.document_id = read_u32();
         ch.chunk_index = (size_t)read_u32();
         ch.line_start  = read_i32();
         ch.line_end    = read_i32();
 
-        if (!need(4)) break;
+        if (!need(4)) { spdlog::warn("[Rag] load_index: record #{} fn_len missing", records_read); break; }
         uint32_t fn_len = read_u32();
-        if (!need(fn_len)) break;
+        if (!need(fn_len)) { spdlog::warn("[Rag] load_index: record #{} fn_len {} exceeds buffer", records_read, fn_len); break; }
         ch.filename.assign(buf.data() + p, fn_len);
         p += fn_len;
 
-        if (!need(4)) break;
+        if (!need(4)) { spdlog::warn("[Rag] load_index: record #{} tx_len missing", records_read); break; }
         uint32_t tx_len = read_u32();
-        if (!need(tx_len)) break;
+        if (!need(tx_len)) { spdlog::warn("[Rag] load_index: record #{} tx_len {} exceeds buffer", records_read, tx_len); break; }
         ch.text.assign(buf.data() + p, tx_len);
         p += tx_len;
 
-        if (!need(4)) break;
+        if (!need(4)) { spdlog::warn("[Rag] load_index: record #{} em_len missing", records_read); break; }
         uint32_t em_len = read_u32();
-        if (!need((size_t)em_len * 4)) break;
+        if (!need((size_t)em_len * 4)) { spdlog::warn("[Rag] load_index: record #{} embedding {} floats exceeds buffer", records_read, em_len); break; }
         ch.embedding.resize(em_len);
         if (em_len) std::memcpy(ch.embedding.data(), buf.data() + p, (size_t)em_len * 4);
         p += (size_t)em_len * 4;
+
+        spdlog::debug("[Rag] load_index: record #{} doc_id={} chunk={} text={} emb={}", records_read, ch.document_id, ch.chunk_index, ch.text.size(), em_len);
 
         if (ch.document_id >= next_doc_id_) next_doc_id_ = ch.document_id + 1;
         chunks_.push_back(std::move(ch));
@@ -1181,18 +1191,20 @@ void RagSystem::load_index() {
             std::filesystem::path(cfg_.index.dir) / "files.bin";
         std::ifstream fin(fpath, std::ios::binary);
         if (fin) {
+            spdlog::info("[Rag] load_index: reading file metadata from {}", fpath.string());
             std::vector<char> buf;
+            size_t files_read = 0;
             while (true) {
                 uint32_t magic = 0, rec_size = 0;
                 fin.read(reinterpret_cast<char*>(&magic), 4);
                 if (!fin || magic != kFileRecordMagic) break;
                 fin.read(reinterpret_cast<char*>(&rec_size), 4);
                 if (!fin) break;
-                if (rec_size > 16u * 1024u * 1024u) break;  // sanity
+                if (rec_size > 16u * 1024u * 1024u) { spdlog::warn("[Rag] load_index: files.bin record #{} size {} too big", files_read, rec_size); break; }
 
                 buf.resize(rec_size);
                 fin.read(buf.data(), (std::streamsize)rec_size);
-                if (fin.gcount() != (std::streamsize)rec_size) break;  // обрезанная запись
+                if (fin.gcount() != (std::streamsize)rec_size) { spdlog::warn("[Rag] load_index: files.bin record #{} truncated", files_read); break; }
 
                 size_t p = 0;
                 auto read_u32 = [&]() { uint32_t v = 0; std::memcpy(&v, buf.data() + p, 4); p += 4; return v; };
@@ -1208,12 +1220,18 @@ void RagSystem::load_index() {
                 rec.size  = read_u64();
                 rec.document_id = read_u32();
 
+                spdlog::debug("[Rag] load_index: file rec #{} path={} doc_id={} size={}", files_read, rec.path, rec.document_id, rec.size);
                 file_records_[rec.path] = std::move(rec);
+                ++files_read;
             }
+            spdlog::info("[Rag] load_index: read {} file records", file_records_.size());
+        } else {
+            spdlog::debug("[Rag] load_index: files.bin not found");
         }
     }
 
     // Пересборка keyword-индекса.
+    spdlog::info("[Rag] load_index: rebuilding keyword index for {} chunks", chunks_.size());
     for (const auto& ch : chunks_) {
         for (auto& t : tokenize(ch.text)) {
             if (t.size() < 2) continue;
@@ -1221,16 +1239,21 @@ void RagSystem::load_index() {
             keyword_docs_[t].push_back(ch.document_id);
         }
     }
+    spdlog::info("[Rag] load_index: keyword index built: {} terms", keyword_docs_.size());
 
     // Пересборка HNSW из сохранённых эмбеддингов.
     const size_t dim = chunks_.empty() ? 0 : chunks_[0].embedding.size();
+    spdlog::info("[Rag] load_index: dim={} chunks={} saved={}", dim, chunks_.size(), saved_chunk_count_);
     if (dim > 0) {
+        spdlog::info("[Rag] load_index: rebuilding HNSW with dim={}", dim);
         init_hnsw(dim);
         if (hnsw_index_) {
+            spdlog::info("[Rag] load_index: HNSW capacity={} adding {} points", hnsw_index_->getMaxElements(), chunks_.size());
             for (size_t i = 0; i < chunks_.size(); ++i) {
                 const auto& e = chunks_[i].embedding;
-                if (e.size() != dim) continue;
+                if (e.size() != dim) { spdlog::warn("[Rag] load_index: chunk {} emb dim {} != {} — skipped", i, e.size(), dim); continue; }
                 if (hnsw_index_->getCurrentElementCount() >= hnsw_index_->getMaxElements()) {
+                    spdlog::warn("[Rag] load_index: HNSW full at point {} ({} of {})", i, hnsw_index_->getCurrentElementCount(), hnsw_index_->getMaxElements());
                     hnsw_max_elements_ = std::max<size_t>(
                         hnsw_max_elements_ * 2,
                         hnsw_index_->getCurrentElementCount() + 256);
@@ -1238,23 +1261,27 @@ void RagSystem::load_index() {
                 }
                 try {
                     (void)hnsw_index_->addPoint(e.data(), (hnswlib::labeltype)i);
+                    spdlog::debug("[Rag] load_index: added point {} (HNSW now {} elements)", i, hnsw_index_->getCurrentElementCount());
                 } catch (const std::exception& ex) {
-                    spdlog::warn("[Rag] HNSW rebuild addPoint failed: {}", ex.what());
+                    spdlog::warn("[Rag] load_index: HNSW addPoint failed at point {}: {}", i, ex.what());
                 }
             }
             hnsw_index_->setEf(cfg_.index.hnsw.ef_search);
+            spdlog::info("[Rag] load_index: HNSW built with {} elements", hnsw_index_->getCurrentElementCount());
         }
     }
 
-    spdlog::info("[Rag] loaded {} chunks from {}", chunks_.size(), path.string());
+    spdlog::info("[Rag] loaded {} chunks from {} (saved={} physical={})",
+                 chunks_.size(), path.string(), saved_chunk_count_, loaded_record_count_);
 
     // Автокомпактификация: если физ. записей много относительно живых чанков
     // (из-за устаревших версий от инкрементной индексации) — схлопываем журнал.
     if (cfg_.enabled &&
         loaded_record_count_ >= kCompactMinRecords &&
         (double)loaded_record_count_ > (double)chunks_.size() * kCompactThreshold) {
-        spdlog::info("[Rag] compaction: {} physical records -> {} live chunks",
-                     loaded_record_count_, chunks_.size());
+        spdlog::info("[Rag] compaction triggered: {} physical -> {} live (ratio {:.2f})",
+                     loaded_record_count_, chunks_.size(),
+                     (double)loaded_record_count_ / (double)chunks_.size());
         compact_index_locked();
     }
 }
