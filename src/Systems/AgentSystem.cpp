@@ -294,7 +294,40 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     std::vector<StoredMessage> history;
     if (auto c = m_store->Get(ev.chatId)) history = c->messages;
 
-    // Весь цикл модели (включая tool calls) — в LlmClient.
+    // Диагностика роста контекста между ходами (один лог на новый ход пользователя):
+    // показывает, как разрастается история — главный индикатор переполнения окна модели.
+    // Плюс токены промпта относительно n_ctx (Usage widget, аналог KV-cache occupancy в llama.cpp).
+    {
+        std::size_t histBytes = 0;
+        for (const auto& m : history) {
+            histBytes += static_cast<std::size_t>(m.content.size()) + m.reasoning.size();
+        }
+        spdlog::info("[AgentSystem] diag newTurn chatId={} textLen={} messagesBeforeChat={} approxHistBytes={}",
+                     ev.chatId, ev.text.size(), history.size(), histBytes);
+
+        ContextUsage usage;
+        if (m_llmClient) {
+            usage = m_llmClient->GetUsage(ev, history);
+            std::string status = usage.ok
+                ? "ok"
+                : "nctx=0";
+            spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
+                         ev.chatId, usage.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
+
+            // UI-метрика: отправляем в EventBus, WebSocketServer прогонит клиентам,
+            // фронт рисует полоску заполнения окна. Один раз на новый ход.
+            if (m_events) {
+                Events::ChatUsage u;
+                u.clientId  = ev.clientId;
+                u.chatId    = ev.chatId;
+                u.n_ctx     = usage.n_ctx;
+                u.used      = usage.used;
+                u.pct       = usage.pct;
+                u.ok        = usage.ok;
+                m_events->Emit(std::move(u));
+            }
+        }
+    }
     LlmClient::ThinkResult result;
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);

@@ -326,6 +326,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
     50%     { opacity: .3; }
 }
 
+/* USAGE — метрика заполнения окна модели (ContextMeter / Usage widget). */
+.usage {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel-2);
+    font-size: 11px;
+    color: var(--muted);
+    min-width: 120px;
+}
+.usage__icon { color: var(--muted-2); flex-shrink: 0; }
+.usage__bar-wrap {
+    width: 42px; height: 4px; border-radius: 2px;
+    background: var(--panel); overflow: hidden; flex-shrink: 0;
+}
+.usage__bar {
+    height: 100%; width: 0; border-radius: 2px;
+    background: var(--accent);
+    transition: width .3s ease;
+}
+.usage__bar.warn { background: var(--warn); }
+.usage__bar.danger { background: var(--err); }
+.usage__text { white-space: nowrap; }
+.usage.inactive { opacity: .45; }
+
 /* MESSAGES */
 .messages {
     flex: 1;

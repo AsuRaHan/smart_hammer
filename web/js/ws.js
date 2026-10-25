@@ -10,6 +10,7 @@ import {
     addToolCall, completeToolCall, finalizeAssistantTurn,
     abortAssistantTurn,
 } from './messages.js';
+import { renderUsage } from './messages.js';
 import { updateSendState } from './composer.js';
 
 export function connectWS() {
@@ -78,6 +79,10 @@ function handleServerMessage(raw) {
                 result: payload?.result,
                 isError: payload?.isError ?? false,
             });
+            break;
+
+        case 'usage':
+            renderUsage(payload?.n_ctx, payload?.used, payload?.pct, payload?.ok ?? false);
             break;
 
         case 'assistant':

@@ -85,6 +85,7 @@ private:
     Core::EventBus::Token m_listToken        = 0;  // ChatListChanged
     Core::EventBus::Token m_toolCallToken    = 0;  // ChatToolCall
     Core::EventBus::Token m_toolResultToken  = 0;  // ChatToolResult
+    Core::EventBus::Token m_usageToken       = 0;  // ChatUsage
 
     std::unique_ptr<httplib::Server, WebSocketServerDeleter> m_server;
     std::jthread                                             m_thread;

@@ -1,5 +1,5 @@
 // messages.js — рендер сообщений и «живого» хода ассистента.
-import { state, messagesEl, btnScrollBottom } from './store.js';
+import { state, messagesEl, btnScrollBottom, usageEl, usageBarEl, usageTextEl } from './store.js';
 // import { nowTime, pinToBottom, escapeHTML } from './utils.js';
 import { renderMarkdown } from './markdown.js';
 import { bindSmoothDetails, expand, collapse } from './smooth-details.js';
@@ -8,6 +8,29 @@ import {
 } from './utils.js';
 
 // ---------- Публичный API ----------
+
+// Метрика заполнения окна модели (ContextMeter / Usage widget).
+// pct — 0..100 (% от n_ctx). ok=false и n_ctx=0 — метрика недоступна
+// (прокси режет /v1/tokenize или n_ctx не задан): рисуем индикатор недоступен.
+export function renderUsage(n_ctx, used, pct, ok = true) {
+    const el = usageEl;
+    if (!el) return;
+
+    if (!ok || !n_ctx || !used) {
+        el.classList.add('inactive');
+        usageTextEl.textContent = '—';
+        usageBarEl.style.width = '0%';
+        return;
+    }
+
+    el.classList.remove('inactive');
+    const clamped = Math.max(0, Math.min(100, pct));
+    usageBarEl.style.width = clamped + '%';
+    // warn/danger — визуальные подсказки, что близок/превысил лимит.
+    usageBarEl.classList.toggle('warn', clamped >= 75 && clamped < 100);
+    usageBarEl.classList.toggle('danger', clamped >= 100);
+    usageTextEl.textContent = `${clamped}%`;
+}
 
 export function bindAutoScroll() {
     messagesEl.addEventListener('scroll', () => {

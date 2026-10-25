@@ -50,6 +50,16 @@ LlmClient::LlmClient(const LlmConfig& cfg,
       m_mcp(std::move(mcpClients)),
       m_stop(stop)
 {
+    // ContextMeter — счётчик заполнения окна модели (Usage widget).
+    // n_ctx берётся из конфига; если не задан — дефолт 262144 (как в конфиге).
+    // /v1/tokenize на том же base_url, что и чат-запросы.
+    m_contextMeter = ContextMeter(cfg.n_ctx, cfg.model, cfg.base_url, cfg.api_key);
+    if (m_contextMeter.GetNCtx() > 0) {
+        spdlog::info("[LlmClient] context meter ready model='{}' n_ctx={} safety_margin={} recent_tool_results_full={}",
+                     cfg.model, cfg.n_ctx, cfg.safety_margin, cfg.recent_tool_results_full);
+    } else {
+        spdlog::warn("[LlmClient] context meter n_ctx=0 — Usage widget покажет 0% (нужно llm.n_ctx)");
+    }
     for (const auto& t : m_localTools)
         m_specs.push_back({t->getName(), t->getDescription(), t->getParameters()});
 
@@ -106,6 +116,91 @@ bool LlmClient::ParseBaseUrl(const std::string& url, std::string& scheme, std::s
         port = (scheme == "https") ? 443 : 80;
     }
     return !host.empty();
+}
+
+// ---------------------------------------------------------------------------
+// ContextMeter (Usage widget)
+// ---------------------------------------------------------------------------
+
+ContextUsage LlmClient::GetUsage(const Events::ChatMessage&       input,
+                                 const std::vector<StoredMessage>& history) const
+{
+    // Токены полного промпта (system + история + ввод) через /v1/chat/completions,
+    // который точно знает, сколько токенов уходит в модель. UI-виджет рисует полоску.
+    const int used = CountPromptTokens(input, history);
+    ContextUsage u = m_contextMeter.Snapshot();
+    u.used = used;
+    u.ok   = used > 0;
+    return u;
+}
+
+int LlmClient::CountPromptTokens(const Events::ChatMessage&       input,
+                                 const std::vector<StoredMessage>& history) const
+{
+    // llama.cpp НЕ реализовал /v1/tokenize (возвращает 404), поэтому точные токены
+    // считаем через /v1/chat/completions с max_tokens=1, stream=false.
+    // Ответ содержит usage.prompt_tokens — это ровно столько токенов, сколько
+    // модель «увидела» в промпте (system + вся история + текущий ввод).
+    //
+    // Максимально короткое время: max_tokens=1 → модель генерирует ровно 1 токен
+    // и оборачивается length, не тратя время на генерацию ответа.
+
+    std::string scheme, host, pathPrefix;
+    int port = 80;
+    if (!ParseBaseUrl(m_cfg.base_url, scheme, host, port, pathPrefix)) {
+        spdlog::error("[LlmClient] CountPromptTokens: bad base_url '{}' — не распарсен",
+                      m_cfg.base_url);
+        return 0;
+    }
+
+    if (!m_cfg.enabled) return 0;
+
+    httplib::Client cli(scheme + "://" + host + ":" + std::to_string(port));
+    cli.set_connection_timeout(10, 0);
+    cli.set_read_timeout(m_cfg.timeout_sec, 0);
+
+    httplib::Headers headers;
+    headers.emplace("Accept", "application/json");
+    if (!m_cfg.api_key.empty())
+        headers.emplace("Authorization", "Bearer " + m_cfg.api_key);
+
+    nlohmann::json messages = BuildMessages(input, history);
+    nlohmann::json body = {
+        {"model",       m_cfg.model},
+        {"messages",    messages},
+        {"max_tokens",  1},
+        {"stream",      false}
+    };
+    const std::string body_str = body.dump();
+
+    std::string responseBody;
+    auto res = cli.Post(pathPrefix + "/v1/chat/completions", headers, body_str,
+                        "application/json",
+                        [&](const char* data, std::size_t len) -> bool {
+                            responseBody.append(data, len);
+                            return true;
+                        });
+    if (!res || res->status != 200) {
+        spdlog::warn("[LlmClient] CountPromptTokens: HTTP {} ({}B) — {}",
+                     res ? res->status : 0,
+                     res && !res->body.empty() ? res->body.size() : 0,
+                     res && !res->body.empty()
+                         ? Preview(res->body, 300)
+                         : "empty body");
+        return 0;
+    }
+
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        if (j.contains("usage") && j["usage"].contains("prompt_tokens")) {
+            return j["usage"]["prompt_tokens"].get<int>();
+        }
+        spdlog::warn("[LlmClient] CountPromptTokens: usage.prompt_tokens отсутствует в {}",
+                     res->body);
+    } catch (const std::exception& e) {
+        spdlog::warn("[LlmClient] CountPromptTokens: parse error: {}", e.what());
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
