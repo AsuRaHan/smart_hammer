@@ -298,9 +298,20 @@ nlohmann::json LlmClient::BuildMessages(const Events::ChatMessage&       input,
     const std::size_t maxTokens    = static_cast<std::size_t>(m_cfg.max_tokens > 0
                                                               ? m_cfg.max_tokens : 4096);
     const std::size_t safety       = static_cast<std::size_t>(m_cfg.safety_margin);
-    const std::size_t promptBudget = (ctxSize > maxTokens + safety)
-                                   ? (ctxSize - maxTokens - safety)
-                                   : 1024;
+    const std::size_t promptBudget = (maxTokens >= ctxSize)
+                                    ? (ctxSize > safety ? ctxSize - safety : 1)
+                                    : (ctxSize > maxTokens + safety
+                                       ? (ctxSize - maxTokens - safety)
+                                       : 1);
+
+    // Предупреждение, если max_tokens >= n_ctx (модель не вынесёт столько токенов
+    // ответа) — классическая причина потери истории.
+    if (maxTokens >= ctxSize) {
+        spdlog::warn("[LlmClient] llm.max_tokens ({} <= {}) >= n_ctx ({}). Модель не "
+                     "вынесёт столько токенов ответа → бюджет истории = n_ctx - safety. "
+                     "Рекомендую понизить max_tokens.",
+                     maxTokens, maxTokens, ctxSize);
+    }
 
     // Считаем, сколько уже занято system + tools-схемами.
     std::size_t systemAndTools = 0;
