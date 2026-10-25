@@ -4,6 +4,7 @@
 #include "Systems/HttpServer.h"
 #include "Systems/WebSocketServer.h"
 #include "Systems/AgentSystem.h"
+#include "Systems/MemorySystem.h"
 #include "Rag/RagSystem.h"
 #include "Core/Log.h"
 
@@ -175,6 +176,43 @@ bool Application::Init()
     }
 
     m_systems->Add<SHam::Systems::AgentSystem>();
+
+    // Память: конфиг из config.json (memory.enabled / memory.dir / memory.embedder...).
+    // Регистрируем до AgentSystem — агенту нужен доступ к MemorySystem для тула memory.
+    {
+        const bool memoryEnabled = m_config->Get<bool>("memory.enabled", false);
+        if (!memoryEnabled) {
+            spdlog::info("[Core] memory.enabled=false — MemorySystem не регистрируется.");
+        }
+        SHam::LongTermMemory::Config memCfg;
+        memCfg.enabled            = memoryEnabled;
+        memCfg.dir                = m_config->Get<std::string>("memory.dir", memCfg.dir);
+        memCfg.default_category   = m_config->Get<std::string>("memory.default_category",
+                                                                memCfg.default_category);
+        memCfg.max_memory_bytes   = m_config->Get<std::size_t>("memory.max_memory_bytes",
+                                                                memCfg.max_memory_bytes);
+        memCfg.compact_min_records = m_config->Get<std::size_t>("memory.compact_min_records",
+                                                                 memCfg.compact_min_records);
+        memCfg.compact_ratio      = m_config->Get<double>("memory.compact_ratio",
+                                                           memCfg.compact_ratio);
+        memCfg.embedder.base_url  = m_config->Get<std::string>("memory.embedder.base_url",
+                                                                memCfg.embedder.base_url);
+        memCfg.embedder.api_key   = m_config->Get<std::string>("memory.embedder.api_key",
+                                                                memCfg.embedder.api_key);
+        memCfg.embedder.model     = m_config->Get<std::string>("memory.embedder.model",
+                                                                memCfg.embedder.model);
+        memCfg.embedder.timeout_sec = m_config->Get<int>("memory.embedder.timeout_sec",
+                                                           memCfg.embedder.timeout_sec);
+        auto& hnsw = memCfg.hnsw;
+        hnsw.M              = m_config->Get<int>("memory.hnsw.M", hnsw.M);
+        hnsw.ef_construction = m_config->Get<int>("memory.hnsw.ef_construction", hnsw.ef_construction);
+        hnsw.ef_search     = m_config->Get<int>("memory.hnsw.ef_search", hnsw.ef_search);
+        auto& hybrid = memCfg.hybrid;
+        hybrid.enabled        = m_config->Get<bool>("memory.hybrid.enabled", hybrid.enabled);
+        hybrid.keyword_weight = m_config->Get<double>("memory.hybrid.keyword_weight",
+                                                       hybrid.keyword_weight);
+        m_systems->Add<SHam::Systems::MemorySystem>(memCfg);
+    }
 
     if (!m_systems->InitAll()) {
         spdlog::critical("[Core] Systems init failed");

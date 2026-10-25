@@ -21,6 +21,8 @@
 #include "Tools/BrowseWebTool.h"
 #include "Tools/GrepTool.h"
 #include "Tools/RagTool.h"
+#include "Systems/MemorySystem.h"
+#include "Tools/MemoryTool.h"
 
 namespace SHam::Systems {
 
@@ -64,8 +66,8 @@ static std::string GenerateServerId(const std::string& url) {
         // std::make_shared<WorkingDirectoryTool>(ctx.workingDirectory),
         std::make_shared<GrepTool>(),
         std::make_shared<FileGlobSearchTool>(),
-        // std::make_shared<WebSearchTool>(ctx.config.Get<std::string>("core.web_search_api_key", "")),
-        // std::make_shared<BrowseWebTool>()
+        std::make_shared<WebSearchTool>(ctx.config.Get<std::string>("core.web_search_api_key", "")),
+        std::make_shared<BrowseWebTool>()
     };
 
     // RAG-инструмент — только если RagSystem зарегистрирована (rag.enabled).
@@ -73,6 +75,12 @@ static std::string GenerateServerId(const std::string& url) {
     // vector(initializer_list) на MSVC 14.44 (VS Build Tools 2022).
     if (auto* rag = ctx.systems.Get<SHam::RagSystem>()) {
         m_localTools.push_back(std::make_shared<RagTool>(rag));
+    }
+
+    // Долговременная память — только если MemorySystem зарегистрирована (memory.enabled).
+    // LongTermMemory* передаём напрямую (как WebSearchTool — apiKey). nullptr — тул сам это обрабатывает.
+    if (auto* memory = ctx.systems.Get<SHam::Systems::MemorySystem>()) {
+        m_localTools.push_back(std::make_shared<MemoryTool>(memory->Get()));
     }
     // --- Конфиг LLM (в единый struct) ---
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);

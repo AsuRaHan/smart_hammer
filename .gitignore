@@ -17,6 +17,9 @@ CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 
+# Windows-устройства-резервы, случайно созданные в корне
+nul
+
 # Prj
 config.json
 config.*
