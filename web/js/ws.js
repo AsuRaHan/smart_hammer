@@ -82,7 +82,8 @@ function handleServerMessage(raw) {
             break;
 
         case 'usage':
-            renderUsage(payload?.n_ctx, payload?.used, payload?.pct, payload?.ok ?? false);
+            renderUsage(payload?.n_ctx, payload?.used, payload?.pct,
+                        payload?.tokens_per_sec, payload?.ok ?? false);
             break;
 
         case 'assistant':
