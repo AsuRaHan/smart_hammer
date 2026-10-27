@@ -30,6 +30,7 @@
 #include <memory>
 #include <stop_token>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace SHam::Llm {
@@ -39,6 +40,8 @@ namespace SHam::Llm {
 struct EngineConfig {
     // Тип бэкенда: "openai" | "anthropic" | "generic".
     std::string backend = "openai";
+    // false — режим «эхо» (без сети), как у LlmClient при disabled.
+    bool enabled = true;
 
     Endpoint   endpoint;
     std::string model;
@@ -101,6 +104,21 @@ public:
     TokenCount GetUsage(const Events::ChatMessage&       input,
                         const std::vector<StoredMessage>& history) const;
 
+    // Собрать Request из history + input одним проходом (budget + messages + tools).
+    Request BuildRequest(const Events::ChatMessage&       input,
+                         const std::vector<StoredMessage>& history) const;
+
+    // Короткий превью строки для логов.
+    static std::string Preview(const std::string& s, std::size_t n = 320);
+
+    // Выполнить tool_call'ы одной итерации: построить assistant(tool_calls),
+    // выполнить вызовы через ToolExecutor, сохранить в ChatStore (текущая итерация).
+    bool ExecuteToolCallsForIteration(const Events::ChatMessage&   input,
+                                      const std::vector<ToolCallDelta>& acc,
+                                      const std::string&           iterContent,
+                                      std::vector<StoredToolStep>& collected,
+                                      nlohmann::json&              messages);
+
 private:
     EngineConfig                             m_cfg;
     std::unique_ptr<LlmBackend>              m_backend;
@@ -113,6 +131,10 @@ private:
     ToolResultHandler m_onToolResult = nullptr;
     std::stop_token   m_stop;
     bool              m_abort = false;
+
+    // Детект зацикливания: "name|arguments" -> счётчик за текущий turn.
+    // Сбрасывается РОВНО ОДИН РАЗ в начале Chat() (сразу после BuildRequest).
+    std::unordered_map<std::string, int> m_toolCallRepeats;
 };
 
 } // namespace SHam::Llm

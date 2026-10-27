@@ -31,6 +31,11 @@ struct BudgetMessage {
     std::string reasoning;
     bool        hasToolCalls = false;
     std::size_t toolCallsBytes = 0;
+    // Содержимое tool_calls (для ассистента) и id вызова (для tool).
+    nlohmann::json toolCalls;
+    std::string    toolCallId;
+    // Путь к вложению (для user/system). Вложение → [image: имя] / multimodal.
+    std::string attachments;
 };
 
 struct BudgetParams {
@@ -48,6 +53,8 @@ struct BudgetResult {
     std::size_t estimatedTokens  = 0;   // оценка занятого места
     std::size_t stubbedToolResults = 0; // сколько tool-результатов сжато
     bool        maxTokensExceedsCtx = false;   // max_tokens >= n_ctx (предупреждение)
+    // Маска stub tool-результатов (history.size(), bool) — для сборки в MessageAssembler.
+    std::vector<bool> stubTool;
 };
 
 // Какие tool-результаты сжимать в заглушку.

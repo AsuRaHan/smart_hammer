@@ -38,16 +38,18 @@ using ToolResultEvent = std::function<void(const std::string& callId,
 class ToolExecutor {
 public:
     static constexpr std::size_t kMaxToolResultBytes = 20 * 1024;
+    static constexpr int         kMaxRepeats         = 3;
 
     ToolExecutor(ToolRegistry& registry,
                  ToolCallEvent   onCall,
                  ToolResultEvent onResult);
 
     // Выполнить один вызов. Возвращает текст результата (или ошибку).
-    std::string Execute(const std::string& callId,
-                        const std::string& name,
-                        const std::string& arguments,
-                        ToolStep&         step);
+    std::string Execute(const Events::ChatMessage&   input,
+                        const std::string&          callId,
+                        const std::string&          name,
+                        const std::string&          arguments,
+                        ToolStep&                   step);
 
     // Счётчик повторов одного и того же вызова за turn.
     bool IsLooping(const std::string& name, const std::string& arguments);

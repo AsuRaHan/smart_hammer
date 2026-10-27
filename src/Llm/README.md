@@ -1,8 +1,10 @@
 # src/Llm — новый LLM-слой
 
-Прототипы интерфейсов для декомпозиции `Systems::LlmClient`.
+Реализация оркестратора `LlmEngine` (декомпозиция `Systems::LlmClient`).
 
-**Реализации пока нет** — это заголовки с контрактами и TODO.
+Слой живёт ПАРАЛЛЕЛЬНО старому клиенту: тот же публичный API, поэтому
+`AgentSystem` переключается одной строкой через `llm.engine = "client" | "engine"`.
+
 План работ: [`doc/llm-engine-decomposition.md`](../../doc/llm-engine-decomposition.md).
 
 ```
