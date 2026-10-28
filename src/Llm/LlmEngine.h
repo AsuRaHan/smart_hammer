@@ -26,8 +26,11 @@
 #include "Llm/ToolExecutor.h"
 #include "Llm/ToolRegistry.h"
 #include "Systems/ChatStore.h"
+#include "Systems/McpClient.h"
+#include "Tools/ITool.h"
 
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <stop_token>
 #include <string>
 #include <unordered_map>

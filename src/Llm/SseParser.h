@@ -37,6 +37,19 @@ public:
     // Финальный flush: закрыть SSE-событие [DONE].
     void Finish(const StreamCallback& emit);
 
+    // Готовые tool_call'ы одной итерации (в порядке индекса), для ExecuteToolCallsForIteration.
+    std::vector<ToolCallDelta> ToolCalls() const {
+        std::vector<ToolCallDelta> out;
+        for (const auto& [idx, call] : calls())
+            out.push_back(call);
+        return out;
+    }
+
+    // Доступ к накопленным вызовам по индексу (для внутренней логики).
+    const std::map<int, ToolCallDelta>& calls() const {
+        return m_toolCalls.calls;
+    }
+
 private:
     ToolCallAccumulator m_toolCalls;
     bool m_done = false;

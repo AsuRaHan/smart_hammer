@@ -55,8 +55,12 @@ nlohmann::json BuildBody(const Request& req)
             {"include_usage", true}
         }},
     };
-    if (!req.tools.empty())
-        body["tools"] = req.tools;
+    if (!req.tools.empty()) {
+        nlohmann::json tools = nlohmann::json::array();
+        for (const auto& t : req.tools)
+            tools.push_back({{"name", t.name}, {"description", t.description}, {"parameters", t.parameters}});
+        body["tools"] = tools;
+    }
     return body;
 }
 

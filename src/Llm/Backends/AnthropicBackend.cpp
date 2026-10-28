@@ -31,8 +31,8 @@ nlohmann::json BuildBody(const Request& req)
 {
     nlohmann::json messages = nlohmann::json::array();
 
-    if (!req.system.empty())
-        messages.push_back({{"role", "system"}, {"content", req.system}});
+    if (!req.systemPrompt.empty())
+        messages.push_back({{"role", "system"}, {"content", req.systemPrompt}});
 
     for (const auto& m : req.messages) {
         const std::string& role = m.value("role", std::string("user"));
@@ -70,7 +70,7 @@ nlohmann::json BuildBody(const Request& req)
         {"model",       req.model},
         {"max_tokens",  req.maxTokens},
         {"messages",    messages},
-        {"system",      req.system},
+        {"system",      req.systemPrompt},
         {"temperature", req.temperature},
         {"top_k",       req.topK},
         {"top_p",       req.topP},

@@ -11,9 +11,14 @@
 //             (сейчас — в конструкторе LlmClient).
 // ============================================================================
 
+#include "Events/ChatEvents.h"
 #include "Llm/LlmTypes.h"
+#include "Systems/ChatStore.h"
+#include "Systems/McpClient.h"
+#include "Tools/ITool.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +53,7 @@ public:
 private:
     std::vector<std::shared_ptr<class ITool>> m_localTools;
     std::vector<std::unique_ptr<McpClient>>    m_mcp;
+    std::vector<ToolSpec>                       m_specs;
 };
 
 } // namespace SHam::Llm

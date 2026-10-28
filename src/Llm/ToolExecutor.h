@@ -12,7 +12,11 @@
 //             сбрасывается один раз на turn — значит нужен метод ResetTurn().
 // ============================================================================
 
+#include "Events/ChatEvents.h"
 #include "Llm/LlmTypes.h"
+#include "Systems/ChatStore.h"
+#include "Systems/McpClient.h"
+#include "Tools/ITool.h"
 
 #include <functional>
 #include <string>
