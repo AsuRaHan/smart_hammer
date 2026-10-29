@@ -38,6 +38,12 @@
 
 namespace SHam::Llm {
 
+// Типы из ChatStore живут в namespace SHam::Systems, но LlmEngine использует
+// их как свои собственные (StoredMessage, StoredToolStep, ChatStore).
+using Systems::ChatStore;
+using Systems::StoredMessage;
+using Systems::StoredToolStep;
+
 // Конфигурация нового слоя. Расширяет Systems::LlmConfig полями,
 // которых там нет (backend, endpoint, auth).
 struct EngineConfig {

@@ -21,7 +21,6 @@ std::map<std::string, std::string> HttpTransport::BuildHeaders() const
 static httplib::Headers ToHeaders(const std::map<std::string, std::string>& in)
 {
     httplib::Headers out;
-    out.reserve(in.size());
     for (const auto& kv : in)
         out.emplace(kv.first, kv.second);
     return out;
@@ -29,16 +28,6 @@ static httplib::Headers ToHeaders(const std::map<std::string, std::string>& in)
 
 HttpTransport::HttpTransport(Endpoint endpoint)
     : m_endpoint(std::move(endpoint)) {}
-
-const Endpoint& HttpTransport::GetEndpoint() const { return m_endpoint; }
-{
-    std::map<std::string, std::string> headers;
-    if (!m_endpoint.authHeader.empty())
-        headers[m_endpoint.authHeader] = m_endpoint.authPrefix;
-    for (const auto& kv : m_endpoint.extraHeaders)
-        headers[kv.first] = kv.second;
-    return headers;
-}
 
 HttpResponse HttpTransport::PostJson(const std::string& path,
                                      const nlohmann::json& body) const

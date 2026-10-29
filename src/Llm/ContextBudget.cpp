@@ -102,8 +102,8 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history,
     // Идём с конца, копим токены, пока не упрёмся в бюджет.
     // Всегда берём хотя бы одно последнее сообщение (текущий turn).
     const std::size_t recentFull = params.recentToolResultsFull;
-    auto& stubTool = ComputeStubMask(history, recentFull);
-    const std::size_t accumulated = 0;
+    auto stubTool = ComputeStubMask(history, recentFull);
+    std::size_t accumulated = 0;
     std::size_t startIdx    = history.size();
 
     while (startIdx > 0) {

@@ -14,6 +14,8 @@
 #include "Tools/ITool.h"
 #include "Systems/McpClient.h"
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <exception>

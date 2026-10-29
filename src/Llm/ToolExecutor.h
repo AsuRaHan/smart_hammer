@@ -14,6 +14,7 @@
 
 #include "Events/ChatEvents.h"
 #include "Llm/LlmTypes.h"
+#include "Llm/ToolRegistry.h"
 #include "Systems/ChatStore.h"
 #include "Systems/McpClient.h"
 #include "Tools/ITool.h"
