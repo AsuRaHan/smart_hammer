@@ -50,20 +50,6 @@ struct ChatResponse {
 
 struct ChatListChanged {};
 
-// Заполнение окна модели (ContextMeter / Usage widget).
-// Приходит один раз на новый ход агента — сколько токенов промпта (system +
-// история + ввод) занимает из n_ctx (аналог KV-cache occupancy в llama.cpp).
-// Поле pct — 0..100. ok=false и n_ctx=0 — метрика недоступна (прокси режет
-// /v1/tokenize или n_ctx не задан); pct тогда 0.
-struct ChatUsage {
-    std::string clientId;
-    std::string chatId;
-    int    n_ctx  = 0;   // размер окна модели (нормализовано к токенам)
-    int    used   = 0;   // токенов в промпте (prompt tokens)
-    int    pct    = 0;   // 0..100, (used / n_ctx) * 100
-    bool   ok     = false;  // данные актуальны (успешный расчёт)
-};
-
 // Событие от клиента "Стоп". Приходит по WebSocket (тип stop) — просит прервать
 // текущее выполнение агента. Обработка: AgentSystem ставит atomic-флаг и разбуживает воркер,
 // но НЕ выходит из цикла — агент продолжает ловить новые сообщения после этого.
