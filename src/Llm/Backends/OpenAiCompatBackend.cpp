@@ -50,8 +50,17 @@ nlohmann::json BuildBody(const Request& req)
     };
     if (!req.tools.empty()) {
         nlohmann::json tools = nlohmann::json::array();
-        for (const auto& t : req.tools)
-            tools.push_back({{"name", t.name}, {"description", t.description}, {"parameters", t.parameters}});
+        for (const auto& t : req.tools) {
+            // ИСПРАВЛЕНИЕ: Добавлена обертка "type": "function"
+            tools.push_back({
+                {"type", "function"},
+                {"function", {
+                    {"name", t.name}, 
+                    {"description", t.description}, 
+                    {"parameters", t.parameters}
+                }}
+            });
+        }
         body["tools"] = tools;
     }
     return body;

@@ -92,6 +92,7 @@ struct Endpoint {
     std::string tokenCountPath;                   // пусто → используется chatPath
     std::string authHeader        = "Authorization";
     std::string authPrefix        = "Bearer ";
+    std::string apiKey            = "";
     std::vector<std::pair<std::string, std::string>> extraHeaders;
     int         timeoutSec        = 120;
     int         connectTimeoutSec = 10;

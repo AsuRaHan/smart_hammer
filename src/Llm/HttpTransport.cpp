@@ -9,10 +9,15 @@ namespace SHam::Llm {
 std::map<std::string, std::string> HttpTransport::BuildHeaders() const
 {
     std::map<std::string, std::string> headers;
-    if (!m_endpoint.authHeader.empty())
-        headers[m_endpoint.authHeader] = m_endpoint.authPrefix;
+    
+    // Отправляем заголовок ТОЛЬКО если есть непустой API-ключ!
+    if (!m_endpoint.authHeader.empty() && !m_endpoint.apiKey.empty()) {
+        headers[m_endpoint.authHeader] = m_endpoint.authPrefix + m_endpoint.apiKey;
+    }
+    
     for (const auto& kv : m_endpoint.extraHeaders)
         headers[kv.first] = kv.second;
+        
     return headers;
 }
 

@@ -110,6 +110,7 @@ static std::string GenerateServerId(const std::string& url) {
     std::string baseUrl      = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
     parse_url(baseUrl, m_llmConfig.endpoint); // Парсим URL
     m_llmConfig.apiKey       = ctx.config.Get<std::string>("llm.api_key", "");
+    m_llmConfig.endpoint.apiKey = m_llmConfig.apiKey;
     m_llmConfig.model        = ctx.config.Get<std::string>("llm.model", "llama3");
     m_llmConfig.systemPrompt = ctx.config.Get<std::string>("llm.system_prompt", "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
     m_llmConfig.timeoutSec   = ctx.config.Get<int>("llm.timeout_sec", 120);
