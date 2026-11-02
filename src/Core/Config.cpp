@@ -83,7 +83,7 @@ void Config::ApplyDefaults()
             {"compact_ratio", 2.0},
             {"embedder", {
                 {"mode", "remote"},
-                {"base_url", "http://127.0.0.1:11434/v1"},
+                {"base_url", "http://localhost:8080/v1/embeddings"},
                 {"api_key", ""},
                 {"model", "nomic-embed-text"},
                 {"timeout_sec", 60}
