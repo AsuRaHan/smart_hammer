@@ -12,11 +12,12 @@ std::string AppendArg(const nlohmann::json& argVal) {
 } // namespace
 
 bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit) {
-    std::string buf = buffer;
+    m_buffer += buffer;
     std::size_t pos;
-    while ((pos = buf.find('\n')) != std::string::npos) {
-        std::string line = buf.substr(0, pos);
-        buf = buf.substr(pos + 1);
+    
+    while ((pos = m_buffer.find('\n')) != std::string::npos) {
+        std::string line = m_buffer.substr(0, pos);
+        m_buffer.erase(0, pos + 1);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line.rfind("data:", 0) != 0) continue;
 

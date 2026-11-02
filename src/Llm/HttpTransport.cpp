@@ -65,7 +65,10 @@ int HttpTransport::PostJsonStream(const std::string&              path,
     cli.set_write_timeout(30, 0);
 
     const httplib::Headers headers = ToHeaders(BuildHeaders());
-    auto res = cli.Post(path, headers, body.dump(), "application/json");
+    auto res = cli.Post(path, headers, body.dump(), "application/json",
+        [&](const char* data, size_t data_length) -> bool {
+            return onChunk(data, data_length);
+        });
     if (!res) {
         spdlog::warn("[HttpTransport] POST {} failed: {}", path, httplib::to_string(res.error()));
         outError = "transport error: " + httplib::to_string(res.error());

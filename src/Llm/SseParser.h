@@ -53,6 +53,7 @@ public:
 private:
     ToolCallAccumulator m_toolCalls;
     bool m_done = false;
+    std::string m_buffer; // <--- ДОБАВИТЬ ЭТО ПОЛЕ
 };
 
 } // namespace SHam::Llm

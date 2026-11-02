@@ -99,34 +99,19 @@ bool AnthropicBackend::StreamChat(const Request&     req,
     const std::string body_str =
         body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
-    std::string buffer;
+    SseParser parser;
     auto receiver = [&](const char* data, std::size_t len) -> bool {
-        buffer.append(data, len);
-        return true;
+        std::string chunk(data, len);
+        return parser.Feed(chunk, cb);
     };
 
     const int status = m_transport->PostJsonStream(ep.chatPath, body, receiver, outError);
     if (status != 200) {
-        spdlog::error("[AnthropicBackend] HTTP {} (request={}B) — {}",
-                      status, body_str.size(),
-                      body_str.substr(0, 500));
+        spdlog::error("[AnthropicBackend] HTTP {} (request={}B)", status, body_str.size());
         return false;
     }
 
-    SseParser parser;
-    bool done = false;
-    while (!buffer.empty() && !done) {
-        if (!parser.Feed(buffer, cb)) {
-            spdlog::warn("[AnthropicBackend] SSE parse aborted");
-            return false;
-        }
-        if (!buffer.empty()) {
-            done = true;
-            break;
-        }
-    }
     parser.Finish(cb);
-
     outError.clear();
     return true;
 }
