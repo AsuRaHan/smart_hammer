@@ -16,6 +16,7 @@
 #include "Llm/ContextBudget.h"
 #include "Llm/LlmTypes.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
