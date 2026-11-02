@@ -41,6 +41,7 @@ void Config::ApplyDefaults()
         {"llm", {
             {"api_key", ""},
             {"base_url", "http://localhost:8080"},
+            {"backend", "openai"},        // openai | anthropic | generic — выбирается в LlmEngineFactory
             {"enabled", true},
             {"max_tokens", 8192},
             {"max_tool_iterations", 1000},
@@ -62,6 +63,8 @@ void Config::ApplyDefaults()
             {"vision", true},
             {"recent_tool_results_full", 6},
             {"n_ctx", 262144},            // должно совпадать с --ctx-size в llama-server.bat
+            {"auth_header", "Authorization"},
+            {"auth_prefix", "Bearer "},
             {"safety_margin", 4000}       // запас на неточность оценки
         }},
 

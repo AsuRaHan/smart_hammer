@@ -104,6 +104,9 @@ static std::string GenerateServerId(const std::string& url) {
         }
     };
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
+    m_llmConfig.backend      = ctx.config.Get<std::string>("llm.backend", "openai");
+    m_llmConfig.endpoint.authHeader = ctx.config.Get<std::string>("llm.auth_header", "Authorization");
+    m_llmConfig.endpoint.authPrefix = ctx.config.Get<std::string>("llm.auth_prefix", "Bearer ");
     std::string baseUrl      = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
     parse_url(baseUrl, m_llmConfig.endpoint); // Парсим URL
     m_llmConfig.apiKey       = ctx.config.Get<std::string>("llm.api_key", "");
