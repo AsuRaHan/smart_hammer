@@ -4,7 +4,8 @@
 #include "Core/EventBus.h"
 #include "Events/ChatEvents.h"
 #include "Systems/ChatStore.h"
-#include "Systems/LlmClient.h"
+#include "Llm/LlmEngine.h"
+#include "Llm/LlmEngineFactory.h"
 #include "Systems/McpClient.h"
 #include "Tools/ITool.h"
 
@@ -19,7 +20,7 @@
 namespace SHam::Systems {
 
 // Координатор чата: подписка на сообщения, очередь задач, воркер, хранилище.
-// Логика модели (стрим + tool calls) вынесена в LlmClient, а сами тулы — в
+// Логика модели (стрим + tool calls) вынесена в LlmEngine, а сами тулы — в
 // отдельные файлы по src/Tools/. AgentSystem теперь очень тонкий слой.
 class AgentSystem final : public Core::System {
 public:
@@ -46,25 +47,25 @@ private:
     ChatStore*            m_store    = nullptr;
 
     // Настройки LLM (из конфига).
-    LlmConfig             m_llmConfig;
+    SHam::Llm::EngineConfig m_llmConfig;
 
     // Локальные тулы — каждый в отдельном классе. Собраны здесь как член
     // класса (а не как локальная переменная): на MSVC 14.44 (VS Build Tools
     // 2022) локальное "std::vector<std::unique_ptr<ITool>>" в теле функции
     // ломает сборку через сломанный vector(initializer_list). Член движется в
-    // LlmClient (ownership transfer) — после него m_localTools пуст.
+    // LlmEngine (ownership transfer) — после него m_localTools пуст.
     std::vector<std::shared_ptr<ITool>> m_localTools;
 
-    // Клиент-обёртка над чат-моделью + MCP (если включён).
+    // Движок чат-модели + MCP (если включён). Создаётся через LlmEngineFactory::Create.
     // Несколько серверов — каждый в отдельном unique_ptr. Вектор ownership transfer'ится
-    // в LlmClient через move в Init().
-    std::unique_ptr<LlmClient>   m_llmClient;
+    // в LlmEngine через move в Init().
+    std::unique_ptr<SHam::Llm::LlmEngine> m_llmClient;
     std::vector<std::unique_ptr<McpClient>> m_mcpClients;
 
     std::stop_source m_stopSource;
 
     // Atomic-флаг для прерывания цикла инструментов по событию ChatStop (кнопка "Стоп" в UI).
-    // Устанавливается на основном потоке при обработке события, читается воркером в LlmClient.
+    // Устанавливается на основном потоке при обработке события, читается воркером в LlmEngine.
     std::atomic<bool> m_abortRequested{false};
 
     std::jthread                    m_worker;
