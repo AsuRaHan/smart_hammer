@@ -73,6 +73,32 @@ void Config::ApplyDefaults()
             {"level", "trace"}
         }},
 
+        {"memory", {
+            {"dir", "data/ltm"},
+            {"enabled", true},
+            {"max_memory_bytes", 4096},
+            {"default_category", "general"},
+            {"recall_k", 5},
+            {"compact_min_records", 200},
+            {"compact_ratio", 2.0},
+            {"embedder", {
+                {"mode", "remote"},
+                {"base_url", "http://127.0.0.1:11434/v1"},
+                {"api_key", ""},
+                {"model", "nomic-embed-text"},
+                {"timeout_sec", 60}
+            }},
+            {"hnsw", {
+                {"M", 16},
+                {"ef_construction", 200},
+                {"ef_search", 64}
+            }},
+            {"hybrid", {
+                {"enabled", true},
+                {"keyword_weight", 0.30}
+            }}
+        }},
+
         {"rag", {
             {"enabled", true},
             {"embedder", {
