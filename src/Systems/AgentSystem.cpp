@@ -83,33 +83,51 @@ static std::string GenerateServerId(const std::string& url) {
         m_localTools.push_back(std::make_shared<MemoryTool>(memory->Get()));
     }
     // --- Конфиг LLM (в единый struct) ---
+    // Лямбда парсит строку base_url в разбитый Endpoint (scheme/host/port/pathPrefix).
+    auto parse_url = [](const std::string& url, SHam::Llm::Endpoint& ep) {
+        std::string u = url;
+        if (auto p = u.find("://"); p != std::string::npos) {
+            ep.scheme = u.substr(0, p);
+            u = u.substr(p + 3);
+        }
+        if (auto s = u.find('/'); s != std::string::npos) {
+            ep.pathPrefix = u.substr(s);
+            u = u.substr(0, s);
+        }
+        if (auto c = u.find(':'); c != std::string::npos) {
+            ep.host = u.substr(0, c);
+            try { ep.port = std::stoi(u.substr(c + 1)); } catch (...) {}
+        } else {
+            ep.host = u;
+            ep.port = (ep.scheme == "https") ? 443 : 80;
+        }
+    };
     m_llmConfig.enabled      = ctx.config.Get<bool>("llm.enabled", false);
-    m_llmConfig.base_url     = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
-    m_llmConfig.api_key      = ctx.config.Get<std::string>("llm.api_key", "");
+    m_llmConfig.backend      = ctx.config.Get<std::string>("llm.backend", "openai");
+    m_llmConfig.endpoint.authHeader = ctx.config.Get<std::string>("llm.auth_header", "Authorization");
+    m_llmConfig.endpoint.authPrefix = ctx.config.Get<std::string>("llm.auth_prefix", "Bearer ");
+    std::string baseUrl      = ctx.config.Get<std::string>("llm.base_url", "http://localhost:11434");
+    parse_url(baseUrl, m_llmConfig.endpoint); // Парсим URL
+    m_llmConfig.apiKey       = ctx.config.Get<std::string>("llm.api_key", "");
+    m_llmConfig.endpoint.apiKey = m_llmConfig.apiKey;
     m_llmConfig.model        = ctx.config.Get<std::string>("llm.model", "llama3");
-    m_llmConfig.system_prompt = ctx.config.Get<std::string>("llm.system_prompt",
-                        "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
-    m_llmConfig.timeout_sec  = ctx.config.Get<int>("llm.timeout_sec", 120);
-    m_llmConfig.max_tokens   = ctx.config.Get<int>("llm.max_tokens", 8192);
+    m_llmConfig.systemPrompt = ctx.config.Get<std::string>("llm.system_prompt", "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
+    m_llmConfig.timeoutSec   = ctx.config.Get<int>("llm.timeout_sec", 120);
+    m_llmConfig.maxTokens    = ctx.config.Get<int>("llm.max_tokens", 8192);
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
-
-    // Параметры сэмплирования — ключи из официального README llama-server (tools/server).
-    m_llmConfig.top_k          = ctx.config.Get<int>("llm.top_k", 40);
-    m_llmConfig.top_p          = ctx.config.Get<double>("llm.top_p", 0.95);
-    m_llmConfig.min_p          = ctx.config.Get<double>("llm.min_p", 0.05);
-    m_llmConfig.repeat_penalty = ctx.config.Get<double>("llm.repeat_penalty", 1.0);
-    m_llmConfig.presence_penalty   = ctx.config.Get<double>("llm.presence_penalty", 0.0);
-    m_llmConfig.frequency_penalty = ctx.config.Get<double>("llm.frequency_penalty", 0.0);
+    m_llmConfig.topK         = ctx.config.Get<int>("llm.top_k", 40);
+    m_llmConfig.topP         = ctx.config.Get<double>("llm.top_p", 0.95);
+    m_llmConfig.minP         = ctx.config.Get<double>("llm.min_p", 0.05);
+    m_llmConfig.repeatPenalty    = ctx.config.Get<double>("llm.repeat_penalty", 1.0);
+    m_llmConfig.presencePenalty  = ctx.config.Get<double>("llm.presence_penalty", 0.0);
+    m_llmConfig.frequencyPenalty = ctx.config.Get<double>("llm.frequency_penalty", 0.0);
     m_llmConfig.seed             = ctx.config.Get<int>("llm.seed", -1);
-    m_llmConfig.repeat_last_n     = ctx.config.Get<int>("llm.repeat_last_n", 64);
-
-    m_llmConfig.n_ctx        = ctx.config.Get<int>("llm.n_ctx", 262144);
-    m_llmConfig.safety_margin = ctx.config.Get<int>("llm.safety_margin", 4000);
-    m_llmConfig.recent_tool_results_full = ctx.config.Get<int>("llm.recent_tool_results_full", 6);
-
-    m_llmConfig.max_tool_iterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
-    // vision — класть картинки в промпт как multimodal content. По умолчанию включено.
-    m_llmConfig.vision = ctx.config.Get<bool>("llm.vision", true);
+    m_llmConfig.repeatLastN      = ctx.config.Get<int>("llm.repeat_last_n", 64);
+    m_llmConfig.recentToolResultsFull = ctx.config.Get<int>("llm.recent_tool_results_full", 6);
+    m_llmConfig.maxToolIterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
+    m_llmConfig.vision           = ctx.config.Get<bool>("llm.vision", true);
+    m_llmConfig.nCtx             = ctx.config.Get<int>("llm.n_ctx", 262144);
+    m_llmConfig.safetyMargin     = ctx.config.Get<int>("llm.safety_margin", 4000);
     // --- Локальные тулы (по одному классу на файл).
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный
@@ -181,11 +199,11 @@ static std::string GenerateServerId(const std::string& url) {
         spdlog::info("[AgentSystem] MCP: {} server(s), total tools aggregated", m_mcpClients.size());
     }
 
-    // --- Клиент-обёртка над чат-моделью (схема + выполнение MCP живут в LlmClient) ---
+    // --- Движок чат-модели (создание через фабрику) ---
     std::stop_token token = m_stopSource.get_token();
-    // Перекладываем тулы в клиента (движение). После этого m_localTools пуст.
-    m_llmClient = std::make_unique<LlmClient>(m_llmConfig, std::move(m_localTools),
-                                              std::move(m_mcpClients), token);
+    // Перекладываем тулы в движок (движение). После этого m_localTools пуст.
+    m_llmClient = SHam::Llm::LlmEngineFactory::Create(m_llmConfig, std::move(m_localTools),
+                                                      std::move(m_mcpClients), token);
 
     // LlmClient читает bytes картинок из истории (path -> data-URL) через ChatStore.
     m_llmClient->SetStore(m_store);
@@ -212,8 +230,8 @@ static std::string GenerateServerId(const std::string& url) {
     m_worker = std::jthread([this] { WorkerLoop(m_stopSource.get_token()); });
 
     if (m_llmConfig.enabled) {
-        spdlog::info("[AgentSystem] LLM enabled: base_url='{}' model='{}' (streaming)",
-                     m_llmConfig.base_url, m_llmConfig.model);
+        spdlog::info("[AgentSystem] LLM enabled: model='{}' scheme='{}' host='{}' port={} (streaming)",
+                     m_llmConfig.model, m_llmConfig.endpoint.scheme, m_llmConfig.endpoint.host, m_llmConfig.endpoint.port);
     } else {
         spdlog::warn("[AgentSystem] LLM disabled in config — using echo mode");
     }
@@ -241,7 +259,7 @@ void AgentSystem::OnChatStop(const Events::ChatStop& ev)
     // шагами tool-loop и оборвёт цикл инструментов. Агент после этого жив — ловит новые сообщения.
     spdlog::info("[AgentSystem] ChatStop client={} chat={} -> aborting current task", ev.clientId, ev.chatId);
     m_abortRequested.store(true, std::memory_order_relaxed);
-    // Передаём флаг в LlmClient через public API — строка 377 там читает именно его.
+    // Передаём флаг в движок через public API — строка SetAbort там читает именно его.
     if (m_llmClient) m_llmClient->SetAbort(m_abortRequested.load());
 }
 
@@ -314,7 +332,7 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
                      ev.chatId, ev.text.size(), history.size(), histBytes);
     }
 
-    LlmClient::ThinkResult result;
+    SHam::Llm::LlmEngine::ThinkResult result;
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
 // if (!result.isError && result.content.empty() && !result.reasoning.empty()) {

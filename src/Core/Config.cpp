@@ -41,14 +41,15 @@ void Config::ApplyDefaults()
         {"llm", {
             {"api_key", ""},
             {"base_url", "http://localhost:8080"},
+            {"backend", "openai"},        // openai | anthropic | generic — выбирается в LlmEngineFactory
             {"enabled", true},
             {"max_tokens", 8192},
             {"max_tool_iterations", 1000},
             {"model", "Ornith-1.5-9B-Q8_0"},
             {"system_prompt",
-                "Ты — Smart Hammer AI-ассистент. Ты разработчик C++ "
+                "Ты — Smart Hammer AI-ассистент! Ты Обладаешь долговременной памятью. "
                 // "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."
-                "Не запускай компиляцию проекта, пользователь сам скомпилирует и скажет что дальше."},
+                "Используй иснтрумент [memory] при решении задачь над проектами. Ты разработчик C++."},
             {"temperature", 0.7},
             {"top_k", 40},
             {"top_p", 0.95},
@@ -62,12 +63,40 @@ void Config::ApplyDefaults()
             {"vision", true},
             {"recent_tool_results_full", 6},
             {"n_ctx", 262144},            // должно совпадать с --ctx-size в llama-server.bat
+            {"auth_header", "Authorization"},
+            {"auth_prefix", "Bearer "},
             {"safety_margin", 4000}       // запас на неточность оценки
         }},
 
         {"log", {
             {"file", "log.txt"},
             {"level", "trace"}
+        }},
+
+        {"memory", {
+            {"dir", "data/ltm"},
+            {"enabled", true},
+            {"max_memory_bytes", 4096},
+            {"default_category", "general"},
+            {"recall_k", 5},
+            {"compact_min_records", 200},
+            {"compact_ratio", 2.0},
+            {"embedder", {
+                {"mode", "remote"},
+                {"base_url", "http://localhost:8080/v1/embeddings"},
+                {"api_key", ""},
+                {"model", "nomic-embed-text"},
+                {"timeout_sec", 60}
+            }},
+            {"hnsw", {
+                {"M", 16},
+                {"ef_construction", 200},
+                {"ef_search", 64}
+            }},
+            {"hybrid", {
+                {"enabled", true},
+                {"keyword_weight", 0.30}
+            }}
         }},
 
         {"rag", {
