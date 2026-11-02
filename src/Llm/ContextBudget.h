@@ -35,7 +35,7 @@ struct BudgetMessage {
     nlohmann::json toolCalls;
     std::string    toolCallId;
     // Путь к вложению (для user/system). Вложение → [image: имя] / multimodal.
-    std::string attachments;
+    std::vector<std::string> attachments;
 };
 
 struct BudgetParams {

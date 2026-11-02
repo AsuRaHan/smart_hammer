@@ -23,11 +23,11 @@ namespace SHam::Llm {
 std::unique_ptr<LlmBackend> LlmEngineFactory::CreateBackend(const EngineConfig& cfg)
 {
     if (cfg.backend == "anthropic")
-        return std::make_unique<AnthropicBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
+        return std::make_unique<Backends::AnthropicBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
     if (cfg.backend == "generic")
-        return std::make_unique<GenericHttpBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
+        return std::make_unique<Backends::GenericHttpBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
     // "openai" (дефолт) — OpenAI-совместимый.
-    return std::make_unique<OpenAiCompatBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
+    return std::make_unique<Backends::OpenAiCompatBackend>(std::make_shared<HttpTransport>(cfg.endpoint));
 }
 
 std::unique_ptr<LlmEngine> LlmEngineFactory::Create(const EngineConfig&                    cfg,

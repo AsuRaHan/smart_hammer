@@ -33,12 +33,8 @@ struct ToolStep {
     std::string result;
 };
 
-using ToolCallEvent   = std::function<void(const std::string& callId,
-                                           const std::string& name,
-                                           const std::string& arguments)>;
-using ToolResultEvent = std::function<void(const std::string& callId,
-                                           const std::string& name,
-                                           const std::string& result)>;
+using ToolCallEvent   = std::function<void(const Events::ChatToolCall&)>;
+using ToolResultEvent = std::function<void(const Events::ChatToolResult&)>;
 
 class ToolExecutor {
 public:

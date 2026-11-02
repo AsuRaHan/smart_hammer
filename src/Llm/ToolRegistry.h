@@ -24,7 +24,7 @@
 
 namespace SHam::Llm {
 
-class McpClient;   // Systems::McpClient — forward, чтобы не тянуть заголовок
+class Systems::McpClient; // forward, чтобы не тянуть заголовок
 
 // Найденный инструмент: либо локальный, либо MCP.
 struct ResolvedTool {
@@ -38,8 +38,8 @@ class ToolRegistry {
 public:
     static constexpr const char* kNamespaceSep = "__";
 
-    explicit ToolRegistry(std::vector<std::shared_ptr<class ITool>> localTools,
-                          std::vector<std::unique_ptr<McpClient>> mcpClients);
+    explicit ToolRegistry(std::vector<std::shared_ptr<Systems::ITool>> localTools,
+                          std::vector<std::unique_ptr<Systems::McpClient>> mcpClients);
 
     // Полный список схем для отправки модели.
     std::vector<ToolSpec> BuildSpecs() const;
@@ -51,8 +51,8 @@ public:
     std::vector<std::string> ServerIds() const;
 
 private:
-    std::vector<std::shared_ptr<class ITool>> m_localTools;
-    std::vector<std::unique_ptr<McpClient>>    m_mcp;
+    std::vector<std::shared_ptr<Systems::ITool>> m_localTools;
+    std::vector<std::unique_ptr<Systems::McpClient>>    m_mcp;
     std::vector<ToolSpec>                       m_specs;
 };
 

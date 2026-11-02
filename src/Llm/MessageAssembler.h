@@ -18,6 +18,7 @@
 
 #include <string>
 #include <vector>
+#include <nlohmann/json.hpp>
 
 namespace SHam::Llm {
 
@@ -28,7 +29,7 @@ struct AssembleParams {
     std::vector<std::string> currentImages;
     // Резолв вложения → data-URL (для истории). Задаётся снаружи,
     // чтобы слой Llm не зависел от ChatStore.
-    std::function<std::string(const std::string& path)> resolveAttachment;
+    std::function<std::string(const std::string& file)> resolveAttachment;
 };
 
 nlohmann::json AssembleMessages(const std::vector<BudgetMessage>& history,

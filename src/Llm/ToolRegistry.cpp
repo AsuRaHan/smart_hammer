@@ -20,8 +20,8 @@
 
 namespace SHam::Llm {
 
-ToolRegistry::ToolRegistry(std::vector<std::shared_ptr<class ITool>> localTools,
-                           std::vector<std::unique_ptr<class McpClient>> mcpClients)
+ToolRegistry::ToolRegistry(std::vector<std::shared_ptr<Systems::ITool>> localTools,
+                           std::vector<std::unique_ptr<Systems::McpClient>> mcpClients)
     : m_localTools(std::move(localTools)),
       m_mcp(std::move(mcpClients)) {
     for (const auto& t : m_localTools)
@@ -52,7 +52,7 @@ std::optional<ResolvedTool> ToolRegistry::Resolve(const std::string& name) const
     // MCP — имя в формате "<serverId>__<toolName>".
     if (const auto pos = name.find(kNamespaceSep); pos != std::string::npos) {
         const std::string serverId = name.substr(0, pos);
-        const std::string toolName = name.substr(pos + kNamespaceSep->size());
+        const std::string toolName = name.substr(pos + std::string(kNamespaceSep).size());
 
         for (const auto& c : m_mcp) {
             if (!c) continue;

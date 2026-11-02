@@ -63,10 +63,15 @@ Chunk ParseChunk(const nlohmann::json& j)
 // буфере осталась неполная строка (ждём больше данных).
 bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit)
 {
+    // Рабочий буфер — локальная копия, потому что входной `buffer` const.
+    // httplib и дальше пишет в исходный responseBody; здесь мы склеиваем
+    // уже-доставленные строки, не трогая его.
+    std::string buf = buffer;
+
     std::size_t pos;
-    while ((pos = buffer.find('\n')) != std::string::npos) {
-        std::string line = buffer.substr(0, pos);
-        buffer.erase(0, pos + 1);
+    while ((pos = buf.find('\n')) != std::string::npos) {
+        std::string line = buf.substr(0, pos);
+        buf = buf.substr(pos + 1);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line.rfind("data:", 0) != 0) continue;
 

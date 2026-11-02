@@ -88,7 +88,7 @@ std::string ToolExecutor::Execute(const Events::ChatMessage&   input,
     if (auto local = m_registry.Resolve(name)) {
         if (local->kind == ResolvedTool::Kind::Local) {
             void* handle = local->handle;
-            ITool* tool  = static_cast<ITool*>(handle);
+            Systems::ITool* tool  = static_cast<Systems::ITool*>(handle);
             try {
                 result = tool->execute(argsJson);
             } catch (const std::exception& e) {
@@ -103,7 +103,7 @@ std::string ToolExecutor::Execute(const Events::ChatMessage&   input,
         } else {
             // MCP
             void* handle = local->handle;
-            McpClient* target = static_cast<McpClient*>(handle);
+            Systems::McpClient* target = static_cast<Systems::McpClient*>(handle);
             try {
                 result = target->CallTool(local->toolName, argsJson);
             } catch (const std::exception& e) {

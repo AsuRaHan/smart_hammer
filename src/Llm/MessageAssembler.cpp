@@ -11,7 +11,9 @@
 // params.resolveAttachment вместо m_cfg / input).
 // ============================================================================
 
-#include "MessageAssembler.h"
+#include "Llm/MessageAssembler.h"
+
+#include "Llm/ContextBudget.h"
 
 #include <algorithm>
 #include <string>
@@ -32,7 +34,6 @@ nlohmann::json BuildContent(const std::string& text,
         content.push_back({"type": "image_url", "image_url": {"url": url}});
     return content;
 }
-} // namespace
 
 // ============================================================================
 // ШАГ 3: сборка сообщений.

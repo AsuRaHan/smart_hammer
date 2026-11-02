@@ -11,7 +11,7 @@
 // вместо m_cfg / m_specs).
 // ============================================================================
 
-#include "ContextBudget.h"
+#include "Llm/ContextBudget.h"
 
 #include <spdlog/spdlog.h>
 
