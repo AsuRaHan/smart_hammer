@@ -735,7 +735,7 @@ LongTermMemory::recall(const std::string& query,
                        const std::string& category) const {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    std::vector<Entry> out;
+    std::vector<SHam::LongTermMemory::Entry> out;
     if (!cfg_.enabled || records_.empty()) return out;
 
     int k = top_k > 0 ? top_k : cfg_.recall_k;
@@ -830,7 +830,7 @@ LongTermMemory::recall(const std::string& query,
 // New metadata methods
 // ---------------------------------------------------------------------------
 
-std::optional<Entry> LongTermMemory::get_by_id(MemoryId id) const {
+std::optional<SHam::LongTermMemory::Entry> LongTermMemory::get_by_id(MemoryId id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto& rec : records_) {
         if (rec.id == id) {
@@ -856,12 +856,12 @@ std::optional<Entry> LongTermMemory::get_by_id(MemoryId id) const {
     return std::nullopt;
 }
 
-std::vector<Entry> LongTermMemory::recall_status(const std::string& query,
+std::vector<SHam::LongTermMemory::Entry> LongTermMemory::recall_status(const std::string& query,
                                                   int top_k,
                                                   const std::string& status_filter) const {
     std::lock_guard<std::mutex> lock(mutex_);
     
-    std::vector<Entry> result;
+    std::vector<SHam::LongTermMemory::Entry> result;
     std::string want_status = status_filter.empty() ? "" : status_filter;
     
     for (const auto& rec : records_) {
@@ -904,7 +904,7 @@ std::vector<Entry> LongTermMemory::recall_status(const std::string& query,
     return result;
 }
 
-std::vector<Entry> LongTermMemory::recall_priority(const std::string& query,
+std::vector<SHam::LongTermMemory::Entry> LongTermMemory::recall_priority(const std::string& query,
                                                      int top_k,
                                                      const std::string& min_priority) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -919,7 +919,7 @@ std::vector<Entry> LongTermMemory::recall_priority(const std::string& query,
         }
     }
     
-    std::vector<Entry> result;
+    std::vector<SHam::LongTermMemory::Entry> result;
     
     for (const auto& rec : records_) {
         // Найти индекс приоритета записи
@@ -971,7 +971,7 @@ std::vector<Entry> LongTermMemory::recall_priority(const std::string& query,
     return result;
 }
 
-std::vector<Entry> LongTermMemory::recall_tags(const std::string& query,
+std::vector<SHam::LongTermMemory::Entry> LongTermMemory::recall_tags(const std::string& query,
                                                 int top_k,
                                                 const std::vector<std::string>& required_tags) const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -993,10 +993,12 @@ std::vector<Entry> LongTermMemory::recall_tags(const std::string& query,
     }
     
     // Фильтруем результаты по тегам и query
-    std::vector<Entry> result;
-    std::unordered_set<std::string> query_tokens;
+    std::vector<SHam::LongTermMemory::Entry> result;
+    std::unordered_set<std::string> query_tokens_set;
     if (!query.empty()) {
-        query_tokens = tokenize(query);
+        for (const auto& token : tokenize(query)) {
+            query_tokens_set.insert(token);
+        }
     }
     
     for (const auto& rec : records_) {
@@ -1005,7 +1007,7 @@ std::vector<Entry> LongTermMemory::recall_tags(const std::string& query,
         // Проверка по query
         if (!query.empty() && rec.text.find(query) == std::string::npos) {
             bool has_token = false;
-            for (const auto& token : query_tokens) {
+            for (const auto& token : query_tokens_set) {
                 if (rec.text.find(token) != std::string::npos) {
                     has_token = true;
                     break;
@@ -1038,12 +1040,12 @@ std::vector<Entry> LongTermMemory::recall_tags(const std::string& query,
     return result;
 }
 
-std::vector<Entry> LongTermMemory::recall_referenced(MemoryId id,
+std::vector<SHam::LongTermMemory::Entry> LongTermMemory::recall_referenced(MemoryId id,
                                                      int top_k,
                                                      const std::string& category) const {
     std::lock_guard<std::mutex> lock(mutex_);
     
-    std::vector<Entry> result;
+    std::vector<SHam::LongTermMemory::Entry> result;
     
     // Находим все заметки, которые ссылаются на id (в references или required_by)
     for (const auto& rec : records_) {
@@ -1091,12 +1093,12 @@ std::vector<Entry> LongTermMemory::recall_referenced(MemoryId id,
     return result;
 }
 
-std::vector<Entry> LongTermMemory::recall_dependents(MemoryId id,
+std::vector<SHam::LongTermMemory::Entry> LongTermMemory::recall_dependents(MemoryId id,
                                                      int top_k,
                                                      const std::string& category) const {
     std::lock_guard<std::mutex> lock(mutex_);
     
-    std::vector<Entry> result;
+    std::vector<SHam::LongTermMemory::Entry> result;
     
     // Находим все заметки, которые зависят от id (в dependencies)
     for (const auto& rec : records_) {
