@@ -9,6 +9,7 @@
 #include <ctime>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -88,6 +89,18 @@ public:
         std::string category;
         std::time_t created_at = 0;
         float score = 0.0f;           // гибридный score
+        
+        // --- Расширенные метаданные ---
+        std::vector<std::string> tags;                  // теги для фильтрации
+        std::vector<MemoryId> references;               // ссылки на другие заметки
+        std::vector<MemoryId> dependencies;             // зависит от этих заметок
+        std::vector<MemoryId> required_by;             // требуется для этих заметок
+        std::string status = "active";                  // active, completed, archived
+        std::string priority = "medium";                // low, medium, high, critical
+        std::string source = "manual";                  // manual, auto, error, build, commit
+        std::string project;                            // проект
+        std::string branch;                             // git ветка
+        std::string commit_hash;                        // git коммит
     };
 
     struct Stats {
@@ -125,10 +138,83 @@ public:
     std::vector<Entry> recall(const std::string& query,
                               int top_k = 0,
                               const std::string& category = "") const;
-
-    // ---- Диагностика ---------------------------------------------------
+    
+    // Найти заметку по ID (для редактирования/удаления)
+    std::optional<Entry> get_by_id(MemoryId id) const;
+    
+    // Фильтр по статусу
+    std::vector<Entry> recall_status(const std::string& query,
+                                     int top_k,
+                                     const std::string& status_filter = "") const;
+    
+    // Фильтр по приоритету (возвращает все заметки с приоритетом >= указанного)
+    std::vector<Entry> recall_priority(const std::string& query,
+                                       int top_k,
+                                       const std::string& min_priority = "low") const;
+    
+    // Фильтр по тегам (должны содержать ВСЕ указанные теги)
+    std::vector<Entry> recall_tags(const std::string& query,
+                                   int top_k,
+                                   const std::vector<std::string>& required_tags) const;
+    
+    // Фильтр по ссылкам (найти заметки, которые ссылаются на id)
+    std::vector<Entry> recall_referenced(MemoryId id,
+                                         int top_k = 0,
+                                         const std::string& category = "") const;
+    
+    // Фильтр по зависимостям (заметки, которые зависят от id)
+    std::vector<Entry> recall_dependents(MemoryId id,
+                                         int top_k = 0,
+                                         const std::string& category = "") const;
+    
+    // ---- Удаление -------------------------------------------------------
+    // Удалить заметку и все зависимости (каскадное удаление)
+    bool forget_with_dependencies(MemoryId id);
+    
+    // ---- Редактирование -------------------------------------------------
+    // Обновить существующую заметку. Возвращает true если обновлено.
+    bool update(MemoryId id, const std::string& text,
+                const std::string& category = "",
+                const std::vector<std::string>& tags = {},
+                const std::vector<MemoryId>& references = {},
+                const std::vector<MemoryId>& dependencies = {},
+                const std::vector<MemoryId>& required_by = {},
+                const std::string& status = "",
+                const std::string& priority = "",
+                const std::string& source = "",
+                const std::string& project = "",
+                const std::string& branch = "",
+                const std::string& commit_hash = "");
+    
+    // Обновить только метаданные (без изменения текста)
+    bool update_metadata(MemoryId id,
+                        const std::vector<std::string>& tags = {},
+                        const std::vector<MemoryId>& references = {},
+                        const std::vector<MemoryId>& dependencies = {},
+                        const std::vector<MemoryId>& required_by = {},
+                        const std::string& status = "",
+                        const std::string& priority = "",
+                        const std::string& source = "",
+                        const std::string& project = "",
+                        const std::string& branch = "",
+                        const std::string& commit_hash = "");
+    
+    // ---- Статистика ----------------------------------------------------
     Stats stats() const;
     bool enabled() const;
+    
+    // Детальная статистика по категориям и статусам
+    struct DetailedStats {
+        std::size_t total_count = 0;
+        std::size_t active_count = 0;
+        std::size_t completed_count = 0;
+        std::size_t archived_count = 0;
+        std::unordered_map<std::string, std::size_t> category_count;
+        std::unordered_map<std::string, std::size_t> priority_count;
+        std::unordered_map<std::string, std::size_t> source_count;
+        std::size_t total_byte_count = 0;
+    };
+    DetailedStats detailed_stats() const;
 
     // ---- Конфиг / сохранение -------------------------------------------
     const Config& config() const;
@@ -150,6 +236,18 @@ private:
         std::string category;
         std::string text;
         std::vector<float> embedding;
+        
+        // --- Расширенные метаданные ---
+        std::vector<std::string> tags;
+        std::vector<MemoryId> references;
+        std::vector<MemoryId> dependencies;
+        std::vector<MemoryId> required_by;
+        std::string status = "active";
+        std::string priority = "medium";
+        std::string source = "manual";
+        std::string project;
+        std::string branch;
+        std::string commit_hash;
     };
 
     // --- persistence ---

@@ -14,6 +14,7 @@
 #include <fstream>
 #include <sstream>
 #include <unordered_set>
+#include <optional>
 
 namespace SHam {
 
@@ -823,6 +824,311 @@ LongTermMemory::recall(const std::string& query,
     }
 
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// New metadata methods
+// ---------------------------------------------------------------------------
+
+std::optional<Entry> LongTermMemory::get_by_id(MemoryId id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& rec : records_) {
+        if (rec.id == id) {
+            Entry e;
+            e.id = rec.id;
+            e.text = rec.text;
+            e.category = rec.category;
+            e.created_at = (std::time_t)rec.created_at;
+            e.score = 0.0f;
+            e.tags = rec.tags;
+            e.references = rec.references;
+            e.dependencies = rec.dependencies;
+            e.required_by = rec.required_by;
+            e.status = rec.status;
+            e.priority = rec.priority;
+            e.source = rec.source;
+            e.project = rec.project;
+            e.branch = rec.branch;
+            e.commit_hash = rec.commit_hash;
+            return e;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<Entry> LongTermMemory::recall_status(const std::string& query,
+                                                  int top_k,
+                                                  const std::string& status_filter) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    std::vector<Entry> result;
+    std::string want_status = status_filter.empty() ? "" : status_filter;
+    
+    for (const auto& rec : records_) {
+        if (!want_status.empty() && rec.status != want_status) continue;
+        
+        // Простой поиск по тексту (если query не пустой)
+        if (!query.empty() && rec.text.find(query) == std::string::npos) {
+            bool has_token = false;
+            std::vector<std::string> tokens = tokenize(query);
+            for (const auto& token : tokens) {
+                if (rec.text.find(token) != std::string::npos) {
+                    has_token = true;
+                    break;
+                }
+            }
+            if (!has_token) continue;
+        }
+        
+        Entry e;
+        e.id = rec.id;
+        e.text = rec.text;
+        e.category = rec.category;
+        e.created_at = (std::time_t)rec.created_at;
+        e.score = 0.0f;
+        e.tags = rec.tags;
+        e.references = rec.references;
+        e.dependencies = rec.dependencies;
+        e.required_by = rec.required_by;
+        e.status = rec.status;
+        e.priority = rec.priority;
+        e.source = rec.source;
+        e.project = rec.project;
+        e.branch = rec.branch;
+        e.commit_hash = rec.commit_hash;
+        result.push_back(std::move(e));
+        
+        if ((int)result.size() >= top_k) break;
+    }
+    
+    return result;
+}
+
+std::vector<Entry> LongTermMemory::recall_priority(const std::string& query,
+                                                     int top_k,
+                                                     const std::string& min_priority) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    // Приоритеты в порядке (низкий -> высокий)
+    std::vector<std::string> priority_order = {"low", "medium", "high", "critical"};
+    std::size_t min_idx = 0;
+    for (std::size_t i = 0; i < priority_order.size(); ++i) {
+        if (priority_order[i] == min_priority) {
+            min_idx = i;
+            break;
+        }
+    }
+    
+    std::vector<Entry> result;
+    
+    for (const auto& rec : records_) {
+        // Найти индекс приоритета записи
+        std::size_t rec_idx = 0;
+        for (std::size_t i = 0; i < priority_order.size(); ++i) {
+            if (priority_order[i] == rec.priority) {
+                rec_idx = i;
+                break;
+            }
+        }
+        
+        // Если приоритет меньше минимального — пропускаем
+        if (rec_idx < min_idx) continue;
+        
+        // Простой поиск по тексту (если query не пустой)
+        if (!query.empty() && rec.text.find(query) == std::string::npos) {
+            bool has_token = false;
+            std::vector<std::string> tokens = tokenize(query);
+            for (const auto& token : tokens) {
+                if (rec.text.find(token) != std::string::npos) {
+                    has_token = true;
+                    break;
+                }
+            }
+            if (!has_token) continue;
+        }
+        
+        Entry e;
+        e.id = rec.id;
+        e.text = rec.text;
+        e.category = rec.category;
+        e.created_at = (std::time_t)rec.created_at;
+        e.score = 0.0f;
+        e.tags = rec.tags;
+        e.references = rec.references;
+        e.dependencies = rec.dependencies;
+        e.required_by = rec.required_by;
+        e.status = rec.status;
+        e.priority = rec.priority;
+        e.source = rec.source;
+        e.project = rec.project;
+        e.branch = rec.branch;
+        e.commit_hash = rec.commit_hash;
+        result.push_back(std::move(e));
+        
+        if ((int)result.size() >= top_k) break;
+    }
+    
+    return result;
+}
+
+std::vector<Entry> LongTermMemory::recall_tags(const std::string& query,
+                                                int top_k,
+                                                const std::vector<std::string>& required_tags) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    // Создаем индекс тегов для быстрого поиска
+    std::unordered_set<MemoryId> matching_ids;
+    for (const auto& tag : required_tags) {
+        auto it = keyword_index_.find(tag);
+        if (it != keyword_index_.end()) {
+            for (MemoryId id : it->second) {
+                matching_ids.insert(id);
+            }
+        }
+    }
+    
+    // Если нет совпадений по тегам — возвращаем пустой список
+    if (matching_ids.empty()) {
+        return {};
+    }
+    
+    // Фильтруем результаты по тегам и query
+    std::vector<Entry> result;
+    std::unordered_set<std::string> query_tokens;
+    if (!query.empty()) {
+        query_tokens = tokenize(query);
+    }
+    
+    for (const auto& rec : records_) {
+        if (matching_ids.find(rec.id) == matching_ids.end()) continue;
+        
+        // Проверка по query
+        if (!query.empty() && rec.text.find(query) == std::string::npos) {
+            bool has_token = false;
+            for (const auto& token : query_tokens) {
+                if (rec.text.find(token) != std::string::npos) {
+                    has_token = true;
+                    break;
+                }
+            }
+            if (!has_token) continue;
+        }
+        
+        Entry e;
+        e.id = rec.id;
+        e.text = rec.text;
+        e.category = rec.category;
+        e.created_at = (std::time_t)rec.created_at;
+        e.score = 0.0f;
+        e.tags = rec.tags;
+        e.references = rec.references;
+        e.dependencies = rec.dependencies;
+        e.required_by = rec.required_by;
+        e.status = rec.status;
+        e.priority = rec.priority;
+        e.source = rec.source;
+        e.project = rec.project;
+        e.branch = rec.branch;
+        e.commit_hash = rec.commit_hash;
+        result.push_back(std::move(e));
+        
+        if ((int)result.size() >= top_k) break;
+    }
+    
+    return result;
+}
+
+std::vector<Entry> LongTermMemory::recall_referenced(MemoryId id,
+                                                     int top_k,
+                                                     const std::string& category) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    std::vector<Entry> result;
+    
+    // Находим все заметки, которые ссылаются на id (в references или required_by)
+    for (const auto& rec : records_) {
+        bool references_id = false;
+        for (MemoryId ref_id : rec.references) {
+            if (ref_id == id) {
+                references_id = true;
+                break;
+            }
+        }
+        if (!references_id) {
+            for (MemoryId req_id : rec.required_by) {
+                if (req_id == id) {
+                    references_id = true;
+                    break;
+                }
+            }
+        }
+        
+        if (!references_id) continue;
+        
+        if (!category.empty() && rec.category != category) continue;
+        
+        Entry e;
+        e.id = rec.id;
+        e.text = rec.text;
+        e.category = rec.category;
+        e.created_at = (std::time_t)rec.created_at;
+        e.score = 0.0f;
+        e.tags = rec.tags;
+        e.references = rec.references;
+        e.dependencies = rec.dependencies;
+        e.required_by = rec.required_by;
+        e.status = rec.status;
+        e.priority = rec.priority;
+        e.source = rec.source;
+        e.project = rec.project;
+        e.branch = rec.branch;
+        e.commit_hash = rec.commit_hash;
+        result.push_back(std::move(e));
+        
+        if ((int)result.size() >= top_k) break;
+    }
+    
+    return result;
+}
+
+std::vector<Entry> LongTermMemory::recall_dependents(MemoryId id,
+                                                     int top_k,
+                                                     const std::string& category) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    std::vector<Entry> result;
+    
+    // Находим все заметки, которые зависят от id (в dependencies)
+    for (const auto& rec : records_) {
+        for (MemoryId dep_id : rec.dependencies) {
+            if (dep_id == id) {
+                if (!category.empty() && rec.category != category) continue;
+                
+                Entry e;
+                e.id = rec.id;
+                e.text = rec.text;
+                e.category = rec.category;
+                e.created_at = (std::time_t)rec.created_at;
+                e.score = 0.0f;
+                e.tags = rec.tags;
+                e.references = rec.references;
+                e.dependencies = rec.dependencies;
+                e.required_by = rec.required_by;
+                e.status = rec.status;
+                e.priority = rec.priority;
+                e.source = rec.source;
+                e.project = rec.project;
+                e.branch = rec.branch;
+                e.commit_hash = rec.commit_hash;
+                result.push_back(std::move(e));
+                
+                if ((int)result.size() >= top_k) break;
+            }
+        }
+        if ((int)result.size() >= top_k) break;
+    }
+    
+    return result;
 }
 
 // ---------------------------------------------------------------------------
