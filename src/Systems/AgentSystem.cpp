@@ -1,4 +1,5 @@
 #include "Systems/AgentSystem.h"
+#include "Systems/ContextMeter.h"
 #include "Core/Config.h"
 #include "Core/SystemManager.h"
 
@@ -330,8 +331,32 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         }
         spdlog::info("[AgentSystem] diag newTurn chatId={} textLen={} messagesBeforeChat={} approxHistBytes={}",
                      ev.chatId, ev.text.size(), history.size(), histBytes);
-    }
 
+        ContextUsage usage;
+        if (m_llmClient) {
+            auto tokenCount = m_llmClient->GetUsage(ev, history);
+            usage.ok = tokenCount.ok;
+            usage.used = tokenCount.promptTokens;
+            usage.n_ctx = m_llmConfig.nCtx;
+            usage.model = m_llmConfig.model;
+            usage.pct = (usage.n_ctx > 0) ? (usage.used * 100 / usage.n_ctx) : 0;
+
+            std::string status = usage.ok ? "ok" : "nctx=0";
+            spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
+                         ev.chatId, usage.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
+
+            if (m_events) {
+                Events::ChatUsage u;
+                u.clientId  = ev.clientId;
+                u.chatId    = ev.chatId;
+                u.n_ctx     = usage.n_ctx;
+                u.used      = usage.used;
+                u.pct       = usage.pct;
+                u.ok        = usage.ok;
+                m_events->Emit(std::move(u));
+            }
+        }
+    }
     SHam::Llm::LlmEngine::ThinkResult result;
     if (m_llmClient)
         result = m_llmClient->Chat(ev, history);
