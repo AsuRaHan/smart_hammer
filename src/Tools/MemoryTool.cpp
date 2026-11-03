@@ -18,6 +18,20 @@ static std::string Preview(const std::string& s, std::size_t n) {
     return s.size() <= n ? s : s.substr(0, n) + "...";
 }
 
+// === DEBUG: отладочный ввод для поиска deadlock'а в памяти ===
+static void DBGEnter(const char* who) {
+    SPDLOG_TRACE("[DBG:memory] ENTER {}", who);
+}
+static void DBGText(const char* who, const std::string& t) {
+    SPDLOG_TRACE("[DBG:memory] {} text len={} | preview='{}'",
+                 who, t.size(), Preview(t, 120));
+}
+static void DBGExit(const char* who, const std::string& res) {
+    SPDLOG_TRACE("[DBG:memory] EXIT {} res len={} | preview='{}'",
+                 who, res.size(), Preview(res, 120));
+}
+// === Конец DEBUG ===
+
 std::string MemoryTool::getName() const { return "memory"; }
 
 std::string MemoryTool::getDescription() const {
@@ -72,6 +86,8 @@ nlohmann::json MemoryTool::getParameters() const {
 
 std::string MemoryTool::execute(const nlohmann::json& args) const {
 
+        DBGEnter("execute");
+        DBGText("execute", args.value("text", std::string{}));
         if (!m_memory) {
             nlohmann::json j;
             j["error"] = "MemorySystem недоступен. Убедитесь, что memory.enabled=true "
@@ -107,8 +123,9 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
             const std::string category = args.value("category", std::string{});
 
             SPDLOG_INFO("[Tool:memory] recall text='{}' top_k={}", text, top_k);
-
+            DBGEnter("recall");
             auto hits = m_memory->recall(text, top_k, category);
+            DBGExit("recall", "hits=" + std::to_string(hits.size()));
 
             std::ostringstream out;
             out << "Память по запросу '" << text << "' (найдено " << hits.size()
@@ -140,6 +157,7 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
         const std::string category = args.value("category", std::string{});
 
         SPDLOG_INFO("[Tool:memory] remember text='{}' category='{}'", text, category);
+        DBGEnter("remember");
 
         // UTF-8-аудит входного текста из ответа LLM: если в нём есть обрыв
         // многобайтового символа — поймём здесь, а не в json::dump.
@@ -150,6 +168,7 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
         }
 
         const auto id = m_memory->remember(text, category);
+        DBGExit("remember", "id=" + std::to_string(id));
         if (id == 0) {
             nlohmann::json j;
             j["error"] = "Заметка не сохранена (слишком длинная или сбой эмбеддинга).";

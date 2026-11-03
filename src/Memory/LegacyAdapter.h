@@ -17,7 +17,7 @@ namespace SHam::Memory {
 // в новую подсистему. Не наследуется от LongTermMemory (её методы не виртуальны).
 class LegacyLongTermMemoryAdapter {
 public:
-    using MemoryId = SHam::LongTermMemory::MemoryId;
+    using MemoryId = std::uint32_t;
     using Entry = SHam::LongTermMemory::Entry;
     using Config = SHam::LongTermMemory::Config;
     using Stats = SHam::LongTermMemory::Stats;

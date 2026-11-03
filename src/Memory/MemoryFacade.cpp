@@ -8,6 +8,20 @@ namespace SHam::Memory {
 
 namespace {
 
+// === DEBUG: отладочный ввод для поиска deadlock'а в памяти ===
+void DBGEnter(const char* who) {
+    SPDLOG_TRACE("[DBG:memory] ENTER {}", who);
+}
+void DBGText(const char* who, const std::string& t) {
+    SPDLOG_TRACE("[DBG:memory] {} text len={} | preview='{}'",
+                 who, t.size(), t.size() <= 120 ? t : (std::string(t).substr(0, 120) + "..."));
+}
+void DBGExit(const char* who, const std::string& res) {
+    SPDLOG_TRACE("[DBG:memory] EXIT {} res len={} | preview='{}'",
+                 who, res.size(), res.size() <= 120 ? res : (std::string(res).substr(0, 120) + "..."));
+}
+// === Конец DEBUG ===
+
 std::string normalize_category(const std::string& cat) {
     std::string out;
     out.reserve(cat.size());
@@ -89,16 +103,21 @@ bool MemoryFacade::ensure_loaded() const {
 
 MemoryId MemoryFacade::remember(const std::string& text,
                                  const std::string& category) {
-    if (!cfg_.enabled) return kInvalidMemoryId;
-    if (text.empty()) return kInvalidMemoryId;
+    DBGEnter("remember");
+    DBGText("remember", text);
+    if (!cfg_.enabled) { DBGExit("remember", "disabled"); return kInvalidMemoryId; }
+    if (text.empty()) { DBGExit("remember", "empty"); return kInvalidMemoryId; }
 
     if (utf8_chars(text) > cfg_.max_memory_bytes) {
         spdlog::warn("[MemoryFacade] note too long, rejected");
+        DBGExit("remember", "too_long");
         return kInvalidMemoryId;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+    DBGEnter("remember (locked)");
     ensure_loaded();
+    DBGExit("remember (locked)", "ok");
 
     std::string cat = category.empty() ? cfg_.default_category : normalize_category(category);
     if (cat.empty()) cat = cfg_.default_category;
@@ -133,19 +152,27 @@ MemoryId MemoryFacade::remember(const std::string& text,
 }
 
 bool MemoryFacade::forget(MemoryId id) {
-    if (!cfg_.enabled) return false;
+    DBGEnter("forget");
+    if (!cfg_.enabled) { DBGExit("forget", "disabled"); return false; }
     std::lock_guard<std::mutex> lock(mutex_);
+    DBGEnter("forget (locked)");
     ensure_loaded();
+    DBGExit("forget (locked)", "ok");
     linker_->clear_links(id);
     index_->remove(id);
     lifecycle_->untrack(id);
-    return storage_->remove(id);
+    auto r = storage_->remove(id);
+    DBGExit("forget", "ok");
+    return r;
 }
 
 std::size_t MemoryFacade::forget_category(const std::string& category) {
-    if (!cfg_.enabled) return 0;
+    DBGEnter("forget_category");
+    if (!cfg_.enabled) { DBGExit("forget_category", "disabled"); return 0; }
     std::lock_guard<std::mutex> lock(mutex_);
+    DBGEnter("forget_category (locked)");
     ensure_loaded();
+    DBGExit("forget_category (locked)", "ok");
 
     std::size_t removed = 0;
     auto all = storage_->all_records();
@@ -162,13 +189,16 @@ std::size_t MemoryFacade::forget_category(const std::string& category) {
 }
 
 void MemoryFacade::clear() {
-    if (!cfg_.enabled) return;
+    DBGEnter("clear");
+    if (!cfg_.enabled) { DBGExit("clear", "disabled"); return; }
     std::lock_guard<std::mutex> lock(mutex_);
+    DBGEnter("clear (locked)");
     loaded_ = false;
     storage_ = std::make_unique<AppendOnlyStorage>(cfg_.dir);
     index_->rebuild();
     lifecycle_ = std::make_unique<MemoryLifecycle>();
     linker_ = std::make_unique<MemoryLinker>();
+    DBGExit("clear", "ok");
 }
 
 Entry MemoryFacade::to_entry(const Record& rec) const {
@@ -208,11 +238,15 @@ std::vector<Entry> MemoryFacade::hits_to_entries(const std::vector<SearchHit>& h
 std::vector<Entry> MemoryFacade::recall(const std::string& query,
                                          int top_k,
                                          const std::string& category) const {
-    if (!cfg_.enabled) return {};
+    DBGEnter("recall");
+    DBGText("recall", query);
+    if (!cfg_.enabled) { DBGExit("recall", "disabled"); return {}; }
     if (top_k <= 0) top_k = cfg_.recall_k;
 
     std::lock_guard<std::mutex> lock(mutex_);
+    DBGEnter("recall (locked)");
     ensure_loaded();
+    DBGExit("recall (locked)", "ok");
 
     std::vector<float> query_embedding;
     if (embedder_->available()) {
@@ -220,7 +254,9 @@ std::vector<Entry> MemoryFacade::recall(const std::string& query,
     }
 
     auto hits = index_->search(query_embedding, query, top_k, category);
-    return hits_to_entries(hits);
+    auto result = hits_to_entries(hits);
+    DBGExit("recall", "hits=" + std::to_string(result.size()));
+    return result;
 }
 
 std::optional<Entry> MemoryFacade::get_by_id(MemoryId id) const {
