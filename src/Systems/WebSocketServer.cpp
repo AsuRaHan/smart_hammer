@@ -109,6 +109,21 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
             Enqueue(ev.clientId, SafeDump(j));
         });
 
+    m_usageToken = m_events->Subscribe<Events::ChatUsage>(
+        [this](const Events::ChatUsage& ev) {
+            nlohmann::json j = {
+                {"type", "usage"},
+                {"payload", {
+                    {"chatId", ev.chatId},
+                    {"n_ctx",  ev.n_ctx},
+                    {"used",   ev.used},
+                    {"pct",    ev.pct},
+                    {"ok",     ev.ok}
+                }}
+            };
+            Enqueue(ev.clientId, SafeDump(j));
+        });
+
     // --- HTTP-сервер с WebSocket-эндпоинтом ---
     m_server.reset(new httplib::Server());
 
@@ -146,6 +161,7 @@ void WebSocketServer::Shutdown()
         if (m_listToken)       { m_events->Unsubscribe(m_listToken);       m_listToken       = 0; }
         if (m_toolCallToken)   { m_events->Unsubscribe(m_toolCallToken);   m_toolCallToken   = 0; }
         if (m_toolResultToken) { m_events->Unsubscribe(m_toolResultToken); m_toolResultToken = 0; }
+        if (m_usageToken)      { m_events->Unsubscribe(m_usageToken);      m_usageToken      = 0; }
     }
 
     if (m_server) m_server->stop();

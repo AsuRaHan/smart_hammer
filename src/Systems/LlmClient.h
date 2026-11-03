@@ -3,6 +3,7 @@
 #include "Events/ChatEvents.h"
 #include "Systems/ChatStore.h"
 #include "Tools/ITool.h"
+#include "Systems/ContextMeter.h"
 #include "Systems/McpClient.h"
 
 #include <atomic>
@@ -92,6 +93,17 @@ public:
 
     void SetStore(ChatStore* store) { m_store = store; }
 
+    // ── ContextMeter (Usage widget) ────────────────────────────────────────
+    // Токены текущего промпта / заполнение окна модели. UI опрашивает
+    // GetUsage() между ходами, чтобы рисовать полоску «84.04K / 262.14K».
+    ContextUsage GetUsage(const Events::ChatMessage&       input,
+                          const std::vector<StoredMessage>& history) const;
+
+    // Точное число токенов полного промпта (system + история + input).
+    // 0, если считать не удалось (ошибка связи/парсинга/сервер).
+    int CountPromptTokens(const Events::ChatMessage&       input,
+                          const std::vector<StoredMessage>& history) const;
+
 private:
     struct ToolCallAcc {
         std::string id;
@@ -143,6 +155,12 @@ private:
     ChatStore*                              m_store = nullptr;
 
     std::atomic<bool> m_abort{false};
+
+    // ── ContextMeter: окно модели (Usage widget).
+    // Точные токены промпта считает LlmClient::CountPromptTokens через
+    // /v1/chat/completions (llama.cpp не реализовал /v1/tokenize → 404).
+    // Здесь: n_ctx (окно), safety_margin (запас), MaxTokens() (лимит тримминга).
+    ContextMeter m_contextMeter;
 
     // ── диагностика (только логи, не влияет на логику) ────────────────
     int m_toolsExecutedThisTurn = 0;   // tool-вызовов, реально выполненных в текущем turn (reset в Chat())

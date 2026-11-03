@@ -184,17 +184,17 @@ bool Application::Init()
         if (!memoryEnabled) {
             spdlog::info("[Core] memory.enabled=false — MemorySystem не регистрируется.");
         }
-        SHam::LongTermMemory::Config memCfg;
+        SHam::Memory::MemoryConfig memCfg;
         memCfg.enabled            = memoryEnabled;
         memCfg.dir                = m_config->Get<std::string>("memory.dir", memCfg.dir);
         memCfg.default_category   = m_config->Get<std::string>("memory.default_category",
                                                                 memCfg.default_category);
         memCfg.max_memory_bytes   = m_config->Get<std::size_t>("memory.max_memory_bytes",
                                                                 memCfg.max_memory_bytes);
-        memCfg.compact_min_records = m_config->Get<std::size_t>("memory.compact_min_records",
-                                                                 memCfg.compact_min_records);
-        memCfg.compact_ratio      = m_config->Get<double>("memory.compact_ratio",
-                                                           memCfg.compact_ratio);
+        memCfg.compaction.min_records = m_config->Get<std::size_t>("memory.compact_min_records",
+                                                                 memCfg.compaction.min_records);
+        memCfg.compaction.ratio      = m_config->Get<double>("memory.compact_ratio",
+                                                           memCfg.compaction.ratio);
         memCfg.embedder.base_url  = m_config->Get<std::string>("memory.embedder.base_url",
                                                                 memCfg.embedder.base_url);
         memCfg.embedder.api_key   = m_config->Get<std::string>("memory.embedder.api_key",

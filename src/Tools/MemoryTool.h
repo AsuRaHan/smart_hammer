@@ -1,7 +1,10 @@
 #pragma once
 
 #include "ITool.h"
-#include "Rag/LongTermMemory.h"
+
+namespace SHam::Memory {
+class IMemory;
+}
 
 namespace SHam::Systems {
 
@@ -12,14 +15,11 @@ namespace SHam::Systems {
 // Отличается от rag_search: работает с короткими заметками (user memories),
 // не с файлами проекта, поддерживает категории и timestamp.
 //
-// LongTermMemory* передаётся в конструкторе (как WebSearchTool — apiKey). nullptr
-// означает "память недоступна" — тул сам это обрабатывает.
-//
-// NOTE: LongTermMemory — это SHam::LongTermMemory (namespace SHam), а не
-// SHam::Systems::LongTermMemory. Полное имя для избежания двусмысленности.
+// IMemory* передаётся в конструкторе. nullptr означает "память недоступна" — тул
+// сам это обрабатывает.
 class MemoryTool : public ITool {
 public:
-    explicit MemoryTool(SHam::LongTermMemory* memory) : m_memory(memory) {}
+    explicit MemoryTool(SHam::Memory::IMemory* memory) : m_memory(memory) {}
 
     std::string getName() const override;
     std::string getDescription() const override;
@@ -27,7 +27,7 @@ public:
     std::string execute(const nlohmann::json& args) const override;
 
 private:
-    SHam::LongTermMemory* m_memory = nullptr;
+    SHam::Memory::IMemory* m_memory = nullptr;
 
     // Максимум заметок в ответе recall.
     static constexpr int kMaxResults = 5;
