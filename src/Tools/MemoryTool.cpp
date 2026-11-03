@@ -1,6 +1,8 @@
 #include "Tools/MemoryTool.h"
 #include "Tools/ITool.h"
 
+#include "Memory/IMemory.h"
+
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
