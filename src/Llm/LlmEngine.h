@@ -4,6 +4,7 @@
 #include "Llm/ContextBudget.h"
 #include "Llm/LlmBackend.h"
 #include "Llm/LlmTypes.h"
+#include "Llm/LoopDetector.h"
 #include "Llm/MessageAssembler.h"
 #include "Llm/ToolExecutor.h"
 #include "Llm/ToolRegistry.h"
@@ -107,6 +108,7 @@ private:
     ToolResultHandler m_onToolResult = nullptr;
     std::stop_token   m_stop;
     bool              m_abort = false;
+    LoopDetector      m_loopDetector;
 };
 
 } // namespace SHam::Llm

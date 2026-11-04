@@ -1,7 +1,9 @@
 #include "Llm/LlmEngine.h"
+#include "Llm/LoopDetector.h"
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <exception>
+#include <fstream>
 
 namespace SHam::Llm {
 
@@ -58,6 +60,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     std::string finalReasoning;
     std::vector<StoredToolStep> collected;
     m_abort = false;
+    m_loopDetector.reset();
+    std::map<int, std::size_t> prevArgSizes;   // размер аргументов по индексу (НЕ static — сбрасывается в Chat)
     if (m_executor) m_executor->ResetTurn();
 
     try {
@@ -74,6 +78,28 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
 
             StreamCallback emitDelta = [&](const Chunk& c) {
                 if (m_stop.stop_requested() || m_abort) { stopped = true; return; }
+                
+                // 1. Отслеживаем обычный текст ответа
+                if (c.kind == ChunkKind::Content) {
+                    m_loopDetector.feed(c.text);
+                } 
+                // 2. Отслеживаем аргументы инструментов (защита от сломанного JSON)
+                else if (c.kind == ChunkKind::ToolCall) {
+                    // SseParser присылает ПОЛНУЮ строку аргументов в каждом чанке.
+                    // Кормим детектор только дельтой (прибавкой) через prevArgSizes.
+                    auto& prevSize = prevArgSizes[c.toolCall.index];
+                    if (c.toolCall.arguments.size() > prevSize) {
+                        std::string delta = c.toolCall.arguments.substr(prevSize);
+                        m_loopDetector.feed(delta);
+                        prevSize = c.toolCall.arguments.size();
+                    }
+                }
+
+                // Проверяем, не зациклились ли мы
+                if (m_loopDetector.is_looping()) {
+                    stopped = true;
+                    return;
+                }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -109,7 +135,24 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             std::vector<ToolCallDelta> toolCalls;
             for (auto& [idx, tc] : toolCallsAcc) toolCalls.push_back(tc);
 
-            if (stopped || toolCalls.empty()) {
+            if (stopped) {
+                if (m_loopDetector.is_looping()) {
+                    spdlog::warn("[LlmEngine] Loop detected! Aborting stream and prompting model to change approach.");
+                    // Добавляем системное сообщение, чтобы модель очнулась
+                    request.messages.push_back({
+                        {"role", "system"},
+                        {"content", "ВНИМАНИЕ: Ты зациклился в тексте или аргументах инструмента! ПРЕКРАТИ это. Сделай глубокий вдох, проанализируй задачу и смени подход."}
+                    });
+                    // Продолжаем цикл (следующая итерация)
+                    continue; 
+                }
+                // Если просто остановили пользователем
+                out.content = finalContent;
+                out.reasoning = finalReasoning;
+                out.tools = std::move(collected);
+                return out;
+            }
+            if (toolCalls.empty()) {
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
@@ -172,7 +215,29 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     request.model = m_cfg.model;
     request.maxTokens = m_cfg.maxTokens;
     request.temperature = m_cfg.temperature;
-
+    // --- ЛОГИРОВАНИЕ ПРОМПТА ДЛЯ ДЕБАГА ---
+    if (spdlog::get_level() <= spdlog::level::debug) {
+        std::ofstream dump("last_prompt.json");
+        if (dump.is_open()) {
+            nlohmann::json j;
+            j["messages"] = request.messages;
+            
+            // Вручную сериализуем инструменты, так как nlohmann::json 
+            // не умеет автоматически конвертировать std::vector<ToolSpec>
+            nlohmann::json jTools = nlohmann::json::array();
+            for (const auto& t : request.tools) {
+                jTools.push_back({
+                    {"name", t.name},
+                    {"description", t.description},
+                    {"parameters", t.parameters}
+                });
+            }
+            j["tools"] = jTools;
+            
+            dump << j.dump(2);
+        }
+    }
+    // ---------------------------------------
     return request;
 }
 

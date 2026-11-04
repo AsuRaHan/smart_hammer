@@ -292,7 +292,10 @@ void AgentSystem::WorkerLoop(std::stop_token st)
 
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
-    spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
+    // Обёртка ловит ЛЮБОЕ исключение (из BuildRequest, из m_store, из LlmClient и т.п.),
+    // чтобы воркер-потоковый цикл не умер. Всё, что уже сохранено на диске до падения, остаётся.
+    try {
+        spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
 
     // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
     // тёрн без картинок идёт как раньше (attachments = {} по умолчанию).
@@ -358,17 +361,8 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         }
     }
     SHam::Llm::LlmEngine::ThinkResult result;
-    if (m_llmClient)
-        result = m_llmClient->Chat(ev, history);
-// if (!result.isError && result.content.empty() && !result.reasoning.empty()) {
-//     // Модель ушла в размышления и не дала ответ
-//     result.content = "⚠️ Модель не успела сформулировать ответ (превышен лимит токенов). Увеличьте max_tokens.";
-// }
-    // Tool-call'ы уже записаны LlmClient'ом внутри tool-loop (crash-safety: если процесс упадёт
-    // на N-й итерации, всё до неё сохранено на диске). Повторно их писать НЕ надо — это приводило
-    // к дублям tool_call в JSON.
-    //
-    // Финальное assistant-сообщение turn'а — одно, с полем reasoning.
+    if (m_llmClient) result = m_llmClient->Chat(ev, history);
+
     if (!result.isError && !result.content.empty()) {
         m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning);
     }
@@ -383,6 +377,19 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         m_events->Emit(std::move(resp));
         m_events->Emit(Events::ChatListChanged{});
     }
+
+    }catch (const std::exception& e) {
+        // ЛОВИМ ЛЮБОЕ ИСКЛЮЧЕНИЕ, чтобы не убить воркер
+        spdlog::critical("[AgentSystem] CRITICAL ERROR in HandleTask: {}", e.what());
+
+        Events::ChatResponse resp;
+        resp.clientId  = ev.clientId;
+        resp.chatId    = ev.chatId;
+        resp.text      = "Внутренняя ошибка агента: " + std::string(e.what());
+        resp.isError   = true;
+        if (m_events) m_events->Emit(std::move(resp));
+    }
+
 }
 
 } // namespace SHam::Systems
