@@ -61,6 +61,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     std::vector<StoredToolStep> collected;
     m_abort = false;
     m_loopDetector.reset();
+    int loopCount = 0;
+
     std::map<int, std::size_t> prevArgSizes;   // размер аргументов по индексу (НЕ static — сбрасывается в Chat)
     if (m_executor) m_executor->ResetTurn();
 
@@ -137,21 +139,35 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
 
             if (stopped) {
                 if (m_loopDetector.is_looping()) {
-                    spdlog::warn("[LlmEngine] Loop detected! Aborting stream and prompting model to change approach.");
-                    // Добавляем системное сообщение, чтобы модель очнулась
+                    loopCount++;
+                    spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
+
+                    // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
+                    if (loopCount >= 3) {
+                        spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
+                        out.isError = true;
+                        out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
+                        out.reasoning = finalReasoning;
+                        return out;
+                    }
+
+                    // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
                     request.messages.push_back({
-                        {"role", "system"},
-                        {"content", "ВНИМАНИЕ: Ты зациклился в тексте или аргументах инструмента! ПРЕКРАТИ это. Сделай глубокий вдох, проанализируй задачу и смени подход."}
+                        {"role", "user"}, 
+                        {"content", "СТОП! Ты зациклился и повторяешь один и тот же текст в размышлениях."}
                     });
+                    m_loopDetector.reset();
                     // Продолжаем цикл (следующая итерация)
                     continue; 
                 }
-                // Если просто остановили пользователем
+                
+                // Если просто остановили пользователем (нажата кнопка Стоп)
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
             }
+
             if (toolCalls.empty()) {
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
