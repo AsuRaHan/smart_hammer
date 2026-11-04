@@ -205,6 +205,31 @@ bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, c
 
         messages.push_back({{"role", "tool"}, {"tool_call_id", a.id}, {"content", result}});
 
+        // 2. АВТОКОРРЕКЦИЯ: если инструмент вернул ошибку (особенно JSON),
+        // подсказываем модели, что делать, чтобы она не сдалась и исправила аргументы.
+        if (result.find("Error:") == 0) {
+            spdlog::warn("[LlmEngine] Tool '{}' failed: {}", a.name, Preview(result, 100));
+
+            std::string hint = "Инструмент вернул ошибку. Проанализируй её:\n" + result + "\n\n";
+
+            // Если это ошибка JSON (ToolExecutor вернул именно такую строку)
+            if (result.find("bad JSON arguments") != std::string::npos) {
+                hint += "Ты сгенерировал невалидный JSON. Пожалуйста, исправь синтаксис. "
+                        "Если ты пытался записать большой файл, СДЕЛАЙ ЭТО ПО ЧАСТЯМ через edit_file или write_file с меньшим содержимым.";
+            } else if (result.find("old_string not found") != std::string::npos) {
+                hint += "Фрагмент для замены не найден. Перечитай файл через read_file и скопируй old_string ТОЧНО, "
+                        "включая все отступы и пробелы.";
+            } else {
+                hint += "Попробуй исправить аргументы или выбери другой подход.";
+            }
+
+            // Добавляем системную подсказку, чтобы модель увидела её в следующей итерации
+            messages.push_back({
+                {"role", "system"},
+                {"content", "АВТОКОРРЕКЦИЯ АГЕНТА: " + hint}
+            });
+        }
+
         StoredToolStep storedStep{step.callId, step.name, step.arguments, step.result};
         collected.push_back(storedStep);
         iterSteps.push_back(storedStep);
