@@ -10,9 +10,9 @@ LegacyLongTermMemoryAdapter::LegacyLongTermMemoryAdapter(
 
 LegacyLongTermMemoryAdapter::~LegacyLongTermMemoryAdapter() = default;
 
-SHam::LongTermMemory::Entry LegacyLongTermMemoryAdapter::to_legacy_entry(
+Memory::Entry LegacyLongTermMemoryAdapter::to_legacy_entry(
     const Memory::Entry& e) {
-    SHam::LongTermMemory::Entry le;
+    Memory::Entry le;
     le.id = e.id;
     le.text = e.text;
     le.category = e.category;
@@ -52,15 +52,15 @@ Memory::Entry LegacyLongTermMemoryAdapter::from_legacy_entry(
     return ne;
 }
 
-SHam::LongTermMemory::Config LegacyLongTermMemoryAdapter::to_legacy_config(
+MemoryConfig LegacyLongTermMemoryAdapter::to_legacy_config(
     const MemoryConfig& cfg) {
-    SHam::LongTermMemory::Config lc;
+    MemoryConfig lc;
     lc.dir = cfg.dir;
     lc.enabled = cfg.enabled;
     lc.embedder.mode =
         cfg.embedder.mode == EmbedderConfig::Mode::kRemote
-            ? SHam::LongTermMemory::EmbedderMode::kRemote
-            : SHam::LongTermMemory::EmbedderMode::kNone;
+            ? EmbedderConfig::Mode::kRemote
+            : EmbedderConfig::Mode::kNone;
     lc.embedder.base_url = cfg.embedder.base_url;
     lc.embedder.api_key = cfg.embedder.api_key;
     lc.embedder.model = cfg.embedder.model;
@@ -73,8 +73,8 @@ SHam::LongTermMemory::Config LegacyLongTermMemoryAdapter::to_legacy_config(
     lc.max_memory_bytes = cfg.max_memory_bytes;
     lc.default_category = cfg.default_category;
     lc.recall_k = cfg.recall_k;
-    lc.compact_min_records = cfg.compaction.min_records;
-    lc.compact_ratio = cfg.compaction.ratio;
+    lc.compaction.min_records = cfg.compaction.min_records;
+    lc.compaction.ratio = cfg.compaction.ratio;
     return lc;
 }
 
@@ -97,63 +97,63 @@ void LegacyLongTermMemoryAdapter::clear() {
 }
 
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall(const std::string& query,
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall(const std::string& query,
                                                         int top_k,
                                                         const std::string& category) {
     auto entries = memory_->recall(query, top_k, category);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
 }
 
-std::optional<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::get_by_id(MemoryId id) {
+std::optional<Memory::Entry> LegacyLongTermMemoryAdapter::get_by_id(MemoryId id) {
     auto opt = memory_->get_by_id(id);
     if (!opt) return std::nullopt;
     return to_legacy_entry(*opt);
 }
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall_status(
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall_status(
     const std::string& query, int top_k, const std::string& status_filter) {
     auto entries = memory_->recall_status(query, top_k, status_filter);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
 }
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall_priority(
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall_priority(
     const std::string& query, int top_k, const std::string& min_priority) {
     auto entries = memory_->recall_priority(query, top_k, min_priority);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
 }
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall_tags(
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall_tags(
     const std::string& query, int top_k,
     const std::vector<std::string>& required_tags) {
     auto entries = memory_->recall_tags(query, top_k, required_tags);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
 }
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall_referenced(
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall_referenced(
     MemoryId id, int top_k, const std::string& category) {
     auto entries = memory_->recall_referenced(id, top_k, category);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
 }
 
-std::vector<SHam::LongTermMemory::Entry> LegacyLongTermMemoryAdapter::recall_dependents(
+std::vector<Memory::Entry> LegacyLongTermMemoryAdapter::recall_dependents(
     MemoryId id, int top_k, const std::string& category) {
     auto entries = memory_->recall_dependents(id, top_k, category);
-    std::vector<SHam::LongTermMemory::Entry> out;
+    std::vector<Memory::Entry> out;
     out.reserve(entries.size());
     for (const auto& e : entries) out.push_back(to_legacy_entry(e));
     return out;
@@ -195,9 +195,9 @@ bool LegacyLongTermMemoryAdapter::update_metadata(
                                     project, branch, commit_hash);
 }
 
-SHam::LongTermMemory::Stats LegacyLongTermMemoryAdapter::stats() {
+Memory::Stats LegacyLongTermMemoryAdapter::stats() {
     auto s = memory_->stats();
-    SHam::LongTermMemory::Stats out;
+    Memory::Stats out;
     out.memory_count = s.memory_count;
     out.physical_records = s.physical_records;
     out.byte_count = s.byte_count;
@@ -207,9 +207,9 @@ SHam::LongTermMemory::Stats LegacyLongTermMemoryAdapter::stats() {
 
 bool LegacyLongTermMemoryAdapter::enabled() { return memory_->enabled(); }
 
-SHam::LongTermMemory::DetailedStats LegacyLongTermMemoryAdapter::detailed_stats() {
+Memory::DetailedStats LegacyLongTermMemoryAdapter::detailed_stats() {
     auto s = memory_->detailed_stats();
-    SHam::LongTermMemory::DetailedStats out;
+    Memory::DetailedStats out;
     out.total_count = s.total_count;
     out.active_count = s.active_count;
     out.completed_count = s.completed_count;
@@ -221,17 +221,17 @@ SHam::LongTermMemory::DetailedStats LegacyLongTermMemoryAdapter::detailed_stats(
     return out;
 }
 
-const SHam::LongTermMemory::Config& LegacyLongTermMemoryAdapter::config() {
-    static SHam::LongTermMemory::Config legacy_cfg = to_legacy_config(memory_->config());
+const MemoryConfig& LegacyLongTermMemoryAdapter::config() {
+    static MemoryConfig legacy_cfg = to_legacy_config(memory_->config());
     return legacy_cfg;
 }
 
-void LegacyLongTermMemoryAdapter::set_config(const SHam::LongTermMemory::Config& cfg) {
+void LegacyLongTermMemoryAdapter::set_config(const MemoryConfig& cfg) {
     MemoryConfig mc;
     mc.dir = cfg.dir;
     mc.enabled = cfg.enabled;
     mc.embedder.mode =
-        cfg.embedder.mode == SHam::LongTermMemory::EmbedderMode::kRemote
+        cfg.embedder.mode == EmbedderConfig::Mode::kRemote
             ? EmbedderConfig::Mode::kRemote
             : EmbedderConfig::Mode::kNone;
     mc.embedder.base_url = cfg.embedder.base_url;
@@ -246,8 +246,8 @@ void LegacyLongTermMemoryAdapter::set_config(const SHam::LongTermMemory::Config&
     mc.max_memory_bytes = cfg.max_memory_bytes;
     mc.default_category = cfg.default_category;
     mc.recall_k = cfg.recall_k;
-    mc.compaction.min_records = cfg.compact_min_records;
-    mc.compaction.ratio = cfg.compact_ratio;
+    mc.compaction.min_records = cfg.compaction.min_records;
+    mc.compaction.ratio = cfg.compaction.ratio;
     memory_->set_config(mc);
 }
 

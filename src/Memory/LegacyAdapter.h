@@ -7,8 +7,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Rag/LongTermMemory.h"  // старый API — оставляем как есть, берём типы Entry/Config
 #include "IMemory.h"
+#include "MemoryEntry.h"
+#include "MemoryConfig.h"  // новый API — берём здесь типы Entry/Config/Stats
 
 namespace SHam::Memory {
 
@@ -17,12 +18,6 @@ namespace SHam::Memory {
 // в новую подсистему. Не наследуется от LongTermMemory (её методы не виртуальны).
 class LegacyLongTermMemoryAdapter {
 public:
-    using MemoryId = std::uint32_t;
-    using Entry = SHam::LongTermMemory::Entry;
-    using Config = SHam::LongTermMemory::Config;
-    using Stats = SHam::LongTermMemory::Stats;
-    using DetailedStats = SHam::LongTermMemory::DetailedStats;
-
     explicit LegacyLongTermMemoryAdapter(std::unique_ptr<IMemory> memory);
     ~LegacyLongTermMemoryAdapter();
 
@@ -83,8 +78,8 @@ public:
     Stats stats();
     bool enabled();
     DetailedStats detailed_stats();
-    const Config& config();
-    void set_config(const Config& cfg);
+    const MemoryConfig& config();
+    void set_config(const MemoryConfig& cfg);
     void save();
     bool compact();
 
@@ -94,7 +89,7 @@ private:
     std::unique_ptr<IMemory> memory_;
 
     static Entry to_legacy_entry(const Memory::Entry& e);
-    static Config to_legacy_config(const MemoryConfig& cfg);
+    static MemoryConfig to_legacy_config(const MemoryConfig& cfg);
     static Memory::Entry from_legacy_entry(const Entry& e);
 };
 
