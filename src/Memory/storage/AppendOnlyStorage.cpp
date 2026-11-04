@@ -1,6 +1,7 @@
 #include "AppendOnlyStorage.h"
 
 #include "Core/Log.h"
+#include "Memory/storage/Base64.h"
 
 #include <nlohmann/json.hpp>
 
@@ -10,6 +11,18 @@
 #include <sstream>
 
 namespace SHam::Memory {
+
+// Кодируем embedding в base64, чтобы он влез в JSON-строку (вектор float[] в
+// JSON нельзя хранить напрямую). Пустой embedding -> пустая строка.
+static std::string embed_to_b64(const std::vector<float>& v) {
+    if (v.empty()) return {};
+    return Base64::encode_float(v.data(), static_cast<int>(v.size()));
+}
+
+static std::vector<float> b64_to_embed(const std::string& s) {
+    if (s.empty()) return {};
+    return Base64::decode_float(s);
+}
 
 AppendOnlyStorage::AppendOnlyStorage(std::string dir)
     : dir_(std::move(dir)), path_(dir_ / "memory.bin") {}
@@ -36,6 +49,7 @@ std::string AppendOnlyStorage::serialize(const Record& rec) const {
     j["project"] = rec.project;
     j["branch"] = rec.branch;
     j["commit_hash"] = rec.commit_hash;
+    j["embedding_b64"] = embed_to_b64(rec.embedding);
     return j.dump();
 }
 
@@ -58,6 +72,9 @@ Record AppendOnlyStorage::deserialize(const std::string& json) const {
         rec.project = j.value("project", std::string{});
         rec.branch = j.value("branch", std::string{});
         rec.commit_hash = j.value("commit_hash", std::string{});
+        // Эмбеддинг восстанавливаем из base64 (если размер не совпадает с dim_,
+        // HNSW пропустит его при rebuild — см. add()).
+        rec.embedding = b64_to_embed(j.value("embedding_b64", std::string{}));
     } catch (const std::exception& e) {
         spdlog::warn("[AppendOnlyStorage] deserialize error: {}", e.what());
     }
@@ -116,23 +133,36 @@ bool AppendOnlyStorage::save() {
 MemoryId AppendOnlyStorage::append(const Record& rec) {
     ensure_dir();
 
+    std::error_code ec;
+    auto sz = std::filesystem::file_size(path_, ec);
+    const bool fresh = ec || sz < sizeof(FileHeader);   // файла нет или он без заголовка
+
     MemoryId id = next_id_++;
     physical_records_++;
 
     Record r = rec;
     r.id = id;
-    r.created_at = rec.created_at ? rec.created_at : static_cast<std::int64_t>(std::time(nullptr));
+    r.created_at = rec.created_at ? rec.created_at
+                                  : static_cast<std::int64_t>(std::time(nullptr));
     r.updated_at = r.created_at;
-
     id_to_index_[id] = records_.size();
     records_.push_back(r);
 
-    std::ofstream out(path_, std::ios::binary | std::ios::app);
-    if (!out) {
-        spdlog::error("[AppendOnlyStorage] cannot append to {}", path_.string());
-        return 0;
+    if (fresh) {
+        // Единый путь: заголовок + все живые записи. Лечит и «файла нет»,
+        // и «файл без заголовка после прошлого рестарта».
+        if (!rewrite_all_locked()) {
+            records_.pop_back();
+            id_to_index_.erase(id);
+            physical_records_--;
+            return 0;
+        }
+        return id;
     }
 
+    // Инкрементальный append — только если заголовок уже на месте.
+    std::ofstream out(path_, std::ios::binary | std::ios::app);
+    if (!out) { spdlog::error("[AppendOnlyStorage] cannot append"); return 0; }
     std::string json = serialize(r);
     std::uint8_t alive = 1;
     std::uint32_t len = static_cast<std::uint32_t>(json.size());
@@ -140,12 +170,7 @@ MemoryId AppendOnlyStorage::append(const Record& rec) {
     out.write(reinterpret_cast<const char*>(&len), 4);
     out.write(json.data(), len);
     out.flush();
-
-    if (!out) {
-        spdlog::error("[AppendOnlyStorage] write error");
-        return 0;
-    }
-
+    if (!out) return 0;
     return id;
 }
 

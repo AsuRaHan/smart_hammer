@@ -8,206 +8,302 @@
 
 #include <ctime>
 #include <sstream>
+#include <string>
 
 namespace SHam::Systems {
 
-// Локальный Preview: LlmClient.cpp держит свою копию в анонимном namespace,
-// до которой из других .cpp добраться нельзя. MemoryTool.cpp — единственный
-// потребитель Preview вне этих .cpp, поэтому дубликатим здесь.
-static std::string Preview(const std::string& s, std::size_t n) {
+namespace {
+
+const char* kToolName = "memory";
+
+std::string Preview(const std::string& s, std::size_t n) {
     return s.size() <= n ? s : s.substr(0, n) + "...";
 }
 
-// === DEBUG: отладочный ввод для поиска deadlock'а в памяти ===
-static void DBGEnter(const char* who) {
+void DBGEnter(const char* who) {
     SPDLOG_TRACE("[DBG:memory] ENTER {}", who);
 }
-static void DBGText(const char* who, const std::string& t) {
+void DBGText(const char* who, const std::string& t) {
     SPDLOG_TRACE("[DBG:memory] {} text len={} | preview='{}'",
                  who, t.size(), Preview(t, 120));
 }
-static void DBGExit(const char* who, const std::string& res) {
+void DBGExit(const char* who, const std::string& res) {
     SPDLOG_TRACE("[DBG:memory] EXIT {} res len={} | preview='{}'",
                  who, res.size(), Preview(res, 120));
 }
-// === Конец DEBUG ===
 
-std::string MemoryTool::getName() const { return "memory"; }
-
-std::string MemoryTool::getDescription() const {
-    return
-        "Долговременная память агента: запоминает короткие заметки и потом "
-        "находит их по смыслу (векторный поиск по эмбеддингам + гибридно по "
-        "ключевым словам). Для разовых фактов, настроек, наблюдений, которые "
-        "нужно вспомнить позже — не для поиска кода в проекте (это rag_search).\n"
-        "\n"
-        "Параметры:\n"
-        "  text: заметка для запоминания (обязательна, не пустая). Ограничение "
-        "по размеру (обычно до 4096 символов).\n"
-        "  category: опционально — категория заметки (todo, refactor, hint, "
-        "general и т.д.). Если не задана — используется default_category.\n"
-        "  is_recall: опционально — явный переключатель режима. Если не задан — "
-        "по умолчанию recall.\n"
-        "\n"
-        "Как пользоваться:\n"
-        "  - remember: запомнить что-то важное (решение, настройку, TODO, "
-        "вывод команды). Явно включить: {\"text\":..., \"is_recall\": false}.\n"
-        "  - recall: вспомнить релевантные заметки по запросу (query). Можно "
-        "передать category, чтобы искать только по одной категории.\n"
-        "\n"
-        "Приоритет dispatch (без is_recall):\n"
-        "  - category задан  -> recall с фильтром по этой категории;\n"
-        "  - category пуст   -> recall (чистый семантический поиск).\n"
-        "\n"
-        "Когда использовать:\n"
-        "  - Нужно запомнить факт или решение и вернуться к нему позже.\n"
-        "  - Есть набор связанных заметок, которые стоит пересмотреть.\n"
-        "\n"
-        "Если память недоступна (LongTermMemory не инициализирована) или ответ "
-        "содержит {\"error\": ...} — проверь, что memory.enabled=true в "
-        "config.json и embedder доступен.";
+nlohmann::json error_json(const std::string& msg) {
+    nlohmann::json j;
+    j["error"] = msg;
+    return j;
 }
 
+std::string dump_safe(const nlohmann::json& j) {
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+// Формат времени для ответа recall.
+std::string format_time(std::time_t t) {
+    if (t == 0) return {};
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    localtime_s(&tm_buf, &t);
+#else
+    localtime_r(&t, &tm_buf);
+#endif
+    char buf[32] = {0};
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
+    return buf;
+}
+
+} // namespace
+
+std::string MemoryTool::getName() const { return kToolName; }
+
+// ---------------------------------------------------------------------------
+// Описание для LLM. Модель читает это перед каждым вызовом — поэтому здесь
+// должно быть явно: что делает тул, в каком режиме по умолчанию, как
+// переключать режимы и как формулировать text.
+// ---------------------------------------------------------------------------
+std::string MemoryTool::getDescription() const {
+    return
+        "Долговременная память агента. Сохраняет короткие заметки (факты, "
+        "решения, настройки, TODO, наблюдения) и находит их позже по смыслу "
+        "(векторный поиск по эмбеддингам + гибридно по ключевым словам).\n"
+        "\n"
+        "Два режима — remember (запись) и recall (поиск).\n"
+        "Режим по умолчанию — remember. Это главное отличие от rag_search: "
+        "memory — про «запомни это и верни позже», rag_search — про «найди в "
+        "файлах проекта».\n"
+        "\n"
+        "=== КОГДА REMEMBER ===\n"
+        "  • Пользователь сказал «запомни», «не забудь», «учти на будущее».\n"
+        "  • Принято решение, которое пригодится в следующих сессиях.\n"
+        "  • Зафиксирована настройка, путь, конфиг, который легко забыть.\n"
+        "  • Создан TODO/баг/идея, которые нужно не потерять.\n"
+        "Формулируй text как самостоятельную заметку: без местоимений вроде "
+        "«это», «тут», «там». Пиши так, чтобы через месяц было понятно без "
+        "контекста разговора.\n"
+        "\n"
+        "=== КОГДА RECALL ===\n"
+        "  • Перед действием проверить, не решали ли это раньше.\n"
+        "  • Пользователь ссылается на прошлое («как мы тогда…», «что я "
+        "говорил про…»).\n"
+        "  • Нужен контекст по теме — сначала recall, потом спрашивать.\n"
+        "Формулируй text как поисковый запрос: ключевые слова темы, а не "
+        "целое предложение.\n"
+        "\n"
+        "=== ПАРАМЕТРЫ ===\n"
+        "  text     (string, обязательно) — заметка для remember или запрос "
+        "для recall. Непустая строка. Для remember — до 4096 символов UTF-8.\n"
+        "  mode     (string, опционально) — \"remember\" или \"recall\". Если "
+        "не задан — remember.\n"
+        "  category (string, опционально) — тематическая метка заметки: "
+        "todo, bugfix, refactor, hint, feature, general и т.п. При remember "
+        "сохраняется вместе с заметкой; при recall — фильтр (искать только "
+        "в этой категории). Если не задан при remember — категория "
+        "определяется автоматически по тексту.\n"
+        "  top_k    (integer, опционально) — сколько заметок вернуть при "
+        "recall (1–5, по умолчанию 5). При remember игнорируется.\n"
+        "  is_recall (boolean, устаревший) — алиас режима. Используй mode, "
+        "а не is_recall.\n"
+        "\n"
+        "=== ПРИМЕРЫ ===\n"
+        "  Запомнить решение:\n"
+        "    {\"text\": \"Память агента хранится в data/ltm/memory.bin, "
+        "формат — JSON-строки с base64-эмбеддингами.\", "
+        "\"category\": \"architecture\"}\n"
+        "  Вспомнить по теме:\n"
+        "    {\"mode\": \"recall\", \"text\": \"где хранится память агента\"}\n"
+        "  Вспомнить только TODO:\n"
+        "    {\"mode\": \"recall\", \"text\": \"незакрытые задачи\", "
+        "\"category\": \"todo\", \"top_k\": 3}\n"
+        "\n"
+        "=== ЧТО ВОЗВРАЩАЕТ ===\n"
+        "  remember → строка «Сохранено: заметка id=N…» или {\"error\": ...}.\n"
+        "  recall   → пронумерованный список заметок с score, категорией и "
+        "датой. Если ничего не найдено — явно об этом сообщает.\n"
+        "\n"
+        "=== ЕСЛИ НЕ РАБОТАЕТ ===\n"
+        "  {\"error\": \"MemorySystem недоступен…\"} — проверь memory.enabled "
+        "в config.json и что embedder-сервис запущен. При недоступном "
+        "embedder remember сохраняет заметку только для keyword-поиска.";
+}
+
+// ---------------------------------------------------------------------------
+// JSON Schema параметров.
+// ---------------------------------------------------------------------------
 nlohmann::json MemoryTool::getParameters() const {
     return {
         {"type", "object"},
         {"properties", {
             {"text", {
                 {"type", "string"},
-                {"description", "Текст заметки для запоминания или запрос для поиска (не пустой)."}
+                {"description",
+                 "Текст заметки (для remember) или поисковый запрос (для "
+                 "recall). Непустая строка. Для remember формулируй как "
+                 "самостоятельную заметку без местоимений."}
+            }},
+            {"mode", {
+                {"type", "string"},
+                {"enum", nlohmann::json::array({"remember", "recall"})},
+                {"description",
+                 "Режим работы. remember — сохранить text в память; recall — "
+                 "найти релевантные заметки. По умолчанию remember."}
             }},
             {"category", {
                 {"type", "string"},
-                {"description", "Категория заметки (todo, refactor, hint, general и т.д.). "
-                 "Если пустой — используется default_category. При recall без is_recall "
-                 "служит как фильтр по категории (только заметки этой категории)."}
+                {"description",
+                 "Тематическая метка: todo, bugfix, refactor, hint, feature, "
+                 "general и т.п. При remember сохраняется с заметкой (если не "
+                 "задана — определяется автоматически). При recall — фильтр "
+                 "по категории."}
             }},
             {"top_k", {
                 {"type", "integer"},
-                {"description", "Сколько заметок вернуть из поиска (1-" + std::to_string(kMaxResults) + ")."},
-                {"default", kMaxResults}
+                {"minimum", 1},
+                {"maximum", kMaxResults},
+                {"default", kMaxResults},
+                {"description",
+                 "Сколько заметок вернуть при recall (1–" +
+                 std::to_string(kMaxResults) + "). При remember игнорируется."}
+            }},
+            {"is_recall", {
+                {"type", "boolean"},
+                {"description",
+                 "[устаревший] Алиас mode: true = recall, false = remember. "
+                 "Используй mode."}
             }}
         }},
         {"required", {"text"}}
     };
 }
 
+// ---------------------------------------------------------------------------
+// execute
+// ---------------------------------------------------------------------------
 std::string MemoryTool::execute(const nlohmann::json& args) const {
+    DBGEnter("execute");
+    DBGText("execute", args.value("text", std::string{}));
 
-        DBGEnter("execute");
-        DBGText("execute", args.value("text", std::string{}));
-        if (!m_memory) {
-            nlohmann::json j;
-            j["error"] = "MemorySystem недоступен. Убедитесь, что memory.enabled=true "
-                         "в config.json и embedder доступен.";
-            return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (!m_memory) {
+        return dump_safe(error_json(
+            "MemorySystem недоступен. Убедитесь, что memory.enabled=true "
+            "в config.json и embedder доступен."));
+    }
+
+    const std::string text = args.value("text", std::string{});
+    if (text.empty()) {
+        return dump_safe(error_json(
+            "Отсутствует обязательный аргумент 'text' (непустая строка)."));
+    }
+
+    // --- Выбор режима -------------------------------------------------------
+    // Приоритет: mode > is_recall > remember (дефолт).
+    enum class Mode { kRemember, kRecall };
+    Mode mode = Mode::kRemember;
+    bool explicit_mode = false;
+
+    if (args.contains("mode") && args["mode"].is_string()) {
+        const std::string m = args["mode"].get<std::string>();
+        if (m == "remember") { mode = Mode::kRemember; explicit_mode = true; }
+        else if (m == "recall") { mode = Mode::kRecall; explicit_mode = true; }
+        else {
+            return dump_safe(error_json(
+                "Неизвестное значение mode='" + m +
+                "'. Допустимо: \"remember\" или \"recall\"."));
+        }
+    } else if (args.contains("is_recall") && args["is_recall"].is_boolean()) {
+        mode = args["is_recall"].get<bool>() ? Mode::kRecall : Mode::kRemember;
+        explicit_mode = true;
+        SPDLOG_DEBUG("[Tool:memory] is_recall указан — используй mode вместо него");
+    }
+
+    const bool has_category = args.contains("category")
+        && args["category"].is_string()
+        && !args["category"].get<std::string>().empty();
+    const std::string category = args.value("category", std::string{});
+
+    SPDLOG_INFO("[Tool:memory] dispatch mode={} explicit={} text_len={} "
+                "category='{}'",
+                mode == Mode::kRecall ? "recall" : "remember",
+                explicit_mode, text.size(), category);
+
+    // --- RECALL -------------------------------------------------------------
+    if (mode == Mode::kRecall) {
+        int top_k = kMaxResults;
+        if (args.contains("top_k") && args["top_k"].is_number_integer()) {
+            top_k = args["top_k"].get<int>();
+            if (top_k < 1) top_k = 1;
+            if (top_k > kMaxResults) top_k = kMaxResults;
         }
 
-        // TODO(UTF-8): j.dump() здесь по-прежнему в strict mode — при тексте с
-        // повреждённым UTF-8 (например, обрывом многобайтового символа, 0xD1 без
-        // лидирующего 0xD0) nlohmann/json 3.12 кидает type_error.316
-        // ("incomplete UTF-8 string; last byte: 0xD1") из serializer.hpp.
-        // Пока маскируем replace-mode в остальном коде (LlmClient/HttpServer/ChatStore
-        // уже используют ::replace). Но это скрывает реальный обрыв строки где-то выше:
-        // надо найти, где русская строка обрезается на 1 байт, а не только молча её режем.
+        SPDLOG_INFO("[Tool:memory] recall text='{}' category='{}' top_k={}",
+                    text, category, top_k);
+        DBGEnter("recall");
+        auto hits = m_memory->recall(text, top_k,
+                                     has_category ? category : std::string{});
+        DBGExit("recall", "hits=" + std::to_string(hits.size()));
 
-        const std::string text = args.value("text", std::string{});
-        if (text.empty()) {
-            nlohmann::json j;
-            j["error"] = "Отсутствует обязательный аргумент 'text' (непустая строка).";
-            return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-        }
+        std::ostringstream out;
+        out << "Память по запросу '" << text << "' (найдено "
+            << hits.size() << " заметок):\n\n";
 
-        // Определяем, remember или recall.
-        //
-        // Приоритет:
-        //   1) Явный флаг is_recall=true  -> recall (category, если передан, = фильтр).
-        //   2) Явный флаг is_recall=false -> remember.
-        //   3) Без флага:
-        //        - есть category -> recall с фильтром по этой категории;
-        //        - category пуст  -> recall (чистый семантический поиск).
-        //
-        // Раньше: presence category => remember (recall только без категории).
-        // Так «recall с категорией» работал как remember — исправляем.
-        const bool has_category = args.contains("category")
-            && args["category"].is_string()
-            && !args["category"].get<std::string>().empty();
-        const bool is_recall = args.contains("is_recall")
-            ? args["is_recall"].is_boolean() && args["is_recall"].get<bool>()
-            : true;  // без флага — всегда recall (с фильтром по category, если задан)
-
-        //DBGEnter("dispatch", is_recall ? "recall" : "remember");
-        SPDLOG_INFO("[Tool:memory] dispatch text_len={} recall={} has_category={}",
-                    text.size(), is_recall, has_category);
-
-        if (is_recall) {
-            int top_k = kMaxResults;
-            if (args.contains("top_k") && args["top_k"].is_number_integer()) {
-                top_k = args["top_k"].get<int>();
-                if (top_k < 1) top_k = 1;
-                if (top_k > kMaxResults) top_k = kMaxResults;
-            }
-            const std::string category = args.value("category", std::string{});
-            if (category.empty() && !has_category) {
-                SPDLOG_INFO("[Tool:memory] recall no-category text='{}' top_k={}", text, top_k);
-            } else {
-                SPDLOG_INFO("[Tool:memory] recall category='%s' text='{}' top_k={}",
-                            category.c_str(), text, top_k);
-            }
-            DBGEnter("recall");
-            auto hits = m_memory->recall(text, top_k, category);
-            DBGExit("recall", "hits=" + std::to_string(hits.size()));
-
-            std::ostringstream out;
-            out << "Память по запросу '" << text << "' (найдено " << hits.size()
-                << " заметок):\n\n";
-
-            if (hits.empty()) {
-                out << "По запросу ничего не найдено в долговременной памяти. "
-                    << "Попробуйте сформулировать иначе или проверьте, что заметки "
-                    << "были добавлены через remember.";
-                return out.str();
-            }
-
-            for (size_t i = 0; i < hits.size(); ++i) {
-                const auto& e = hits[i];
-                out << (i + 1) << ". [score=" << e.score << "] " << e.text << "\n";
-                if (!e.category.empty()) {
-                    out << "    Категория: " << e.category;
-                }
-                if (e.created_at != 0) {
-                    const char* ts = std::asctime(localtime(&e.created_at));
-                    out << "    (" << (ts ? ts : "?") << ")";
-                }
-                out << "\n\n";
-            }
-
+        if (hits.empty()) {
+            out << "По запросу ничего не найдено в долговременной памяти.\n"
+                << "• Если ты хотел ЗАПОМНИТЬ этот текст — вызови tool в "
+                << "режиме remember (mode: \"remember\" или без mode).\n"
+                << "• Если это действительно поиск — сформулируй иначе "
+                << "(ключевые слова темы вместо целого предложения).";
             return out.str();
         }
 
-        const std::string category = args.value("category", std::string{});
-
-        SPDLOG_INFO("[Tool:memory] remember text='{}' category='{}'", text, category);
-        DBGEnter("remember");
-
-        // UTF-8-аудит входного текста из ответа LLM: если в нём есть обрыв
-        // многобайтового символа — поймём здесь, а не в json::dump.
-        std::size_t textBad = 0;
-        if (!text.empty() && !IsValidUtf8(text, textBad)) {
-            SPDLOG_WARN("[Tool:memory] input text NOT utf8 (bad@{} len={}) | text_first160='{}'",
-                        textBad, text.size(), Preview(text, 160));
+        for (std::size_t i = 0; i < hits.size(); ++i) {
+            const auto& e = hits[i];
+            out << (i + 1) << ". [score=" << e.score << "] " << e.text << "\n";
+            if (!e.category.empty()) {
+                out << "    Категория: " << e.category << "\n";
+            }
+            const auto ts = format_time(e.created_at);
+            if (!ts.empty()) {
+                out << "    Дата: " << ts << "\n";
+            }
+            out << "\n";
         }
+        return out.str();
+    }
 
-        const auto id = m_memory->remember(text, category);
-        DBGExit("remember", "id=" + std::to_string(id));
-        if (id == 0) {
-            nlohmann::json j;
-            j["error"] = "Заметка не сохранена (слишком длинная или сбой эмбеддинга).";
-            return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-        }
-        return "Сохранено: заметка с id=" + std::to_string(id) + " в категории '" + category + "'. "
-            "Вспомнить можно через recall.";
-    
+    // --- REMEMBER -----------------------------------------------------------
+    SPDLOG_INFO("[Tool:memory] remember text='{}' category='{}'",
+                text, category);
+    DBGEnter("remember");
+
+    // UTF-8-аудит входного текста — чтобы поймать обрыв многобайтового
+    // символа здесь, а не глубоко в json::dump.
+    std::size_t textBad = 0;
+    if (!IsValidUtf8(text, textBad)) {
+        SPDLOG_WARN("[Tool:memory] input text NOT utf8 (bad@{} len={}) "
+                    "| first160='{}'",
+                    textBad, text.size(), Preview(text, 160));
+    }
+
+    const auto id = m_memory->remember(text, category);
+    DBGExit("remember", "id=" + std::to_string(id));
+
+    if (id == 0) {
+        return dump_safe(error_json(
+            "Заметка не сохранена. Возможные причины: текст длиннее "
+            "max_memory_bytes (4096 символов UTF-8), не удалось записать "
+            "файл памяти, или память отключена в конфиге."));
+    }
+
+    std::ostringstream ok;
+    ok << "Сохранено: заметка id=" << id;
+    if (!category.empty()) {
+        ok << " в категории '" << category << "'";
+    }
+    ok << ". Вспомнить можно через recall (mode: \"recall\").";
+    return ok.str();
 }
 
 } // namespace SHam::Systems

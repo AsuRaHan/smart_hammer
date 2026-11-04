@@ -631,27 +631,8 @@ bool MemoryFacade::compact() {
 
 std::unique_ptr<IMemory> make_memory(const MemoryConfig& cfg) {
     auto storage = std::make_unique<AppendOnlyStorage>(cfg.dir);
-    std::size_t dim = 768;
-    if (cfg.embedder.mode == EmbedderConfig::Mode::kRemote && cfg.embedder.api_key.empty()) {
-        // Прокручиваем один запрос, чтобы узнать реальную размерность от сервера.
-        // Это защищает от рассинхрона (например, nomic-embed-text -> 4096 вместо 768),
-        // при котором каждый addPoint будет биться об исключение и индекс останется пустым.
-        try {
-            std::vector<float> probe = RemoteEmbeddingProvider(
-                cfg.embedder.base_url, cfg.embedder.api_key,
-                cfg.embedder.model, cfg.embedder.timeout_sec)
-                .embed("dimension_probe");
-            if (!probe.empty()) {
-                dim = probe.size();
-            }
-        } catch (const std::exception& e) {
-            spdlog::warn("[MemoryFacade] dimension probe failed: {}", e.what());
-        }
-    }
-    auto index = std::make_unique<HnswIndex>(dim, cfg.hnsw, cfg.hybrid);
-    auto linker = std::make_unique<MemoryLinker>();
-    auto categorizer = std::make_unique<AutoCategorizer>(cfg.default_category);
-    auto lifecycle = std::make_unique<MemoryLifecycle>();
+
+    // Один экземпляр провайдера: используется и для probe, и в фасаде.
     std::unique_ptr<IEmbeddingProvider> embedder;
     if (cfg.embedder.mode == EmbedderConfig::Mode::kRemote) {
         embedder = std::make_unique<RemoteEmbeddingProvider>(
@@ -661,6 +642,34 @@ std::unique_ptr<IMemory> make_memory(const MemoryConfig& cfg) {
         embedder = std::make_unique<NullEmbeddingProvider>();
     }
 
+    // Probe — best-effort. Успех → eager init индекса; неудача → dim=0,
+    // индекс лениво инициализируется по первому реальному embed().
+    std::size_t dim = 0;
+    if (embedder->available()) {
+        try {
+            auto probe = embedder->embed("dimension_probe");
+            if (!probe.empty()) {
+                dim = probe.size();
+                spdlog::info("[MemoryFacade] dimension probe OK: dim={}", dim);
+            } else {
+                spdlog::warn("[MemoryFacade] dimension probe empty — "
+                             "index will lazy-init on first successful embed");
+            }
+        } catch (const std::exception& e) {
+            spdlog::warn("[MemoryFacade] dimension probe failed: {} — "
+                         "index will lazy-init on first successful embed", e.what());
+        }
+    } else {
+        spdlog::info("[MemoryFacade] embedder unavailable at startup — "
+                     "index will lazy-init on first successful embed");
+    }
+
+    auto index = std::make_unique<HnswIndex>(dim, cfg.hnsw, cfg.hybrid);
+    auto linker = std::make_unique<MemoryLinker>();
+    auto categorizer = std::make_unique<AutoCategorizer>(cfg.default_category);
+    auto lifecycle = std::make_unique<MemoryLifecycle>();
+
+    // Тот же embedder идёт в фасад — probe и facade делят один инстанс.
     return std::make_unique<MemoryFacade>(
         cfg, std::move(storage), std::move(index), std::move(linker),
         std::move(categorizer), std::move(lifecycle), std::move(embedder));

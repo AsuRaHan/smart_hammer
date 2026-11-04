@@ -14,10 +14,10 @@
 
 namespace SHam::Memory {
 
-// Гибридный индекс: HNSW (векторы) + инвертированный индекс по ключевым словам.
-// hnswlib требует полного типа в заголовке — поэтому unique_ptr здесь.
 class HnswIndex : public IMemoryIndex {
 public:
+    // dim == 0 → ленивая инициализация по первому непустому эмбеддингу.
+    // dim >  0 → немедленная инициализация (для тестов / известной размерности).
     HnswIndex(std::size_t dim, const HnswConfig& hnsw, const HybridConfig& hybrid);
 
     void add(MemoryId id, const std::vector<float>& embedding,
@@ -34,14 +34,20 @@ public:
     std::size_t size() const override { return live_ids_.size(); }
     std::size_t dimension() const override { return dim_; }
 
-    // Перезагрузить индекс из записей (вызывается после load / compact).
-    void load_records(const std::vector<Record>& records);
+    void load_records(const std::vector<Record>& records) override;
 
 private:
     static std::vector<std::string> tokenize(const std::string& s);
     static bool is_stopword(const std::string& t);
 
-    std::size_t dim_;
+    // Инициализирует HNSW под dim (первый вызов), либо проверяет совместимость.
+    // Возвращает false при несовпадении размерности — точку в HNSW не добавляем.
+    bool ensure_initialized(std::size_t dim);
+
+    // Полный сброс в «неинициализированное» состояние.
+    void reset_locked();
+
+    std::size_t dim_ = 0;   // 0 = ещё не инициализирован
     HnswConfig hnsw_cfg_;
     HybridConfig hybrid_cfg_;
 
@@ -49,17 +55,12 @@ private:
     std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_;
     std::size_t hnsw_max_elements_ = 4096;
 
-    // id -> индекс в hnsw (hnswlib использует свои label = size_t)
     std::unordered_map<MemoryId, hnswlib::labeltype> id_to_label_;
     std::unordered_map<hnswlib::labeltype, MemoryId> label_to_id_;
 
-    // keyword -> набор id
     std::unordered_map<std::string, std::unordered_set<MemoryId>> keyword_index_;
-    // id -> текст (для ключевого поиска и фильтрации)
     std::unordered_map<MemoryId, std::string> id_to_text_;
-    // id -> категория
     std::unordered_map<MemoryId, std::string> id_to_category_;
-    // Мёртвые id (помечены на удаление, но ещё в hnsw)
     std::unordered_set<MemoryId> dead_ids_;
     std::unordered_set<MemoryId> live_ids_;
 

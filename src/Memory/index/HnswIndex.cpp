@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstring>
 #include <unordered_set>
 
 namespace SHam::Memory {
@@ -30,88 +29,45 @@ float l2_norm(const std::vector<float>& v) {
 
 HnswIndex::HnswIndex(std::size_t dim, const HnswConfig& hnsw,
                      const HybridConfig& hybrid)
-    : dim_(dim), hnsw_cfg_(hnsw), hybrid_cfg_(hybrid) {
+    : dim_(0), hnsw_cfg_(hnsw), hybrid_cfg_(hybrid) {
+    if (dim > 0) {
+        // Eager init: сохраняем старое поведение для тестов / известной dim.
+        if (!ensure_initialized(dim)) {
+            spdlog::error("[HnswIndex] eager init failed for dim={}", dim);
+        }
+    } else {
+        spdlog::info("[HnswIndex] created with dim=0 — lazy init on first embedding");
+    }
+}
+
+bool HnswIndex::ensure_initialized(std::size_t dim) {
+    if (dim == 0) {
+        spdlog::warn("[HnswIndex] cannot initialize with dim=0");
+        return false;
+    }
+    if (dim_ == dim) return true;              // уже инициализирован этой dim
+    if (dim_ != 0) {
+        // Разные размерности в одном индексе — фатально. hnswlib не умеет
+        // менять dim на лету. Отклоняем точку, а не портим индекс.
+        spdlog::error("[HnswIndex] dimension mismatch: index dim={} vs incoming {}, "
+                      "point rejected. This happens if the embedder model changed; "
+                      "run clear()/compact() and rebuild the memory to reindex.",
+                      dim_, dim);
+        return false;
+    }
+    // Первая инициализация.
+    dim_ = dim;
     space_ = std::make_unique<hnswlib::InnerProductSpace>(dim_);
     hnsw_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
         space_.get(), hnsw_max_elements_, hnsw_cfg_.M, hnsw_cfg_.ef_construction);
+    spdlog::info("[HnswIndex] lazily initialized with dim={}", dim_);
+    return true;
 }
 
-void HnswIndex::add(MemoryId id, const std::vector<float>& embedding,
-                    const std::string& text, const std::string& category) {
-    if (id == kInvalidMemoryId) return;
-    remove(id);
-
-    auto label = next_label_++;
-    id_to_label_[id] = label;
-    label_to_id_[label] = id;
-
-    spdlog::info("[HnswIndex::add] id={} dim={} добавляю точку embedding.size={}", id, dim_, embedding.size());
-    //if (embedding.empty() || embedding.size() != dim_) {
-    //    spdlog::error(
-    //        "[HnswIndex::add] id={} пропускаю точку: size={} dim_={}",
-    //        id, embedding.size(), dim_);
-    //    SPDLOG_WARN("[HnswIndex::add] id={} embedding.size={} dim_={} — embedder вернул пустой/неподходящий вектор",
-    //                id, embedding.size(), dim_);
-    //    spdlog::warn("[HnswIndex::add] id={} embedding первых 5: {}", id,
-    //                 embedding.empty() ? "(empty)" : std::to_string(embedding[0]) + "," + std::to_string(embedding[1]) + "," + std::to_string(embedding[2]) + "," + std::to_string(embedding[3]) + "," + std::to_string(embedding[4]));
-    //    return;
-    //}
-    try {
-        hnsw_->addPoint(embedding.data(), label);
-        spdlog::debug("[HnswIndex::add] id={} точка добавлена", id);
-    } catch (const std::exception& e) {
-        spdlog::error(
-            "[HnswIndex::add] id={} addPoint выбросил исключение: {}", id, e.what());
-        return;
-    } catch (...) {
-        spdlog::error("[HnswIndex::add] id={} addPoint выбросил неизвестное исключение");
-        return;
-    }
-
-    id_to_text_[id] = text;
-    id_to_category_[id] = category;
-    live_ids_.insert(id);
-    dead_ids_.erase(id);
-
-    for (const auto& tok : tokenize(text)) {
-        if (is_stopword(tok)) continue;
-        keyword_index_[tok].insert(id);
-    }
-}
-
-void HnswIndex::remove(MemoryId id) {
-    if (id == kInvalidMemoryId) return;
-    auto it = id_to_label_.find(id);
-    if (it == id_to_label_.end()) return;
-
-    dead_ids_.insert(id);
-    live_ids_.erase(id);
-    id_to_text_.erase(id);
-    id_to_category_.erase(id);
-
-    for (auto& [tok, ids] : keyword_index_) {
-        ids.erase(id);
-    }
-    id_to_label_.erase(it);
-}
-
-void HnswIndex::rebuild() {
-    if (live_ids_.empty()) {
-        hnsw_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
-            space_.get(), hnsw_max_elements_, hnsw_cfg_.M, hnsw_cfg_.ef_construction);
-        next_label_ = 1;
-        id_to_label_.clear();
-        label_to_id_.clear();
-        return;
-    }
-    spdlog::debug("[HnswIndex] rebuild: use load_records() instead");
-}
-
-void HnswIndex::load_records(const std::vector<Record>& records) {
-    space_ = std::make_unique<hnswlib::InnerProductSpace>(dim_);
-    hnsw_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
-        space_.get(), hnsw_max_elements_, hnsw_cfg_.M, hnsw_cfg_.ef_construction);
-
+void HnswIndex::reset_locked() {
+    dim_ = 0;
+    space_.reset();
+    hnsw_.reset();
     id_to_label_.clear();
     label_to_id_.clear();
     keyword_index_.clear();
@@ -120,23 +76,108 @@ void HnswIndex::load_records(const std::vector<Record>& records) {
     dead_ids_.clear();
     live_ids_.clear();
     next_label_ = 1;
+}
 
-    for (const auto& rec : records) {
-        add(rec.id, rec.embedding, rec.text, rec.category);
+void HnswIndex::add(MemoryId id, const std::vector<float>& embedding,
+                    const std::string& text, const std::string& category) {
+    if (id == kInvalidMemoryId) return;
+
+    // «add = replace»: сначала вычищаем предыдущее состояние этого id.
+    remove(id);
+
+    // (1) Ключевая часть — всегда, независимо от эмбеддинга.
+    id_to_text_[id] = text;
+    id_to_category_[id] = category;
+    live_ids_.insert(id);
+    dead_ids_.erase(id);
+    for (const auto& tok : tokenize(text)) {
+        if (is_stopword(tok)) continue;
+        keyword_index_[tok].insert(id);
+    }
+
+    // (2) Векторная часть — только если есть валидный эмбеддинг.
+    if (embedding.empty()) {
+        spdlog::debug("[HnswIndex::add] id={} keyword-only (empty embedding)", id);
+        return;
+    }
+    if (!ensure_initialized(embedding.size())) {
+        // dim mismatch — запись остаётся в keyword_index_, но не в HNSW.
+        return;
+    }
+
+    auto label = next_label_++;
+    id_to_label_[id] = label;
+    label_to_id_[label] = id;
+
+    try {
+        hnsw_->addPoint(embedding.data(), label);
+        spdlog::debug("[HnswIndex::add] id={} point added (dim={})", id, dim_);
+    } catch (const std::exception& e) {
+        spdlog::error("[HnswIndex::add] id={} addPoint threw: {}", id, e.what());
+        id_to_label_.erase(id);
+        label_to_id_.erase(label);
+    } catch (...) {
+        spdlog::error("[HnswIndex::add] id={} addPoint threw unknown exception", id);
+        id_to_label_.erase(id);
+        label_to_id_.erase(label);
     }
 }
 
+void HnswIndex::remove(MemoryId id) {
+    if (id == kInvalidMemoryId) return;
+    auto it = id_to_label_.find(id);
+    if (it != id_to_label_.end()) {
+        // Чистим оба маппинга, чтобы label_to_id_ не тёк на update.
+        label_to_id_.erase(it->second);
+        id_to_label_.erase(it);
+    }
+    dead_ids_.insert(id);
+    live_ids_.erase(id);
+    id_to_text_.erase(id);
+    id_to_category_.erase(id);
+
+    for (auto& [tok, ids] : keyword_index_) {
+        ids.erase(id);
+    }
+}
+
+void HnswIndex::rebuild() {
+    if (live_ids_.empty()) {
+        reset_locked();
+        spdlog::debug("[HnswIndex::rebuild] reset to uninitialized (dim=0)");
+        return;
+    }
+    spdlog::debug("[HnswIndex::rebuild] use load_records() instead");
+}
+
+void HnswIndex::load_records(const std::vector<Record>& records) {
+    reset_locked();
+    for (const auto& rec : records) {
+        add(rec.id, rec.embedding, rec.text, rec.category);
+    }
+    spdlog::info("[HnswIndex::load_records] loaded {} records, live={}, dim={}",
+                 records.size(), live_ids_.size(), dim_);
+}
+
 std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embedding,
-                                          const std::string& query_text,
-                                          int top_k,
-                                          const std::string& category_filter) const {
+                                         const std::string& query_text,
+                                         int top_k,
+                                         const std::string& category_filter) const {
     std::vector<SearchHit> results;
     std::vector<std::pair<hnswlib::labeltype, float>> vec_results;
-    SPDLOG_INFO("[HnswIndex::search] query_embedding.size={} dim_={} live_ids={} category_filter='{}' top_k={}",
+
+    SPDLOG_INFO("[HnswIndex::search] query_embedding.size={} dim_={} live_ids={} "
+                "category_filter='{}' top_k={}",
                 query_embedding.size(), dim_, live_ids_.size(), category_filter, top_k);
-    if (!query_embedding.empty() && query_embedding.size() == dim_ && !live_ids_.empty()) {
+
+    // Векторный поиск — только если индекс инициализирован и dim совпадает.
+    if (dim_ != 0
+        && !query_embedding.empty()
+        && query_embedding.size() == dim_
+        && hnsw_ != nullptr
+        && !live_ids_.empty()) {
         auto k = std::min<std::size_t>(top_k > 0 ? top_k : 50, live_ids_.size());
-        SPDLOG_INFO("[HnswIndex::search] выполняется векторный поиск k={}", k);
+        SPDLOG_INFO("[HnswIndex::search] vector search k={}", k);
 
         std::priority_queue<std::pair<float, hnswlib::labeltype>,
                             std::vector<std::pair<float, hnswlib::labeltype>>,
@@ -156,9 +197,7 @@ std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embeddi
             if (is_stopword(tok)) continue;
             auto it = keyword_index_.find(tok);
             if (it != keyword_index_.end()) {
-                for (MemoryId id : it->second) {
-                    keyword_matched.insert(id);
-                }
+                for (MemoryId id : it->second) keyword_matched.insert(id);
             }
         }
     }
@@ -170,9 +209,8 @@ std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embeddi
         MemoryId id = it->second;
         if (dead_ids_.count(id)) continue;
         if (!category_filter.empty() && id_to_category_.at(id) != category_filter) continue;
-        // InnerProductDistance = 1 - InnerProduct: меньшее расстояние = более близкий вектор.
-        // Преобразуем в similarity (больше = ближе), чтобы сортировка по убыванию отдавала
-        // релевантных.
+        // InnerProductDistance = 1 - dot (для L2-норм = 1 - cosine).
+        // Преобразуем в similarity: больше = ближе.
         scores[id] = 1.0f - dist;
     }
 
@@ -189,16 +227,13 @@ std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embeddi
     for (const auto& [id, score] : scores) {
         results.push_back(SearchHit{id, score});
     }
-
     std::sort(results.begin(), results.end(),
               [](const SearchHit& a, const SearchHit& b) {
                   return a.score > b.score;
               });
-
     if (top_k > 0 && (int)results.size() > top_k) {
         results.resize(top_k);
     }
-
     return results;
 }
 
