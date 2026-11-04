@@ -1,125 +1,242 @@
 # SHam — Smart Hammer
 
-Realtime-приложение на C++20 с веб-интерфейсом, LLM-агентом, локальными инструментами и MCP-интеграцией.
+ИИ-агент **Smart Hammer** — десктопное приложение на C++20 (Windows), которое помогает разработчику работать с проектом. Агент читает и пишет файлы, запускает команды, управляет рабочей директорией, ищет по коду, ведёт диалоги, помнит контекст между сессиями и умеет «доставать» знания из исходников проекта (RAG).
 
-ИИ-агент **Smart Hammer** помогает разработчику работать с проектом: читает и пишет файлы, запускает команды, управляет рабочей директорией, ведёт диалоги с поддержкой стриминга reasoning-шагов.
-
----
-
-## Возможности
-
-### Ядро
-- **C++20** + **CMake** — чистая архитектура без сторонних фреймворков (кроме библиотек ниже).
-- **Application** — единая точка входа. Игровой цикл с фиксированным `dt`, парсинг командной строки, управление рабочей директорией.
-- **EventBus** — события между компонентами.
-- **WorkingDirectory** — изоляция рабочей директории: все относительные пути резолвятся относительно «дома» (директория с `SHam.exe`), с защитой от выхода за пределы (`..`).
-
-### Слои
-- **Core** — `Application`, `Config`, `EventBus`, `System`, `SystemManager`, `WorkingDirectory`.
-- **Systems** — `ChatStore`, `HttpServer`, `WebSocketServer`, `AgentSystem`, `LlmClient`, `McpClient`, `Tools/*`.
-- **Events** — `ChatEvents`.
-
-### Веб-интерфейс
-- Ванильный **HTML/CSS/JS** — без фреймворков.
-- Общение с бэкендом через **WebSocket** (`/ws`).
-- **Стриминг** ответов: обычный текст и reasoning-шаги (серым блоком) отображаются по отдельности.
-- Маркдаун (`marked`) + санитизация (`DOMPurify`).
-
-### LLM-агент
-- Запросы к **OpenAI-совместимому API** со `stream=true`, парсинг **SSE**.
-- Поддержка `reasoning_content` (Ornith-1.5, DeepSeek-R1 и подобные).
-- Выполнение **tool_calls**, повторение до финального ответа.
-
-### Локальные инструменты
-Агент работает только внутри корня проекта — без выхода наружу:
-`get_time`, `read_file`, `write_file`, `list_dir`, `edit_file`, `delete_file`, `run_command`, `github`, `working_directory`.
-
-### MCP-интеграция
-- **SSE-транспорт**. Инструменты MCP автоматически подмешиваются к локальным; **локальные приоритетнее** при конфликте имён.
-
-### Управление рабочей директорией
-Рабочую директорию можно менять тремя способами — все три ведут к одному механизму `WorkingDirectory::Set`:
-1. **Командная строка:** `SHam.exe "D:\work\proj"` или `SHam.exe -wd "D:\work\proj"`.
-2. **Веб-интерфейс** — блок «Рабочая директория» в сайдбаре.
-3. **HTTP API:** `POST /api/working-directory` с телом `{"path": "D:\work\proj"}`.
-4. **Агентный инструмент** `working_directory` — агент запрашивает у модели параметр `path` и переключает CWD.
+Интерфейс — вебка с чатом (WebSocket), который подключается к рабочему каталогу проекта и управляет агентом.
 
 ---
 
-## Технологии
+## ✨ Возможности
 
-| Компонент | Библиотека |
-|-----------|-----------|
-| Логирование | [spdlog](https://github.com/gabime/spdlog) |
-| JSON | [nlohmann/json](https://github.com/nlohmann/json) |
-| HTTP/WS | [cpp-httplib](https://github.com/yhirose/cpp-httplib) |
-
-LLaMA.cpp (локальный LLM) — опционально, выключено по умолчанию.
+- **Работа с файлами** — чтение, запись, редактирование (`ReadFile`, `WriteFile`, `EditFile`), поиск по дереву (`ListDir`, `FileGlobSearch`), поиск по содержимому (`Grep`).
+- **Работа с кодом** — парсинг синтаксиса на основе [tree-sitter](https://tree-sitter.github.io/) (C/C++/Markdown/CSS/JavaScript).
+- **Запуск команд** — `RunCommand`, `Wait`, управление рабочей директорией (`WorkingDirectory`).
+- **Интеграция с GitHub** — `GitHubTool`.
+- **Поиск в интернете** — `WebSearchTool`.
+- **Долговременная память** — агент запоминает заметки, связывает их в граф, категоризирует и ищет по векторам (HNSW) + ключевым словам.
+- **RAG (Retrieval-Augmented Generation)** — индексация исходников проекта и поиск по ним при ответе.
+- **MCP** — подключение внешних MCP-серверов.
+- **Веб-интерфейс чата** — стриминг ответов, drag&drop изображений, история чатов, темы, метрика заполнения окна контекста.
+- **Настройки** — JSON-конфигурация (LLM, память, RAG, MCP, сети, логирование).
 
 ---
 
-## Сборка
+## 🏗️ Архитектура
 
-### Требование
-- **Visual Studio 2022** (с C++ C++20/23) или **CMake ≥ 3.16**.
+Проект построен по паттерну **Entity-Component-System (ECS-lite)**. Главный цикл приложения тикает с фиксированным шагом и разгребает события; вся логика разбита на независимые **системы** (`Core::System`).
 
-### Через CMake
-```bat
-cmake -S . -B build
-cmake --build build
+```
+main.cpp
+  └─ Core::Application
+       ├─ Init():  CLI → Config → Log → WorkingDirectory → Systems → InitAll()
+       └─ Run():   фиксированный тик-цикл (60 FPS по умолчанию)
+                    ├─ Tick(): Dispatch(события) + TickAll(систем)
+                    └─ Render(): sleep
 ```
 
-### Через Visual Studio
-Открыть `build\SHam.sln` и нажать **F5** или **F7**.
+**EventBus** — потокобезопасная шина: сетевые потоки только *публикуют* события (`Emit`), хендлеры всегда выполняются на **главном потоке** (`Subscribe`/`Dispatch`).
 
-### Быстрая сборка
+### Основные подсистемы
+
+| Подсистема | Папка | Ответственность |
+|------------|-------|-----------------|
+| **Core** | `src/Core/` | `Application`, `Config`, `EventBus`, `SystemManager`, `Log`, `Platform`, `WorkingDirectory` |
+| **Systems** | `src/Systems/` | `ChatStore`, `HttpServer`, `WebSocketServer`, `AgentSystem`, `MemorySystem`, `McpClient`, `ContextMeter`, `RagSystem` |
+| **Llm** | `src/Llm/` | `LlmEngine` (оркестратор), `LlmEngineFactory`, `HttpTransport`, `SseParser`, `ContextBudget`, `MessageAssembler`, `ToolRegistry`, `ToolExecutor`, бэкенды |
+| **Tools** | `src/Tools/` | Инструменты агента (файлы, команды, git, github, web, память, RAG, MCP) |
+| **Memory** | `src/Memory/` | Долговременная память (SOLID: фасад + слои) |
+| **Rag** | `src/Rag/` | RAG: индексация и поиск по исходникам (legacy-эталон) |
+
+---
+
+## 📁 Структура проекта
+
+```
+SmartHam/
+├── CMakeLists.txt            # сборка (C++20, tree-sitter, хедеры)
+├── build.bat                 # быстрая сборка (Release, x64)
+├── install_modules.bat       # клонирование git-субмодулей
+├── app.manifest              # UTF-8 манифест для Windows
+├── config.json               # конфигурация приложения
+├── config.txt                # резервная копия конфига
+├── src/                      # исходный код C++
+│   ├── main.cpp
+│   ├── Core/                 # ядро, конфигурация, лог, EventBus, системы
+│   ├── Systems/              # ECS-системы
+│   ├── Llm/                  # LLM-оркестратор и бэкенды
+│   ├── Tools/                # инструменты агента
+│   ├── Memory/               # долговременная память
+│   ├── Rag/                  # RAG
+│   └── Events/               # события
+├── web/                      # веб-интерфейс (HTML/JS/CSS)
+│   ├── index.html
+│   ├── css/
+│   └── js/
+├── external/                 # зависимости (git-субмодули)
+├── data/                     # данные (чаты, память, RAG-индексы)
+├── doc/                      # документация
+├── log.txt                   # лог запуска
+└── README.md
+```
+
+Подробнее о модулях:
+- [`src/Memory/README.md`](src/Memory/README.md) — долговременная память
+- [`src/Llm/README.md`](src/Llm/README.md) — LLM-оркестратор
+- [`doc/`](doc/) — планы и описание работ
+
+---
+
+## 🛠️ Требования
+
+- **Windows 10/11**
+- **Visual Studio** (Build Tools 2022 или новее) с **MSVC** и генератором **v144** (`v144`)
+- **CMake 3.16+**
+- **Git** (для клонирования субмодулей)
+- **LLM-сервер** OpenAI-совместимого API (`base_url` в `config.json`, по умолчанию `http://localhost:8080`)
+
+> Подсказка по VS: в *Configurations* выберите `v144` (VS 2022).
+
+---
+
+## 📦 Установка зависимостей
+
+Зависимости хранятся как **git-субмодули** в `external/`. Если они отсутствуют (пустые директории), клонируйте их:
+
+```bat
+install_modules.bat
+```
+
+или вручную:
+
+```bat
+git submodule update --init --recursive
+```
+
+Список: `spdlog`, `nlohmann/json`, `cpp-httplib`, `hnswlib`, `tree-sitter`, `tree-sitter-cpp`, `tree-sitter-markdown`, `tree-sitter-css`, `tree-sitter-javascript`.
+
+---
+
+## 🏃 Сборка и запуск
+
+**Сборка (командная строка):**
+
 ```bat
 build.bat
 ```
 
-### Внешние зависимости
-Библиотеки лежат в `external/` (Vcpkg). CMake подключает их через `add_subdirectory`.
+или вручную:
 
----
-
-## Запуск
-
-1. Соберите проект (`build/SHam.sln` или CMake).
-2. Запустите `SHam.exe`.
-3. Откройте в браузере: **http://localhost:8090**
-
-Настройки в `config.json`:
-- `http` — HTTP-сервер (порт `8090`, root `web`).
-- `ws` — WebSocket-сервер (порт `8091`, путь `/ws`).
-- `llm` — API-ключ, `base_url`, `model`, токенов.
-- `mcp` — SSE-сервер для инструментов MCP.
-- `log` — файл логов и уровень.
-- `storage` — директория чатов (`data/chats`).
-
----
-
-## API
-
-### HTTP
-- `GET /` — главная страница веб-интерфейса.
-- `POST /api/working-directory` — переключить рабочую директорию. Тело: `{"path": "D:\work\proj"}`. Ответ: `{"ok": true, "cwd": "..."}` или `{"ok": false}` / `{"error": "..."}`.
-
----
-
-## Структура
-
+```bat
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -A x64
+cmake --build build --config Release
 ```
-src/
-├── Core/          # Application, Config, EventBus, System, SystemManager, WorkingDirectory, Platform
-├── Events/        # ChatEvents
-├── Systems/       # ChatStore, HttpServer, WebSocketServer, AgentSystem, LlmClient, McpClient, Tools/*
-├── Tools/         # Локальные инструменты агента (ITool + конкретные инструменты)
-└── main.cpp       # Точка входа
-web/               # Веб-интерфейс (HTML/CSS/JS)
+
+Готовый `SHam.exe` появится в корне проекта (см. `CMakeLists.txt`).
+
+**Запуск:**
+
+- Просто запустить `SHam.exe`.
+- Указать рабочую директорию:
+  ```bat
+  SHam.exe -wd "D:\work\proj"
+  ```
+  или позиционно:
+  ```bat
+  SHam.exe "D:\work\proj"
+  ```
+
+Откроется веб-интерфейс. При запуске также стартовать веб-сервер:
+
+```bat
+start http://localhost:8090
 ```
 
 ---
 
-## Лицензия
+## ⚙️ Конфигурация
 
-Приватный проект.
+Конфигурация — JSON-файл `config.json` (путь относительно каталога приложения). Основные разделы:
+
+| Раздел | Назначение |
+|--------|------------|
+| `app` | имя, версия, рабочая директория |
+| `core` | ключ для поиска в интернете |
+| `http` | веб-сервер (порт 8090, корень `web`) |
+| `llm` | LLM: `base_url`, `api_key`, `model`, параметры генерации, `system_prompt` |
+| `memory` | долговременная память: `enabled`, `dir`, эмбеддер, HNSW, гибридный поиск |
+| `rag` | RAG: `enabled`, индексация, эмбеддер |
+| `mcp` | MCP-серверы (включить `enabled`) |
+| `storage` | каталог чатов (`data/chats`) |
+| `ws` | WebSocket-сервер (порт 8091, путь `/ws`) |
+| `log` | файл лога и уровень (`trace`/`debug`/`info`/...) |
+| `realtime` | фиксированный шаг тика (`tick_hz`, `max_frame_ms`) |
+
+Пример:
+
+```json
+{
+  "llm": {
+    "enabled": true,
+    "base_url": "http://localhost:8080",
+    "api_key": "sk-...",
+    "model": "Ornith-1.5-9B",
+    "n_ctx": 262144,
+    "system_prompt": "Ты — Smart Hammer AI-ассистент!..."
+  }
+}
+```
+
+---
+
+## 🧰 Технологии
+
+- **Язык:** C++20 (C11 для ядра tree-sitter)
+- **Сборка:** CMake 3.16+
+- **Логирование:** [spdlog](https://github.com/gabime/spdlog)
+- **JSON:** [nlohmann/json](https://github.com/nlohmann/json)
+- **HTTP/WebSocket:** [cpp-httplib](https://github.com/yhirose/cpp-httplib)
+- **Векторные индексы:** [hnswlib](https://github.com/nmslib/hnswlib)
+- **Парсинг кода:** [tree-sitter](https://github.com/tree-sitter/tree-sitter) + грамматики (C/C++/Markdown/CSS/JS)
+- **Платформа:** Windows (MSVC, манифест UTF-8)
+
+---
+
+## 🗂️ Организация кода
+
+- **Имена пространств:** `Core::`, `SHam::Systems`, `SHam::Llm`, `SHam::Memory`, `SHam::Rag`, `SHam::Tools`, `SHam::Events`.
+- **Системы** наследуются от `Core::System` и регистрируются в `SystemManager` (порядок регистрации = порядок `Init`/`Tick`, `Shutdown` — в обратном порядке).
+- **Инструменты** — классы, наследующие `ITool`, собираются в `AgentSystem`/`LlmEngine`.
+- **Память** — фасадная архитектура по принципам **SOLID**: отдельный интерфейс и реализация для каждого слоя (`IMemory` → `MemoryFacade`, `IMemoryStorage` → `AppendOnlyStorage`, `IMemoryIndex` → `HnswIndex`, `IMemoryLinker` → `MemoryLinker`, `ICategorizer` → `AutoCategorizer`, `ILifecycleManager` → `MemoryLifecycle`, `IEmbeddingProvider` → `Null`/`Remote`).
+
+---
+
+## 📊 Хранение данных
+
+Данные хранятся в `data/`:
+
+```
+data/
+├── chats/       # история диалогов
+├── ltm/         # долговременная память (заметки, эмбеддинги, индексы)
+└── rag/         # RAG-индексы
+```
+
+---
+
+## 🧪 Документация
+
+- [`src/Memory/README.md`](src/Memory/README.md) — архитектура долговременной памяти
+- [`src/Llm/README.md`](src/Llm/README.md) — LLM-оркестратор и декомпозиция
+- [`doc/`](doc/) — планы работ и спецификации
+
+---
+
+## 🚧 Статус
+
+Проект находится в активной разработке. В README-файлах модулей описаны фазы развития: внутренние ссылки/теги/статусы памяти (✅ реализовано), версионность (🔄 частично), подключение к git (📋), смарт-поиск и визуализация графа (📋).
+
+---
+
+## ⚠️ Примечание
+
+Агент может ошибаться — проверяйте важную информацию.
