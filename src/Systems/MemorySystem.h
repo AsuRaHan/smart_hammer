@@ -34,6 +34,7 @@ public:
 
 private:
     std::unique_ptr<SHam::Memory::IMemory> m_memory;
+    SHam::Memory::MemoryConfig m_cfg;
 };
 
 } // namespace SHam::Systems

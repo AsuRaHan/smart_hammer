@@ -18,7 +18,8 @@ namespace SHam::Systems {
 MemorySystem::MemorySystem(SHam::Memory::MemoryConfig cfg)
     : m_memory(cfg.enabled
         ? SHam::Memory::make_memory(cfg)
-        : nullptr)
+        : nullptr),
+      m_cfg(std::move(cfg))
 {
     if (!m_memory) {
         spdlog::info("[MemorySystem] memory.enabled=false — новая подсистема не создана.");
@@ -33,6 +34,14 @@ void MemorySystem::Shutdown()
 {
     // unique_ptr уже принадлежит SystemManager (Add<T>), так что ownership
     // берёт на себя дефолтный destructor.
+
+    if (m_memory) {
+        // Критично: без save() всё, что запомнил агент за сессию, теряется при
+        // рестарте. remember()/update()/link() не автосохраняются сами — единственный
+        // надёжный момент для записи в файл — остановка системы.
+        m_memory->save();
+        spdlog::info("[MemorySystem] saved memory -> {}", m_cfg.dir);
+    }
 }
 
 } // namespace SHam::Systems

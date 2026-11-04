@@ -45,7 +45,28 @@ void HnswIndex::add(MemoryId id, const std::vector<float>& embedding,
     id_to_label_[id] = label;
     label_to_id_[label] = id;
 
-    hnsw_->addPoint(embedding.data(), label);
+    spdlog::info("[HnswIndex::add] id={} dim={} добавляю точку embedding.size={}", id, dim_, embedding.size());
+    //if (embedding.empty() || embedding.size() != dim_) {
+    //    spdlog::error(
+    //        "[HnswIndex::add] id={} пропускаю точку: size={} dim_={}",
+    //        id, embedding.size(), dim_);
+    //    SPDLOG_WARN("[HnswIndex::add] id={} embedding.size={} dim_={} — embedder вернул пустой/неподходящий вектор",
+    //                id, embedding.size(), dim_);
+    //    spdlog::warn("[HnswIndex::add] id={} embedding первых 5: {}", id,
+    //                 embedding.empty() ? "(empty)" : std::to_string(embedding[0]) + "," + std::to_string(embedding[1]) + "," + std::to_string(embedding[2]) + "," + std::to_string(embedding[3]) + "," + std::to_string(embedding[4]));
+    //    return;
+    //}
+    try {
+        hnsw_->addPoint(embedding.data(), label);
+        spdlog::debug("[HnswIndex::add] id={} точка добавлена", id);
+    } catch (const std::exception& e) {
+        spdlog::error(
+            "[HnswIndex::add] id={} addPoint выбросил исключение: {}", id, e.what());
+        return;
+    } catch (...) {
+        spdlog::error("[HnswIndex::add] id={} addPoint выбросил неизвестное исключение");
+        return;
+    }
 
     id_to_text_[id] = text;
     id_to_category_[id] = category;
@@ -111,8 +132,11 @@ std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embeddi
                                           const std::string& category_filter) const {
     std::vector<SearchHit> results;
     std::vector<std::pair<hnswlib::labeltype, float>> vec_results;
+    SPDLOG_INFO("[HnswIndex::search] query_embedding.size={} dim_={} live_ids={} category_filter='{}' top_k={}",
+                query_embedding.size(), dim_, live_ids_.size(), category_filter, top_k);
     if (!query_embedding.empty() && query_embedding.size() == dim_ && !live_ids_.empty()) {
         auto k = std::min<std::size_t>(top_k > 0 ? top_k : 50, live_ids_.size());
+        SPDLOG_INFO("[HnswIndex::search] выполняется векторный поиск k={}", k);
 
         std::priority_queue<std::pair<float, hnswlib::labeltype>,
                             std::vector<std::pair<float, hnswlib::labeltype>>,
@@ -146,7 +170,10 @@ std::vector<SearchHit> HnswIndex::search(const std::vector<float>& query_embeddi
         MemoryId id = it->second;
         if (dead_ids_.count(id)) continue;
         if (!category_filter.empty() && id_to_category_.at(id) != category_filter) continue;
-        scores[id] = dist;
+        // InnerProductDistance = 1 - InnerProduct: меньшее расстояние = более близкий вектор.
+        // Преобразуем в similarity (больше = ближе), чтобы сортировка по убыванию отдавала
+        // релевантных.
+        scores[id] = 1.0f - dist;
     }
 
     for (MemoryId id : keyword_matched) {

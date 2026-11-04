@@ -46,12 +46,18 @@ std::string MemoryTool::getDescription() const {
         "по размеру (обычно до 4096 символов).\n"
         "  category: опционально — категория заметки (todo, refactor, hint, "
         "general и т.д.). Если не задана — используется default_category.\n"
+        "  is_recall: опционально — явный переключатель режима. Если не задан — "
+        "по умолчанию recall.\n"
         "\n"
         "Как пользоваться:\n"
         "  - remember: запомнить что-то важное (решение, настройку, TODO, "
-        "вывод команды).\n"
+        "вывод команды). Явно включить: {\"text\":..., \"is_recall\": false}.\n"
         "  - recall: вспомнить релевантные заметки по запросу (query). Можно "
         "передать category, чтобы искать только по одной категории.\n"
+        "\n"
+        "Приоритет dispatch (без is_recall):\n"
+        "  - category задан  -> recall с фильтром по этой категории;\n"
+        "  - category пуст   -> recall (чистый семантический поиск).\n"
         "\n"
         "Когда использовать:\n"
         "  - Нужно запомнить факт или решение и вернуться к нему позже.\n"
@@ -72,7 +78,9 @@ nlohmann::json MemoryTool::getParameters() const {
             }},
             {"category", {
                 {"type", "string"},
-                {"description", "Категория заметки (todo, refactor, hint, general и т.д.). Если пустой — используется default_category."}
+                {"description", "Категория заметки (todo, refactor, hint, general и т.д.). "
+                 "Если пустой — используется default_category. При recall без is_recall "
+                 "служит как фильтр по категории (только заметки этой категории)."}
             }},
             {"top_k", {
                 {"type", "integer"},
@@ -110,8 +118,27 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
             return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
         }
 
-        // Определяем, remember или recall — по наличию category/top_k.
-        const bool is_recall = args.contains("top_k");
+        // Определяем, remember или recall.
+        //
+        // Приоритет:
+        //   1) Явный флаг is_recall=true  -> recall (category, если передан, = фильтр).
+        //   2) Явный флаг is_recall=false -> remember.
+        //   3) Без флага:
+        //        - есть category -> recall с фильтром по этой категории;
+        //        - category пуст  -> recall (чистый семантический поиск).
+        //
+        // Раньше: presence category => remember (recall только без категории).
+        // Так «recall с категорией» работал как remember — исправляем.
+        const bool has_category = args.contains("category")
+            && args["category"].is_string()
+            && !args["category"].get<std::string>().empty();
+        const bool is_recall = args.contains("is_recall")
+            ? args["is_recall"].is_boolean() && args["is_recall"].get<bool>()
+            : true;  // без флага — всегда recall (с фильтром по category, если задан)
+
+        //DBGEnter("dispatch", is_recall ? "recall" : "remember");
+        SPDLOG_INFO("[Tool:memory] dispatch text_len={} recall={} has_category={}",
+                    text.size(), is_recall, has_category);
 
         if (is_recall) {
             int top_k = kMaxResults;
@@ -121,8 +148,12 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
                 if (top_k > kMaxResults) top_k = kMaxResults;
             }
             const std::string category = args.value("category", std::string{});
-
-            SPDLOG_INFO("[Tool:memory] recall text='{}' top_k={}", text, top_k);
+            if (category.empty() && !has_category) {
+                SPDLOG_INFO("[Tool:memory] recall no-category text='{}' top_k={}", text, top_k);
+            } else {
+                SPDLOG_INFO("[Tool:memory] recall category='%s' text='{}' top_k={}",
+                            category.c_str(), text, top_k);
+            }
             DBGEnter("recall");
             auto hits = m_memory->recall(text, top_k, category);
             DBGExit("recall", "hits=" + std::to_string(hits.size()));
