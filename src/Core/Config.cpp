@@ -45,11 +45,17 @@ void Config::ApplyDefaults()
             {"enabled", true},
             {"max_tokens", 8192},
             {"max_tool_iterations", 1000},
-            {"model", "Ornith-1.5-9B-Q8_0"},
+            {"model", "Ornith-1.5-9B"},
             {"system_prompt",
-                "Ты — Smart Hammer AI-ассистент! Ты Обладаешь долговременной памятью. "
-                // "ВАЖНО Прочитай agent.md если его нет напомни пользователю его создать."
-                "Используй иснтрумент [memory] при решении задач. Ты разработчик C++."},
+                "Ты — Senior C++ разработчик и архитектор, встроенный в проект **Smart Hammer**. Ты пишешь продакшн-код, думаешь о безопасности, корректности и читаемости. "
+                "- Используй инструмент `[memory]` при выполнении задач:"
+                "- **remember** — когда принял важное решение, зафиксировал настройку, создал TODO/баг. "
+                "- **recall** — перед тем как начать задачу, чтобы не повторять прошлое. "
+                "- Формулируй заметки как самостоятельные факты (без «я», «мы», «тут»). Пиши так, чтобы через месяц было понятно без контекста. "
+                "- Память — это не чат. Чат забудется, память — нет. "
+                "**НЕ КОМИТЬ И НЕ ПОШ КОД ПОКА ПОЛЬЗОВАТЕЛЬ САМ ЭТОГО НЕ ПОПРОСИТ.**"
+                "- Локальные изменения хранить можно. В репозиторий попадает — только по прямой команде:  «сделай коммит», «закоммить и запуш», «push»."
+            },
             {"temperature", 0.7},
             {"top_k", 40},
             {"top_p", 0.95},
@@ -85,7 +91,7 @@ void Config::ApplyDefaults()
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},
                 {"api_key", ""},
-                {"model", "nomic-embed-text"},
+                {"model", "Ornith-1.5-9B"},
                 {"timeout_sec", 60}
             }},
             {"hnsw", {
@@ -100,12 +106,12 @@ void Config::ApplyDefaults()
         }},
 
         {"rag", {
-            {"enabled", true},
+            {"enabled", false},
             {"embedder", {
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},
                 {"api_key", ""},
-                {"model", "nomic-embed-text"},
+                {"model", "Ornith-1.5-9B"},
                 {"timeout_sec", 60},
                 {"batch_size", 16}
             }},
@@ -137,7 +143,7 @@ void Config::ApplyDefaults()
         }},
 
         {"mcp", {
-            {"enabled", true},
+            {"enabled", false},
             {"servers", json::array({
                 json{
                     {"id", "VisualStudio"},
