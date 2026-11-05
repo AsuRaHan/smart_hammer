@@ -17,20 +17,25 @@ std::optional<DataUrl> ParseDataUrl(std::string_view dataUrl)
 
     DataUrl out;
 
-    // Заголовок: "image/png;base64" (или без ";base64").
+    // Заголовок: "image/png;base64" (или без mime). ";base64" обязательный, запятая — тоже.
     std::string_view header = dataUrl.substr(5, comma - 5);
     if (auto semi = header.find(';'); semi != std::string_view::npos)
         out.mime = std::string(header.substr(0, semi));
     else
         out.mime = std::string(header);
 
-    std::string_view payload = dataUrl.substr(comma + 1);
-    if (payload.substr(0, 7) == "base64,")      payload.remove_prefix(7);
-    else if (payload.substr(0, 6) == "base64")  payload.remove_prefix(6);
+    // По спецификации (rfc2397) после ";base64" обязательно запятая.
+    // Строгая проверка позиции: "data:<mime>;base64,<payload>" (mime может быть пустым).
+    // Проверяем каждый символ позиции, а не "startswith", чтобы мусор вроде
+    // "data:image/png;base64XYZ" (без запятой) не пропарсился как base64="XYZ".
+    const auto semi = header.find(';');
+    if (semi == std::string_view::npos)      return std::nullopt;
+    if (header.substr(semi + 1, 6) != "base64") return std::nullopt;
+    if (header[semi + 7] != ',')             return std::nullopt;
 
-    if (payload.empty()) return std::nullopt;
+    out.base64 = std::string(dataUrl.substr(comma + 1));
+    if (out.base64.empty()) return std::nullopt;
 
-    out.base64 = std::string(payload);
     return out;
 }
 
