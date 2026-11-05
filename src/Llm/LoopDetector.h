@@ -6,10 +6,9 @@ namespace SHam::Llm {
 
 class LoopDetector {
 public:
-    // window_size: сколько последних символов хранить
-    // min_repeat_len: длина фрагмента, который считаем повтором (например, 50 символов)
-    // max_repeats: сколько раз он должен повториться, чтобы сработала тревога
-    LoopDetector(std::size_t window_size = 1500, std::size_t min_repeat_len = 50, int max_repeats = 3);
+    // window_size увеличили до 8000, чтобы влезали длинные блоки размышлений
+    // min_repeat_len = 80, чтобы не триггериться на короткие фразы
+    LoopDetector(std::size_t window_size = 8000, std::size_t min_repeat_len = 80, int max_repeats = 3);
 
     void reset();
     void feed(const std::string& chunk);
