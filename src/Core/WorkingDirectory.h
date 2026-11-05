@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <string>
 
+#include "Core/Platform.h"
+
 namespace Core {
 
 // --- Управление рабочей директорией процесса (Windows: SetCurrentDirectory) ---
@@ -67,7 +69,7 @@ public:
     std::string ToUtf8() const;
 
 private:
-    std::filesystem::path m_exeDir;  // «дом» приложения
+    const std::filesystem::path m_exeDir = Platform::ExecutableDir();  // «дом» приложения
 };
 
 } // namespace Core
