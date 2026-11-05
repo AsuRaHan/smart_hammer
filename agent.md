@@ -13,7 +13,7 @@
 {
   "name": "Smart Hammer",
   "short_name": "SHam",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "AI coding agent (desktop)",
   "platform": "Windows",
   "language": "ru",
@@ -243,4 +243,4 @@ SHam.exe "D:\work\proj"       # позиционный аргумент = раб
 
 ---
 
-*Smart Hammer — 0.1.0. Проект в активной разработке. Проверяй важное.*
+*Smart Hammer — 0.2.0. Проект в активной разработке. Проверяй важное.*

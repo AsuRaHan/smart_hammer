@@ -175,7 +175,7 @@ bool McpClient::Connect(const std::string& sse_url, const std::string& serverId)
         nlohmann::json params = {
             {"protocolVersion", "2024-11-05"},
             {"capabilities",    nlohmann::json::object()},
-            {"clientInfo",      {{"name", "SHam"}, {"version", "0.1.0"}}}
+            {"clientInfo",      {{"name", "SHam"}, {"version", "0.2.0"}}}
         };
         auto initResp = SendRequest("initialize", params);
         if (initResp.contains("error")) {
