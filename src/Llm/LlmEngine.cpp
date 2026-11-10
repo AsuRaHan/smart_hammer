@@ -78,8 +78,9 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             std::map<int, ToolCallDelta> toolCallsAcc;
             bool stopped = false;
 
-            StreamCallback emitDelta = [&](const Chunk& c) {
-                if (m_stop.stop_requested() || m_abort) { stopped = true; return; }
+            StreamCallback emitDelta = [&](const Chunk& c) -> bool {
+                // ВАЖНО: false → обрыв HTTP-потока (кнопка «Стоп» / stop_token / loop).
+                if (m_stop.stop_requested() || m_abort) { stopped = true; return false; }
                 
                 // 1. Отслеживаем обычный текст ответа
                 if (c.kind == ChunkKind::Content) {
@@ -98,10 +99,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 }
 
                 // Проверяем, не зациклились ли мы
-                if (m_loopDetector.is_looping()) {
-                    stopped = true;
-                    return;
-                }
+                if (m_loopDetector.is_looping()) { stopped = true; return false; }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -119,12 +117,46 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     toolCallsAcc[c.toolCall.index] = c.toolCall;
                 } else if (c.kind == ChunkKind::Error) {
                     stopped = true;
+                    return false;   // поток закрывается после Error
                 }
+                return true;
             };
 
             std::string outError;
             bool ok = m_backend->StreamChat(request, emitDelta, outError);
 
+            // ВАЖНО: сначала stopped, потом !ok.
+            // Иначе abort по «Стоп»/loop превращается в «Ошибка модели».
+            if (stopped) {
+                if (m_loopDetector.is_looping()) {
+                    loopCount++;
+                    spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
+
+                    // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
+                    if (loopCount >= 3) {
+                        spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
+                        out.isError = true;
+                        out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
+                        out.reasoning = finalReasoning;
+                        return out;
+                    }
+
+                    // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
+                    request.messages.push_back({
+                        {"role", "user"}, 
+                        {"content", "СТОП! Ты зациклился и повторяешь один и тот же текст в размышлениях."}
+                    });
+                    m_loopDetector.reset();
+                    // Продолжаем цикл (следующая итерация)
+                    continue; 
+                }
+                
+                // Если просто остановили пользователем (нажата кнопка Стоп)
+                out.content = finalContent;
+                out.reasoning = finalReasoning;
+                out.tools = std::move(collected);
+                return out;
+            }
             if (!ok) {
                 out.isError = true;
                 out.content = "Ошибка модели: " + outError;

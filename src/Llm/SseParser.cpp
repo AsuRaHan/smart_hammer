@@ -32,7 +32,7 @@ bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit) {
                 Chunk chunk;
                 chunk.kind = ChunkKind::Usage;
                 chunk.usage = j["usage"];
-                emit(chunk);
+                if (!emit(chunk)) return false;
             }
 
             if (!j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) continue;
@@ -41,11 +41,14 @@ bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit) {
             
             if (delta.is_object()) {
                 if (delta.contains("content") && delta["content"].is_string()) {
-                    Chunk c; c.kind = ChunkKind::Content; c.text = delta["content"].get<std::string>(); emit(c);
+                    Chunk c; c.kind = ChunkKind::Content; c.text = delta["content"].get<std::string>();
+                    if (!emit(c)) return false;
                 } else if (delta.contains("reasoning_content") && delta["reasoning_content"].is_string()) {
-                    Chunk c; c.kind = ChunkKind::Reasoning; c.text = delta["reasoning_content"].get<std::string>(); emit(c);
+                    Chunk c; c.kind = ChunkKind::Reasoning; c.text = delta["reasoning_content"].get<std::string>();
+                    if (!emit(c)) return false;
                 } else if (delta.contains("reasoning") && delta["reasoning"].is_string()) {
-                    Chunk c; c.kind = ChunkKind::Reasoning; c.text = delta["reasoning"].get<std::string>(); emit(c);
+                    Chunk c; c.kind = ChunkKind::Reasoning; c.text = delta["reasoning"].get<std::string>();
+                    if (!emit(c)) return false;
                 }
 
                 if (delta.contains("tool_calls") && delta["tool_calls"].is_array()) {
@@ -59,7 +62,8 @@ bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit) {
                             if (fn.contains("arguments")) a.arguments += AppendArg(fn["arguments"]);
                         }
                         // ИСПРАВЛЕНИЕ: Отправляем Chunk с обновленным ToolCall
-                        Chunk c; c.kind = ChunkKind::ToolCall; c.toolCall = a; emit(c);
+                        Chunk c; c.kind = ChunkKind::ToolCall; c.toolCall = a;
+                        if (!emit(c)) return false;
                     }
                 }
             }
@@ -78,7 +82,8 @@ bool SseParser::Feed(const std::string& buffer, const StreamCallback& emit) {
 void SseParser::Finish(const StreamCallback& emit) {
     if (m_done) return;
     m_done = true;
-    Chunk c; c.kind = ChunkKind::Done; emit(c);
+    Chunk c; c.kind = ChunkKind::Done;
+    if (!emit(c)) return;  // false → обрыв потока (например, «Стоп» до [DONE])
 }
 
 } // namespace SHam::Llm

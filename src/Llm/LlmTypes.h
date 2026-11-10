@@ -99,7 +99,9 @@ struct Endpoint {
 };
 
 // ── Callback-потоки (аналог DeltaHandler/ToolCallHandler в LlmClient) ─────
-using StreamCallback = std::function<void(const Chunk&)>;
+// StreamCallback возвращает false, когда приёмчик должен оборвать HTTP-поток
+// (кнопка «Стоп» / stop_token / loop / повреждённый SSE). false → обрыв.
+using StreamCallback = std::function<bool(const Chunk&)>;
 using ErrorCallback  = std::function<void(const std::string&)>;
 
 } // namespace SHam::Llm
