@@ -29,7 +29,7 @@ bool IsSkippedDir(const std::string& name) {
         "node_modules", "build", "Build", "out", "Out",
         "bin", "Bin", "obj", "Obj", "Debug", "Release",
         "x64", "x86", "dist", "target", ".cache",
-        "__pycache__", ".venv", "venv"
+        "__pycache__", ".venv", "venv", "data"
     };
     for (const char* s : kSkip) if (name == s) return true;
     return false;
