@@ -63,11 +63,15 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     m_loopDetector.reset();
     int loopCount = 0;
 
-    std::map<int, std::size_t> prevArgSizes;   // размер аргументов по индексу (НЕ static — сбрасывается в Chat)
     if (m_executor) m_executor->ResetTurn();
 
     try {
         for (int iter = 0; iter < m_cfg.maxToolIterations; ++iter) {
+            // Размер аргументов по индексу — СБРАСЫВАЕТСЯ КАЖДУЮ ИТЕРАЦИЮ.
+            // Лямбда emitDelta ловит prevArgSizes по ссылке и переживает несколько чанков,
+            // поэтому он должен жить только внутри одной итерации (не static, не снаружи цикла).
+            std::map<int, std::size_t> prevArgSizes;
+
             if (m_abort) {
                 out.isError = true;
                 out.content = "Прервано пользователем";
@@ -85,8 +89,12 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 // 1. Отслеживаем обычный текст ответа
                 if (c.kind == ChunkKind::Content) {
                     m_loopDetector.feed(c.text);
+                }
+                // 2. Отслеживаем reasoning-канал (те же петли «Let me verify»/«OK»/«Let me check»)
+                else if (c.kind == ChunkKind::Reasoning) {
+                    m_loopDetector.feed(c.text);
                 } 
-                // 2. Отслеживаем аргументы инструментов (защита от сломанного JSON)
+                // 3. Отслеживаем аргументы инструментов (защита от сломанного JSON)
                 else if (c.kind == ChunkKind::ToolCall) {
                     // SseParser присылает ПОЛНУЮ строку аргументов в каждом чанке.
                     // Кормим детектор только дельтой (прибавкой) через prevArgSizes.
@@ -168,37 +176,6 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
 
             std::vector<ToolCallDelta> toolCalls;
             for (auto& [idx, tc] : toolCallsAcc) toolCalls.push_back(tc);
-
-            if (stopped) {
-                if (m_loopDetector.is_looping()) {
-                    loopCount++;
-                    spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
-
-                    // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
-                    if (loopCount >= 3) {
-                        spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
-                        out.isError = true;
-                        out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
-                        out.reasoning = finalReasoning;
-                        return out;
-                    }
-
-                    // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
-                    request.messages.push_back({
-                        {"role", "user"}, 
-                        {"content", "СТОП! Ты зациклился и повторяешь один и тот же текст в размышлениях."}
-                    });
-                    m_loopDetector.reset();
-                    // Продолжаем цикл (следующая итерация)
-                    continue; 
-                }
-                
-                // Если просто остановили пользователем (нажата кнопка Стоп)
-                out.content = finalContent;
-                out.reasoning = finalReasoning;
-                out.tools = std::move(collected);
-                return out;
-            }
 
             if (toolCalls.empty()) {
                 out.content = finalContent;
