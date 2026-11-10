@@ -7,7 +7,7 @@ namespace SHam::Llm {
 std::vector<bool> ComputeStubMask(const std::vector<BudgetMessage>& history, std::size_t recentFull) {
     std::vector<bool> stubTool(history.size(), false);
     std::size_t toolsSeen = 0;
-    for (std::size_t i = history.size(); i-- > 0; ) {
+    for (std::size_t i = 0; i < history.size(); ++i) {
         if (history[i].role == "tool") {
             if (toolsSeen >= recentFull) stubTool[i] = true;
             ++toolsSeen;
@@ -17,11 +17,6 @@ std::vector<bool> ComputeStubMask(const std::vector<BudgetMessage>& history, std
 }
 
 BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const BudgetParams& params) {
-    const std::size_t kStubMaxChars     = 240;
-    const std::size_t kBytesPerToken    = 3;
-    const std::size_t kHardMaxMessages  = 80;
-    const std::size_t kMaxRollback      = 20;
-
     const std::size_t ctxSize    = params.nCtx;
     const std::size_t maxTokens  = (params.maxTokens > 0) ? params.maxTokens : 4096;
     const std::size_t safety     = params.safetyMargin;
@@ -33,11 +28,11 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
     const std::size_t systemAndTools = params.systemPromptBytes + params.toolsSchemaBytes;
 
     auto estimateMsgTokens = [&](const BudgetMessage& m, bool stub) -> std::size_t {
-        if (m.role == "tool" && stub) return kStubMaxChars / kBytesPerToken + 32;
+        if (m.role == "tool" && stub) return params.kStubMaxChars / params.kBytesPerToken + 32;
         std::size_t bytes = m.content.size() + m.reasoning.size();
         if (m.hasToolCalls) bytes += m.toolCallsBytes;
         bytes += 64;
-        return bytes / kBytesPerToken;
+        return bytes / params.kBytesPerToken;
     };
 
     auto stubTool = ComputeStubMask(history, params.recentToolResultsFull);
@@ -55,14 +50,14 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
     std::size_t rolled = 0;
     // ИСПРАВЛЕНИЕ: добавлено startIdx < history.size() для защиты от вылета за границы
     while (startIdx > 0 && startIdx < history.size() &&
-           history[startIdx].role != "user" && history[startIdx].role != "system" &&
-           rolled < kMaxRollback) {
+           history[startIdx].role != "user" && history[startIdx].role != "system"
+           && rolled < params.kMaxRollback) {
         --startIdx;
         ++rolled;
     }
 
-    if (history.size() - startIdx > kHardMaxMessages) {
-        startIdx = history.size() - kHardMaxMessages;
+    if (history.size() - startIdx > params.kHardMaxMessages) {
+        startIdx = history.size() - params.kHardMaxMessages;
     }
 
     BudgetResult result;

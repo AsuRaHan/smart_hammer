@@ -23,7 +23,7 @@
 namespace SHam::Llm {
 
 // Минимальный вид сообщения, нужный для расчёта бюджета.
-// Дублияет часть Systems::StoredMessage намеренно: слой Llm не должен
+// Дублирует часть Systems::StoredMessage намеренно: слой Llm не должен
 // зависеть от ChatStore. Конвертация — в MessageAssembler.
 struct BudgetMessage {
     std::string role;      // "user" | "assistant" | "tool" | "system"
@@ -45,6 +45,12 @@ struct BudgetParams {
     std::size_t recentToolResultsFull = 6;
     std::size_t systemPromptBytes = 0;
     std::size_t toolsSchemaBytes  = 0;   // суммарный размер схем инструментов
+
+    // Константы расчёта бюджета контекста (вынесены из BuildMessages)
+    static constexpr std::size_t kStubMaxChars     = 240;
+    static constexpr std::size_t kBytesPerToken    = 3;
+    static constexpr std::size_t kHardMaxMessages  = 80;
+    static constexpr std::size_t kMaxRollback      = 20;
 };
 
 struct BudgetResult {

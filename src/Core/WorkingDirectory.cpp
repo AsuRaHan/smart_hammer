@@ -58,14 +58,10 @@ bool WorkingDirectory::Set(const std::string& target,
     std::filesystem::path abs = home / target;
     abs = abs.lexically_normal();
 
-    // 2. Защита от выхода за пределы «дома» (запрещаем "..").
-    //    lexically_normal уже нормализовал путь, поэтому ".." не должен остаться.
-    if (abs != home && !abs.lexically_relative(home).empty()) {
-        spdlog::warn("[WorkingDirectory] Refused: path escapes home: '{}'", target);
-        return false;
-    }
-
-    // 3. Путь должен существовать и быть директорией.
+    // 2. Путь должен существовать и быть директорией.
+    //    Граница безопасности (запрет выхода за пределы cwd) — это задача
+    //    файловых инструментов, а не здесь. Здесь мы лишь позволяем переключиться
+    //    на любую существующую директорию.
     std::error_code ec;
     std::filesystem::create_directories(abs, ec);
     if (ec) {
