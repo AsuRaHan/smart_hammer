@@ -128,10 +128,13 @@ TokenCount AnthropicBackend::CountTokens(const Request& req)
 
     nlohmann::json body = BuildBody(req);
     body["max_tokens"] = 1;
-    const std::string body_str = body.dump();
+    // Force non-streaming: Anthropic returns SSE for stream:true, which our non-streaming
+    // transport reads into res.body as a single chunk. JSON.parse then fails on the SSE format.
+    body["stream"] = false;
+    // TODO: заменить на POST {baseUrl}/v1/messages/count_tokens — бесплатный, точный,
+    //       не тратит output-токен. Текущий фикс (stream=false, max_tokens=1) — минимальный,
+    //       работает, но стоит 1 output-токен за вызов.
 
-    std::string responseBody;
-    std::string outError;
     const HttpResponse res = m_transport->PostJson(ep.chatPath, body);
     if (!res.ok) {
         spdlog::warn("[AnthropicBackend] CountTokens: HTTP {} ({}B)", res.status, res.body.size());
