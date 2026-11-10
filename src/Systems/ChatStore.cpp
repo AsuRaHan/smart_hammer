@@ -240,7 +240,7 @@ std::size_t ChatStore::GetChatMessagesCount(const std::string& id) const
     return (it == m_chats.end()) ? 0u : it->second.messages.size();
 }
 
-std::vector<const StoredMessage*> ChatStore::GetPaginatedMessages(
+std::vector<std::shared_ptr<const StoredMessage>> ChatStore::GetPaginatedMessages(
         const std::string& id, const std::string& before, std::size_t limit) const
 {
     std::lock_guard lk(m_mtx);
@@ -248,12 +248,12 @@ std::vector<const StoredMessage*> ChatStore::GetPaginatedMessages(
     if (it == m_chats.end()) return {};
 
     const auto& messages = it->second.messages;
-    std::vector<const StoredMessage*> out;
+    std::vector<std::shared_ptr<const StoredMessage>> out;
     out.reserve(limit);
     for (const auto& m : messages) {
         if (out.size() >= limit) break;
         if (!before.empty() && m.ts <= before) continue;  // пропускаем ≤ курсора
-        out.push_back(&m);
+        out.push_back(std::make_shared<const StoredMessage>(m));
     }
     return out;
 }

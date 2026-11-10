@@ -264,27 +264,27 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     request.maxTokens = m_cfg.maxTokens;
     request.temperature = m_cfg.temperature;
     // --- ЛОГИРОВАНИЕ ПРОМПТА ДЛЯ ДЕБАГА ---
-    if (spdlog::get_level() <= spdlog::level::debug) {
-        std::ofstream dump("last_prompt.json");
-        if (dump.is_open()) {
-            nlohmann::json j;
-            j["messages"] = request.messages;
+    // if (spdlog::get_level() <= spdlog::level::debug) {
+    //     std::ofstream dump("last_prompt.json");
+    //     if (dump.is_open()) {
+    //         nlohmann::json j;
+    //         j["messages"] = request.messages;
             
-            // Вручную сериализуем инструменты, так как nlohmann::json 
-            // не умеет автоматически конвертировать std::vector<ToolSpec>
-            nlohmann::json jTools = nlohmann::json::array();
-            for (const auto& t : request.tools) {
-                jTools.push_back({
-                    {"name", t.name},
-                    {"description", t.description},
-                    {"parameters", t.parameters}
-                });
-            }
-            j["tools"] = jTools;
+    //         // Вручную сериализуем инструменты, так как nlohmann::json 
+    //         // не умеет автоматически конвертировать std::vector<ToolSpec>
+    //         nlohmann::json jTools = nlohmann::json::array();
+    //         for (const auto& t : request.tools) {
+    //             jTools.push_back({
+    //                 {"name", t.name},
+    //                 {"description", t.description},
+    //                 {"parameters", t.parameters}
+    //             });
+    //         }
+    //         j["tools"] = jTools;
             
-            dump << j.dump(2);
-        }
-    }
+    //         dump << j.dump(2);
+    //     }
+    // }
     // ---------------------------------------
     return request;
 }

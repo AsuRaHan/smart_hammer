@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -83,10 +84,11 @@ public:
 
     // Cursor-based pagination (для бесконечной прокрутки истории чата).
     // `before` — ISO-8601 timestamp; возвращает `limit` сообщений СТАРШЕ него
-    // (т.е. более ранних, «наверх»). Возвращает константные указатели в
-    // хранимый вектор — вызывающий должен лишь читать.
+    // (т.е. более ранних, «наверх»). Возвращает shared_ptr на константные
+    // копии сообщений, сделанных под m_mtx — вызывающий читает вне lock,
+    // lifetime гарантируется счётчиком ссылок.
     std::size_t GetChatMessagesCount(const std::string& id) const;
-    std::vector<const StoredMessage*> GetPaginatedMessages(const std::string& id,
+    std::vector<std::shared_ptr<const StoredMessage>> GetPaginatedMessages(const std::string& id,
                                                            const std::string& before,
                                                            std::size_t limit) const;
 

@@ -292,7 +292,7 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         std::size_t total = store->GetChatMessagesCount(id);
         std::size_t loaded = msgs.size();
         nlohmann::json msgArr = nlohmann::json::array();
-        for (const auto* m : msgs)
+        for (const auto& m : msgs)
             msgArr.push_back(MessageToJson(*m, "/uploads/"));
 
         nlohmann::json out = {
