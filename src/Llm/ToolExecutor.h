@@ -39,7 +39,7 @@ using ToolResultEvent = std::function<void(const Events::ChatToolResult&)>;
 class ToolExecutor {
 public:
     static constexpr std::size_t kMaxToolResultBytes = 20 * 1024;
-    static constexpr int         kMaxRepeats         = 3;
+    static constexpr int         kMaxRepeats         = 300;
 
     ToolExecutor(ToolRegistry& registry,
                  ToolCallEvent   onCall,

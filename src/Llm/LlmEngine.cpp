@@ -87,11 +87,12 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 if (m_stop.stop_requested() || m_abort) { stopped = true; return false; }
                 
                 // 1. Отслеживаем обычный текст ответа
-                if (c.kind == ChunkKind::Content) {
-                    m_loopDetector.feed(c.text);
-                }
+                // if (c.kind == ChunkKind::Content) {
+                //     m_loopDetector.feed(c.text);
+                // }
                 // 2. Отслеживаем reasoning-канал (те же петли «Let me verify»/«OK»/«Let me check»)
-                else if (c.kind == ChunkKind::Reasoning) {
+                // else 
+                if (c.kind == ChunkKind::Reasoning) {
                     m_loopDetector.feed(c.text);
                 } 
                 // 3. Отслеживаем аргументы инструментов (защита от сломанного JSON)
@@ -107,7 +108,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 }
 
                 // Проверяем, не зациклились ли мы
-                if (m_loopDetector.is_looping()) { stopped = true; return false; }
+                // if (m_loopDetector.is_looping()) { stopped = true; return false; }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -115,7 +116,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Content};
                         m_onDelta(d);
                     }
-                } else if (c.kind == ChunkKind::Reasoning) {
+                } else 
+                if (c.kind == ChunkKind::Reasoning) {
                     iterReasoning += c.text;
                     if (m_onDelta) {
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Reasoning};
@@ -136,28 +138,28 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // ВАЖНО: сначала stopped, потом !ok.
             // Иначе abort по «Стоп»/loop превращается в «Ошибка модели».
             if (stopped) {
-                if (m_loopDetector.is_looping()) {
-                    loopCount++;
-                    spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
+                // if (m_loopDetector.is_looping()) {
+                //     loopCount++;
+                //     spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
 
-                    // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
-                    if (loopCount >= 3) {
-                        spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
-                        out.isError = true;
-                        out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
-                        out.reasoning = finalReasoning;
-                        return out;
-                    }
+                //     // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
+                //     // if (loopCount >= 3) {
+                //     //     spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
+                //     //     out.isError = true;
+                //     //     out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
+                //     //     out.reasoning = finalReasoning;
+                //     //     return out;
+                //     // }
 
-                    // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
-                    request.messages.push_back({
-                        {"role", "user"}, 
-                        {"content", "СТОП! Ты зациклился и повторяешь один и тот же текст в размышлениях."}
-                    });
-                    m_loopDetector.reset();
-                    // Продолжаем цикл (следующая итерация)
-                    continue; 
-                }
+                //     // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
+                //     request.messages.push_back({
+                //         {"role", "user"}, 
+                //         {"content", "СТОП! Ты зациклился и возможно повторяешь один и тот же текст в размышлениях."}
+                //     });
+                //     m_loopDetector.reset();
+                //     // Продолжаем цикл (следующая итерация)
+                //     continue; 
+                // }
                 
                 // Если просто остановили пользователем (нажата кнопка Стоп)
                 out.content = finalContent;
