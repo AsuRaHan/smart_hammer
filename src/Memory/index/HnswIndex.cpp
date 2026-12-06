@@ -127,6 +127,17 @@ void HnswIndex::remove(MemoryId id) {
     if (id == kInvalidMemoryId) return;
     auto it = id_to_label_.find(id);
     if (it != id_to_label_.end()) {
+        // Помечаем точку удалённой в HNSW, чтобы graph сразу исключал её
+        // при поиске searchKnn (не дожидаясь перезапуска программы).
+        if (hnsw_ != nullptr) {
+            try {
+                hnsw_->markDelete(it->second);
+            } catch (const std::exception& e) {
+                SPDLOG_WARN("[HnswIndex::remove] id={} markDelete threw: {}", id, e.what());
+            } catch (...) {
+                SPDLOG_WARN("[HnswIndex::remove] id={} markDelete threw unknown exception", id);
+            }
+        }
         // Чистим оба маппинга, чтобы label_to_id_ не тёк на update.
         label_to_id_.erase(it->second);
         id_to_label_.erase(it);

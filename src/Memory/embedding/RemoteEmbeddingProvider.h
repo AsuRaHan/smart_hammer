@@ -17,6 +17,9 @@ public:
     RemoteEmbeddingProvider(std::string base_url, std::string api_key,
                             std::string model, int timeout_sec);
 
+    // Разбирает base_url на host (для httplib::Client) и относительный путь эндпоинта.
+    void parse_base_url();
+
     std::vector<float> embed(const std::string& text) const override;
     std::size_t dimension() const override { return dim_; }
     bool available() const override { return available_; }
@@ -26,6 +29,7 @@ private:
     std::string api_key_;
     std::string model_;
     int timeout_sec_;
+    std::string endpoint_path_ = "/v1/embeddings";
 
     mutable std::size_t dim_ = 0;
     mutable bool available_ = false;

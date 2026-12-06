@@ -81,7 +81,7 @@ MemoryFacade::~MemoryFacade() = default;
 
 bool MemoryFacade::ensure_loaded() const {
     if (!loaded_) {
-        // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (!loaded_) {
             storage_->load();
             index_->load_records(storage_->all_records());
@@ -114,7 +114,7 @@ MemoryId MemoryFacade::remember(const std::string& text,
         return kInvalidMemoryId;
     }
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     DBGEnter("remember (locked)");
     ensure_loaded();
     DBGExit("remember (locked)", "ok");
@@ -155,7 +155,7 @@ MemoryId MemoryFacade::remember(const std::string& text,
 bool MemoryFacade::forget(MemoryId id) {
     DBGEnter("forget");
     if (!cfg_.enabled) { DBGExit("forget", "disabled"); return false; }
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     DBGEnter("forget (locked)");
     ensure_loaded();
     DBGExit("forget (locked)", "ok");
@@ -170,7 +170,7 @@ bool MemoryFacade::forget(MemoryId id) {
 std::size_t MemoryFacade::forget_category(const std::string& category) {
     DBGEnter("forget_category");
     if (!cfg_.enabled) { DBGExit("forget_category", "disabled"); return 0; }
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     DBGEnter("forget_category (locked)");
     ensure_loaded();
     DBGExit("forget_category (locked)", "ok");
@@ -192,7 +192,7 @@ std::size_t MemoryFacade::forget_category(const std::string& category) {
 void MemoryFacade::clear() {
     DBGEnter("clear");
     if (!cfg_.enabled) { DBGExit("clear", "disabled"); return; }
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     DBGEnter("clear (locked)");
     loaded_ = false;
     storage_ = std::make_unique<AppendOnlyStorage>(cfg_.dir);
@@ -244,7 +244,7 @@ std::vector<Entry> MemoryFacade::recall(const std::string& query,
     if (!cfg_.enabled) { DBGExit("recall", "disabled"); return {}; }
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     DBGEnter("recall (locked)");
     ensure_loaded();
     DBGExit("recall (locked)", "ok");
@@ -262,7 +262,7 @@ std::vector<Entry> MemoryFacade::recall(const std::string& query,
 
 std::optional<Entry> MemoryFacade::get_by_id(MemoryId id) const {
     if (!cfg_.enabled) return std::nullopt;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     auto rec_opt = storage_->get(id);
@@ -276,7 +276,7 @@ std::vector<Entry> MemoryFacade::recall_status(const std::string& query,
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     std::vector<float> query_embedding;
@@ -301,7 +301,7 @@ std::vector<Entry> MemoryFacade::recall_priority(const std::string& query,
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     SPDLOG_INFO("[recall_priority] query='{}' top_k={} enabled={} embedder_available={}",
@@ -340,7 +340,7 @@ std::vector<Entry> MemoryFacade::recall_tags(const std::string& query,
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     SPDLOG_INFO("[recall_tags] query='{}' top_k={} required_tags={} embedder_available={}",
@@ -382,7 +382,7 @@ std::vector<Entry> MemoryFacade::recall_referenced(MemoryId id,
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     auto refs = linker_->references(id);
@@ -409,7 +409,7 @@ std::vector<Entry> MemoryFacade::recall_dependents(MemoryId id,
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     auto deps = linker_->dependencies(id);
@@ -432,14 +432,14 @@ std::vector<Entry> MemoryFacade::recall_dependents(MemoryId id,
 
 bool MemoryFacade::link(MemoryId from, MemoryId to, LinkType type) {
     if (!cfg_.enabled) return false;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     return linker_->link(from, to, type);
 }
 
 bool MemoryFacade::unlink(MemoryId from, MemoryId to, LinkType type) {
     if (!cfg_.enabled) return false;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     return linker_->unlink(from, to, type);
 }
@@ -448,7 +448,7 @@ std::vector<Entry> MemoryFacade::related(MemoryId id, int top_k) const {
     if (!cfg_.enabled) return {};
     if (top_k <= 0) top_k = cfg_.recall_k;
 
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     auto rel = linker_->related(id);
@@ -478,7 +478,7 @@ bool MemoryFacade::update(MemoryId id,
                            const std::string& branch,
                            const std::string& commit_hash) {
     if (!cfg_.enabled) return false;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
 
     auto rec_opt = storage_->get(id);
@@ -541,7 +541,7 @@ bool MemoryFacade::update_metadata(MemoryId id,
 
 bool MemoryFacade::set_status(MemoryId id, const std::string& status) {
     if (!cfg_.enabled) return false;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     if (!lifecycle_->set_status(id, status)) return false;
     auto rec_opt = storage_->get(id);
@@ -554,7 +554,7 @@ bool MemoryFacade::set_status(MemoryId id, const std::string& status) {
 
 bool MemoryFacade::set_priority(MemoryId id, const std::string& priority) {
     if (!cfg_.enabled) return false;
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     if (!lifecycle_->set_priority(id, priority)) return false;
     auto rec_opt = storage_->get(id);
@@ -575,7 +575,7 @@ bool MemoryFacade::restore(MemoryId id) {
 
 Stats MemoryFacade::stats() const {
     if (!cfg_.enabled) return {};
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     Stats s;
     auto all = storage_->all_records();
@@ -590,7 +590,7 @@ Stats MemoryFacade::stats() const {
 
 DetailedStats MemoryFacade::detailed_stats() const {
     if (!cfg_.enabled) return {};
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     DetailedStats s;
     auto all = storage_->all_records();
@@ -613,17 +613,17 @@ bool MemoryFacade::enabled() const { return cfg_.enabled; }
 const MemoryConfig& MemoryFacade::config() const { return cfg_; }
 
 void MemoryFacade::set_config(const MemoryConfig& cfg) {
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     cfg_ = cfg;
 }
 
 void MemoryFacade::save() {
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     storage_->save();
 }
 
 bool MemoryFacade::compact() {
-    // std::lock_guard<std::mutex> lock(mutex_); // ВРЕМЕННО ЗАКОММЕНТИРОВАНО для теста памяти без блокировок
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
     return storage_->compact();
 }

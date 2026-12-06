@@ -91,6 +91,11 @@ RemoteEmbeddingProvider::RemoteEmbeddingProvider(std::string base_url,
       api_key_(std::move(api_key)),
       model_(std::move(model)),
       timeout_sec_(timeout_sec) {
+    // Разбираем base_url на схему+хост+порт и путь эндпоинта.
+    // Так оба варианта конфига работают: и «http://localhost:8080»,
+    // и «http://localhost:8080/v1/embeddings».
+    parse_base_url();
+
     // Определяем размерность эмбеддинга по модели (приблизительно).
     const auto m = to_lower(model_);
     if (m.find("nomic") != std::string::npos) dim_ = 768;
@@ -112,13 +117,35 @@ RemoteEmbeddingProvider::RemoteEmbeddingProvider(std::string base_url,
     }
 }
 
+// Разбирает base_url на часть для httplib::Client (схема+хост+порт) и
+// относительный путь эндпоинта.
+// — «http://localhost:8080»       → host="http://localhost:8080", endpoint_path_="/embeddings"
+// — «http://localhost:8080/v1/e»  → host="http://localhost:8080", endpoint_path_="/v1/e"
+// — «http://localhost:8080»      → endpoint_path_="/embeddings" (по умолчанию)
+void RemoteEmbeddingProvider::parse_base_url() {
+    if (base_url_.ends_with('/')) base_url_.pop_back();
+    const auto scheme_end = base_url_.find("://");
+    const std::size_t search_from = (scheme_end == std::string::npos) ? 0 : scheme_end + 3;
+    const auto slash = base_url_.find('/', search_from);
+    if (slash == std::string::npos) {
+        endpoint_path_ = "/v1/embeddings";
+        return;
+    }
+    endpoint_path_ = base_url_.substr(slash);
+    if (endpoint_path_.empty() || endpoint_path_[0] == '?') {
+        endpoint_path_ = "/v1/embeddings";
+    }
+    base_url_.erase(slash);
+}
+
+
 std::vector<float> RemoteEmbeddingProvider::embed(const std::string& text) const {
     if (!available_ || client_ == nullptr || text.empty()) {
         return {};
     }
 
-    SPDLOG_INFO("[RemoteEmbedding] embed text='{}' base_url='{}' -> /embeddings {}",
-                text, base_url_, api_key_.empty() ? "" : " (auth)");
+    SPDLOG_INFO("[RemoteEmbedding] embed text='{}' base_url='{}' -> {} {}",
+                text, base_url_, endpoint_path_, api_key_.empty() ? "" : " (auth)");
 
     httplib::Headers headers;
     if (!api_key_.empty()) {
@@ -131,7 +158,7 @@ std::vector<float> RemoteEmbeddingProvider::embed(const std::string& text) const
     body["input"] = text;
     SPDLOG_TRACE("[RemoteEmbedding] request body: {}", body.dump());
 
-    auto res = client_->Post("/embeddings", headers, body.dump(), "application/json");
+    auto res = client_->Post(endpoint_path_, headers, body.dump(), "application/json");
     SPDLOG_INFO("[RemoteEmbedding] response status={} body_size={} body_prefix='{}'",
                 res ? std::to_string(res->status) : "no-response",
                 res ? static_cast<int>(res->body.size()) : -1,

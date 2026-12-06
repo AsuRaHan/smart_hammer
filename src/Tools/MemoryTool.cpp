@@ -71,7 +71,8 @@ std::string MemoryTool::getDescription() const {
         "решения, настройки, TODO, наблюдения) и находит их позже по смыслу "
         "(векторный поиск по эмбеддингам + гибридно по ключевым словам).\n"
         "\n"
-        "Два режима — remember (запись) и recall (поиск).\n"
+        "Два режима — remember (запись) и recall (поиск), плюс режим "
+        "удаления forget.\n"
         "Режим по умолчанию — remember. Это главное отличие от rag_search: "
         "memory — про «запомни это и верни позже», rag_search — про «найди в "
         "файлах проекта».\n"
@@ -93,11 +94,19 @@ std::string MemoryTool::getDescription() const {
         "Формулируй text как поисковый запрос: ключевые слова темы, а не "
         "целое предложение.\n"
         "\n"
+        "=== КОГДА FORGET (удаление) ===\n"
+        "  • Задача/TODO выполнена, баг исправлен, заметка устарела.\n"
+        "  • Удаление устаревших, ошибочных или выполненных заметок/TODO.\n"
+        "  • По числу id (или по category).\n"
+        "Правило: НИКОГДА не угадывай id. Сначала вызови tool в режиме recall "
+        "по теме, найди нужную заметку (в выводе у каждой строки есть [id=N]), "
+        "затем вызови tool с mode=\"forget\" и id=N.\n"
+        "\n"
         "=== ПАРАМЕТРЫ ===\n"
         "  text     (string, обязательно) — заметка для remember или запрос "
         "для recall. Непустая строка. Для remember — до 4096 символов UTF-8.\n"
-        "  mode     (string, опционально) — \"remember\" или \"recall\". Если "
-        "не задан — remember.\n"
+        "  mode     (string, опционально) — \"remember\", \"recall\" или "
+        "\"forget\". Если не задан — remember.\n"
         "  category (string, опционально) — тематическая метка заметки: "
         "todo, bugfix, refactor, hint, feature, general и т.п. При remember "
         "сохраняется вместе с заметкой; при recall — фильтр (искать только "
@@ -118,11 +127,17 @@ std::string MemoryTool::getDescription() const {
         "  Вспомнить только TODO:\n"
         "    {\"mode\": \"recall\", \"text\": \"незакрытые задачи\", "
         "\"category\": \"todo\", \"top_k\": 3}\n"
+        "  Удалить заметку по id:\n"
+        "    {\"mode\": \"forget\", \"id\": 5}\n"
+        "  Удалить все заметки категории:\n"
+        "    {\"mode\": \"forget\", \"category\": \"todo\"}\n"
         "\n"
         "=== ЧТО ВОЗВРАЩАЕТ ===\n"
         "  remember → строка «Сохранено: заметка id=N…» или {\"error\": ...}.\n"
-        "  recall   → пронумерованный список заметок с score, категорией и "
-        "датой. Если ничего не найдено — явно об этом сообщает.\n"
+        "  recall   → пронумерованный список заметок с score, категорией, датой и "
+        "[id=N]. Если ничего не найдено — явно об этом сообщает.\n"
+        "  forget   → строка «Удалено: заметка id=N стёрта из памяти.» или "
+        "количество удалённых записей. Если id не найден — JSON-ошибка.\n"
         "\n"
         "=== ЕСЛИ НЕ РАБОТАЕТ ===\n"
         "  {\"error\": \"MemorySystem недоступен…\"} — проверь memory.enabled "
@@ -146,7 +161,7 @@ nlohmann::json MemoryTool::getParameters() const {
             }},
             {"mode", {
                 {"type", "string"},
-                {"enum", nlohmann::json::array({"remember", "recall"})},
+                {"enum", nlohmann::json::array({"remember", "recall", "forget"})},
                 {"description",
                  "Режим работы. remember — сохранить text в память; recall — "
                  "найти релевантные заметки. По умолчанию remember."}
@@ -158,6 +173,12 @@ nlohmann::json MemoryTool::getParameters() const {
                  "general и т.п. При remember сохраняется с заметкой (если не "
                  "задана — определяется автоматически). При recall — фильтр "
                  "по категории."}
+            }},
+            {"id", {
+                {"type", "integer"},
+                {"description",
+                 "ID заметки для удаления (используется только при mode=\"forget\"). "
+                 "Получить id можно через recall: в ответе каждая заметка имеет [id=N]."}
             }},
             {"top_k", {
                 {"type", "integer"},
@@ -175,7 +196,7 @@ nlohmann::json MemoryTool::getParameters() const {
                  "Используй mode."}
             }}
         }},
-        {"required", {"text"}}
+        {"required", nlohmann::json::array()}
     };
 }
 
@@ -193,14 +214,10 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
     }
 
     const std::string text = args.value("text", std::string{});
-    if (text.empty()) {
-        return dump_safe(error_json(
-            "Отсутствует обязательный аргумент 'text' (непустая строка)."));
-    }
 
     // --- Выбор режима -------------------------------------------------------
     // Приоритет: mode > is_recall > remember (дефолт).
-    enum class Mode { kRemember, kRecall };
+    enum class Mode { kRemember, kRecall, kForget };
     Mode mode = Mode::kRemember;
     bool explicit_mode = false;
 
@@ -208,10 +225,11 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
         const std::string m = args["mode"].get<std::string>();
         if (m == "remember") { mode = Mode::kRemember; explicit_mode = true; }
         else if (m == "recall") { mode = Mode::kRecall; explicit_mode = true; }
+        else if (m == "forget") { mode = Mode::kForget; explicit_mode = true; }
         else {
             return dump_safe(error_json(
                 "Неизвестное значение mode='" + m +
-                "'. Допустимо: \"remember\" или \"recall\"."));
+                "'. Допустимо: \"remember\", \"recall\" или \"forget\"."));
         }
     } else if (args.contains("is_recall") && args["is_recall"].is_boolean()) {
         mode = args["is_recall"].get<bool>() ? Mode::kRecall : Mode::kRemember;
@@ -226,11 +244,45 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
 
     SPDLOG_INFO("[Tool:memory] dispatch mode={} explicit={} text_len={} "
                 "category='{}'",
-                mode == Mode::kRecall ? "recall" : "remember",
+                mode == Mode::kRecall ? "recall"
+                : mode == Mode::kForget ? "forget" : "remember",
                 explicit_mode, text.size(), category);
+
+    // --- FORGET (удаление) ---------------------------------------------------
+    if (mode == Mode::kForget) {
+        // Для forget text не обязателен.
+        const int id = args.contains("id") && args["id"].is_number_integer()
+            ? args["id"].get<int>() : 0;
+
+        if (id > 0) {
+            SPDLOG_INFO("[Tool:memory] forget id={}", id);
+            DBGEnter("forget");
+            bool ok = m_memory->forget(static_cast<SHam::Memory::MemoryId>(id));
+            DBGExit("forget", "ok=" + std::to_string(ok));
+            if (ok) {
+                return "Удалено: заметка id=" + std::to_string(id)
+                    + " стёрта из памяти.";
+            }
+            return dump_safe(error_json(
+                "Заметка id=" + std::to_string(id)
+                + " не найдена. Убедитесь, что id верный — получи его через recall."));
+        }
+        if (has_category) {
+            SPDLOG_INFO("[Tool:memory] forget_category='{}'", category);
+            const std::size_t removed = m_memory->forget_category(category);
+            return "Удалено записей категории '" + category + "': "
+                + std::to_string(removed);
+        }
+        return dump_safe(error_json(
+            "Режим forget: укажите либо id (число), либо category."));
+    }
 
     // --- RECALL -------------------------------------------------------------
     if (mode == Mode::kRecall) {
+        if (text.empty()) {
+            return dump_safe(error_json(
+                "Режим recall: требуется непустой текст (поисковый запрос)."));
+        }
         int top_k = kMaxResults;
         if (args.contains("top_k") && args["top_k"].is_number_integer()) {
             top_k = args["top_k"].get<int>();
@@ -260,7 +312,7 @@ std::string MemoryTool::execute(const nlohmann::json& args) const {
 
         for (std::size_t i = 0; i < hits.size(); ++i) {
             const auto& e = hits[i];
-            out << (i + 1) << ". [score=" << e.score << "] " << e.text << "\n";
+            out << (i + 1) << ". [id=" << e.id << " | score=" << e.score << "] " << e.text << "\n";
             if (!e.category.empty()) {
                 out << "    Категория: " << e.category << "\n";
             }

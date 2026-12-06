@@ -131,7 +131,7 @@ private:
     bool ensure_loaded() const;
 
     MemoryConfig cfg_;
-    mutable std::mutex mutex_;
+    mutable std::recursive_mutex mutex_;
     mutable bool loaded_ = false;
 
     std::unique_ptr<IMemoryStorage> storage_;
