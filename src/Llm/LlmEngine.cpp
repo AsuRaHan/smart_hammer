@@ -299,6 +299,11 @@ bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, c
 
         // 2. АВТОКОРРЕКЦИЯ: если инструмент вернул ошибку (особенно JSON),
         // подсказываем модели, что делать, чтобы она не сдалась и исправила аргументы.
+        //
+        // ВАЖНО (llama.cpp / Ollama на Windows): system-сообщения рендерятся как Jinja-шаблон
+        // и ДОПУСКАЮТСЯ ТОЛЬКО В НАЧАЛЕ диалога. Вставлять system в середину (после tool)
+        // ломает парсинг -> HTTP 500 "System message must be at the beginning". Поэтому
+        // подсказку кладём в тело tool-сообщения (content), а не как отдельный system.
         if (result.find("Error:") == 0) {
             spdlog::warn("[LlmEngine] Tool '{}' failed: {}", a.name, Preview(result, 100));
 
@@ -315,11 +320,9 @@ bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, c
                 hint += "Попробуй исправить аргументы или выбери другой подход.";
             }
 
-            // Добавляем системную подсказку, чтобы модель увидела её в следующей итерации
-            messages.push_back({
-                {"role", "system"},
-                {"content", "АВТОКОРРЕКЦИЯ АГЕНТА: " + hint}
-            });
+            // Подсказка дописывается в то же tool-сообщение (до следующей assistant-итерации),
+            // а не как system в середину диалога — чтобы Ollama не падал с HTTP 500.
+            messages.back()["content"] = result + "\n\n" + hint;
         }
 
         StoredToolStep storedStep{step.callId, step.name, step.arguments, step.result};
