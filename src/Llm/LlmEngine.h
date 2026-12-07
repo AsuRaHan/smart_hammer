@@ -12,12 +12,13 @@
 #include "Systems/McpClient.h"
 #include "Tools/ITool.h"
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <stop_token>
 #include <string>
 #include <vector>
-#include <functional>
 
 namespace SHam::Llm {
 
@@ -46,6 +47,8 @@ struct EngineConfig {
     int         seed = -1;
     int         repeatLastN = 64;
     int         maxToolIterations = 30;
+    bool        loopDetectorEnabled = true;
+    int         maxReasoningChars = 6000;
     bool        vision = true;
     int         nCtx = 262144;
     int         safetyMargin = 4000;
@@ -107,7 +110,7 @@ private:
     ToolCallHandler   m_onToolCall   = nullptr;
     ToolResultHandler m_onToolResult = nullptr;
     std::stop_token   m_stop;
-    bool              m_abort = false;
+    std::atomic<bool> m_abort{false};
     LoopDetector      m_loopDetector;
 };
 
