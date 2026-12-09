@@ -62,6 +62,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     m_abort = false;
     m_loopDetector.reset();
     int loopCount = 0;
+    bool loopOrOverflow = true;
 
     if (m_executor) m_executor->ResetTurn();
 
@@ -138,35 +139,84 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // ВАЖНО: сначала stopped, потом !ok.
             // Иначе abort по «Стоп»/loop превращается в «Ошибка модели».
             if (stopped) {
-                // if (m_loopDetector.is_looping()) {
-                //     loopCount++;
-                //     spdlog::warn("[LlmEngine] Loop detected ({}/3)! Aborting stream and prompting model to change approach.", loopCount);
+                if (loopOrOverflow) {
+                    ++loopCount;
+                    constexpr int kMaxAutoKicks = 4;
 
-                //     // ПРЕДОХРАНИТЕЛЬ: Если зациклился 3 раза подряд — прекращаем мучения
-                //     // if (loopCount >= 3) {
-                //     //     spdlog::error("[LlmEngine] Agent looped 3 times in a row. Hard aborting the task.");
-                //     //     out.isError = true;
-                //     //     out.content = "КРИТИЧЕСКАЯ ОШИБКА: Я зациклился 3 раза подряд и не могу выполнить задачу. Пожалуйста, разбейте задачу на более мелкие шаги или укажите точный фрагмент для изменения.";
-                //     //     out.reasoning = finalReasoning;
-                //     //     return out;
-                //     // }
+                    spdlog::warn("[LlmEngine] Loop/overflow detected ({}/{}), sending auto-kick...",
+                                 loopCount, kMaxAutoKicks);
 
-                //     // ИНЖЕКЦИЯ ОТ ПОЛЬЗОВАТЕЛЯ: Заставляем модель очнуться
-                //     request.messages.push_back({
-                //         {"role", "user"}, 
-                //         {"content", "СТОП! Ты зациклился и возможно повторяешь один и тот же текст в размышлениях."}
-                //     });
-                //     m_loopDetector.reset();
-                //     // Продолжаем цикл (следующая итерация)
-                //     continue; 
-                // }
-                
+                    if (loopCount > kMaxAutoKicks) {
+                        out.isError = true;
+                        out.content = "Автопинок сработал " + std::to_string(kMaxAutoKicks) +
+                                      " раза подряд, но модель не смогла выйти из петли. Уточните или упростите задачу.";
+                        out.reasoning = finalReasoning;
+                        return out;
+                    }
+
+                    // Уведомляем UI в потоке размышлений, что сработал автопинок
+                    if (m_onDelta) {
+                        std::string notice = "\n\n⚡ [Автопинок #" + std::to_string(loopCount) +
+                                             ": модель зациклилась — сбиваю петлю и заставляю продолжить...]\n\n";
+                        iterReasoning += notice;
+                        finalReasoning += notice;
+                        Events::ChatDelta d{input.clientId, input.chatId, notice, Events::DeltaKind::Reasoning};
+                        m_onDelta(d);
+                    }
+
+                    // Эскалация параметров сэмплинга для выбивания из петли
+                    if (loopCount == 1) {
+                        request.temperature = std::min(request.temperature, 0.25);
+                    } else if (loopCount == 2) {
+                        request.temperature     = 0.15;
+                        request.repeatPenalty   = std::max(request.repeatPenalty, 1.18);
+                        request.presencePenalty = std::max(request.presencePenalty, 0.35);
+                    } else {
+                        // На 3-4 попытке чистим предыдущие сообщения автопинка, чтобы не раздувать контекст
+                        if (request.messages.size() >= 2) {
+                            request.messages.erase(request.messages.end() - 2, request.messages.end());
+                        }
+                        request.temperature     = 0.1;
+                        request.repeatPenalty   = std::max(request.repeatPenalty, 1.25);
+                        request.presencePenalty = std::max(request.presencePenalty, 0.5);
+                    }
+
+                    // Сохраняем чередование ролей assistant -> user для Jinja-шаблонов llama.cpp
+                    std::string kickText;
+                    if (loopCount == 1) {
+                        kickText =
+                            "АВТОПИНОК: Ты зациклился в размышлениях и повторяешь одно и то же. "
+                            "Прекрати рассуждать и строить планы. Прямо сейчас вызови нужный инструмент "
+                            "(read_file / edit_file / write_file / run_command) или дай финальный ответ.";
+                    } else if (loopCount == 2) {
+                        kickText =
+                            "АВТОПИНОК #2: Ты всё ещё тупишь и ходишь по кругу! "
+                            "ЗАПРЕЩЕНО сомневаться и писать длинные мысли. Сделай один конкретный вызов инструмента прямо сейчас.";
+                    } else {
+                        kickText =
+                            "СТОП РАЗМЫШЛЕНИЯМ! Не думай, сразу вызывай инструмент для выполнения задачи или отвечай пользователю.";
+                    }
+
+                    request.messages.push_back({
+                        {"role", "assistant"},
+                        {"content", "[мысли прерваны автопинком]"}
+                    });
+                    request.messages.push_back({
+                        {"role", "user"},
+                        {"content", kickText}
+                    });
+
+                    m_loopDetector.reset();
+                    continue;
+                }
+
                 // Если просто остановили пользователем (нажата кнопка Стоп)
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
             }
+
             if (!ok) {
                 out.isError = true;
                 out.content = "Ошибка модели: " + outError;

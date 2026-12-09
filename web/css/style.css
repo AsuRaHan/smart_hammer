@@ -402,7 +402,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .msg__author { font-weight: 600; font-size: 13px; }
 .msg__time   { font-size: 11px; color: var(--muted-2); }
 .msg__text {
-    /* white-space: pre-wrap; */
+    white-space: pre-wrap;
     word-wrap: break-word;
     color: var(--text);
 }
