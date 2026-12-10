@@ -46,7 +46,7 @@ struct EngineConfig {
     double      frequencyPenalty = 0.0;
     int         seed = -1;
     int         repeatLastN = 64;
-    int         maxToolIterations = 30;
+    int         maxToolIterations = 1000;
     bool        loopDetectorEnabled = true;
     int         maxReasoningChars = 6000;
     bool        vision = true;
