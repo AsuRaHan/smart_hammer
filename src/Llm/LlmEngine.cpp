@@ -139,6 +139,16 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // ВАЖНО: сначала stopped, потом !ok.
             // Иначе abort по «Стоп»/loop превращается в «Ошибка модели».
             if (stopped) {
+                // 1. Сначала проверяем ручную остановку пользователем (кнопка «Стоп»)
+                if (m_stop.stop_requested() || m_abort.load(std::memory_order_relaxed)) {
+                    out.isError = true;
+                    out.content = "Прервано пользователем";
+                    out.reasoning = finalReasoning;
+                    out.tools = std::move(collected);
+                    return out;
+                }
+
+                // 2. И только если остановил сам детектор — запускаем автопинок
                 if (loopOrOverflow) {
                     ++loopCount;
                     constexpr int kMaxAutoKicks = 4;

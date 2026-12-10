@@ -50,23 +50,24 @@ void LoopDetector::feed(const std::string& chunk) {
         m_buffer.erase(0, m_buffer.size() - m_window_size);
     }
 
-    if (m_buffer.size() < 40) return;   // слишком мало для анализа
+    if (m_buffer.size() < 160) return;   // слишком мало для анализа
 
-    // 1. Спам одного и того же символа/слова: "aaaaaaaa…" или "the the the the"
+    // 1. Спам одного и того же символа: "aaaaaaaa…"
     if (checkCharSpam())                     { m_looping = true; return; }
 
-    // 2. Блоки разной длины — от коротких фраз к длинным абзацам
-    if (checkBlockRepeat(  20, 6))           { m_looping = true; return; }
-    if (checkBlockRepeat(  60, 3))           { m_looping = true; return; }
-    if (checkBlockRepeat( 160, 2))           { m_looping = true; return; }
+    // 2. Блоки разной длины — от средних фраз к длинным абзацам
+    if (checkBlockRepeat(  45, 5))           { m_looping = true; return; }
+    if (checkBlockRepeat( 100, 3))           { m_looping = true; return; }
+    if (checkBlockRepeat( 220, 2))           { m_looping = true; return; }
 
-    // 3. Повтор строк (модель часто повторяет абзац/список целиком)
+    // 3. Повтор строк и перефразированных предложений
     if (checkLineRepeat())                   { m_looping = true; return; }
 
-    // 4. Повтор n-грамм из слов («i need to check» / «let me re-read»)
-    if (checkWordNgram(4, 6))                { m_looping = true; return; }
-    if (checkWordNgram(6, 4))                { m_looping = true; return; }
+    // 4. Повтор n-грамм из слов (6-8 слов, чтобы не цеплять пути к файлам)
+    if (checkWordNgram(6, 5))                { m_looping = true; return; }
+    if (checkWordNgram(8, 3))                { m_looping = true; return; }
 }
+
 
 bool LoopDetector::checkCharSpam() const {
     // 20+ одинаковых символов подряд — кроме пробела
@@ -83,21 +84,28 @@ bool LoopDetector::checkCharSpam() const {
 bool LoopDetector::checkBlockRepeat(std::size_t minLen, int minHits) const {
     if (m_buffer.size() < minLen * minHits) return false;
 
-    const std::string tail = m_buffer.substr(m_buffer.size() - minLen);
-    const std::size_t end  = m_buffer.size() - minLen;   // исключаем финальный
+    // Проверяем со сдвигом от конца буфера (0, 16, 32... 80 байт),
+    // чтобы не зависеть от того, на какой букве оборвался последний чанк.
+    const std::size_t maxShift = std::min<std::size_t>(minLen, 80);
+    for (std::size_t shift = 0; shift <= maxShift; shift += 16) {
+        if (m_buffer.size() < minLen * minHits + shift) break;
+        const std::size_t tailStart = m_buffer.size() - minLen - shift;
+        const std::string tail = m_buffer.substr(tailStart, minLen);
 
-    int count = 0;
-    std::size_t pos = 0;
-    while (pos < end) {
-        const auto found = m_buffer.find(tail, pos);
-        if (found == std::string::npos || found >= end) break;
-        // Не позволяем себе зациклиться на самоперекрытии
-        pos = found + std::max<std::size_t>(minLen / 2, 1);
-        ++count;
-        if (count + 1 >= minHits) return true;   // +1 = сам tail
+        int count = 0;
+        std::size_t pos = 0;
+        while (pos < tailStart) {
+            const auto found = m_buffer.find(tail, pos);
+            if (found == std::string::npos || found >= tailStart) break;
+            pos = found + std::max<std::size_t>(minLen / 2, 1);
+            ++count;
+            if (count + 1 >= minHits) return true;
+        }
     }
     return false;
 }
+
+
 
 bool LoopDetector::checkLineRepeat() const {
     std::vector<std::string> lines;
