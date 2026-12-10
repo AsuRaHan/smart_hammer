@@ -85,6 +85,18 @@ public:
     std::size_t McpServersCount() const;
     std::vector<std::string> ServerIds() const;
 
+    // Доступ к ToolRegistry (не владение — только пересылка вызовов фильтрации).
+    ToolRegistry& Registry() { return m_registry; }
+    const ToolRegistry& Registry() const { return m_registry; }
+
+    // Динамическая фильтрация схем (Tool Search / Lazy Tool Loading).
+    void SetDefaultEnabled(const std::vector<std::string>& names);
+    void ResetToDefault();
+    std::vector<std::string> EnableTools(const std::vector<std::string>& names);
+    std::vector<std::string> DisableTools(const std::vector<std::string>& names);
+    std::string ListToolsSummary() const;
+    bool IsToolEnabled(const std::string& name) const;
+
     TokenCount GetUsage(const Events::ChatMessage&       input,
                         const std::vector<StoredMessage>& history) const;
 
