@@ -245,6 +245,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
         }
         out.isError = true;
         out.content = "Превышен лимит вызовов инструментов";
+        out.tools = std::move(collected); // чтобы UI и вызывающий код видели, сколько шагов реально выполнено
     } catch (const std::exception& e) {
         out.isError = true;
         out.content = std::string("Ошибка: ") + e.what();
@@ -266,6 +267,16 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
         bm.toolCalls = m.toolCalls;
         bm.toolCallsBytes = m.toolCalls.dump().size();
         bm.attachments = m.attachments; // Исправлено: присваиваем вектор
+        budgetHistory.push_back(std::move(bm));
+    }
+
+    // Исправление: если history пустая (например, вызов из DelegateTaskTool без ChatStore),
+    // текущее входное сообщение input добавляем как user-сообщение, иначе его текст
+    // вообще никуда не попадает и субагент не видит задачи.
+    if (budgetHistory.empty() && (!input.text.empty() || !input.images.empty())) {
+        BudgetMessage bm;
+        bm.role    = "user";
+        bm.content = input.text;
         budgetHistory.push_back(std::move(bm));
     }
 

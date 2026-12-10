@@ -24,6 +24,7 @@
 #include "Tools/RagTool.h"
 #include "Systems/MemorySystem.h"
 #include "Tools/MemoryTool.h"
+#include "Tools/DelegateTaskTool.h"
 
 namespace SHam::Systems {
 
@@ -126,6 +127,8 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.repeatLastN      = ctx.config.Get<int>("llm.repeat_last_n", 64);
     m_llmConfig.recentToolResultsFull = ctx.config.Get<int>("llm.recent_tool_results_full", 6);
     m_llmConfig.maxToolIterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
+    m_llmConfig.loopDetectorEnabled = ctx.config.Get<bool>("llm.loop_detector_enabled", true);
+    m_llmConfig.maxReasoningChars   = ctx.config.Get<int>("llm.max_reasoning_chars", 6000);
     m_llmConfig.vision           = ctx.config.Get<bool>("llm.vision", true);
     m_llmConfig.nCtx             = ctx.config.Get<int>("llm.n_ctx", 262144);
     m_llmConfig.safetyMargin     = ctx.config.Get<int>("llm.safety_margin", 4000);
@@ -203,6 +206,13 @@ static std::string GenerateServerId(const std::string& url) {
     // --- Движок чат-модели (создание через фабрику) ---
     std::stop_token token = m_stopSource.get_token();
     // Перекладываем тулы в движок (движение). После этого m_localTools пуст.
+    // Копируем уже собранные локальные инструменты (shared_ptr) для передачи в субагент.
+    // Внутри DelegateTaskTool сам себя отфильтрует, чтобы не было рекурсии.
+    auto toolsForSubAgent = m_localTools;
+    m_localTools.push_back(std::make_shared<DelegateTaskTool>(
+        m_llmConfig, std::move(toolsForSubAgent), m_events, token,
+        &m_activeClientId, &m_activeChatId));
+
     m_llmClient = SHam::Llm::LlmEngineFactory::Create(m_llmConfig, std::move(m_localTools),
                                                       std::move(m_mcpClients), token);
 
@@ -295,6 +305,8 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     // Обёртка ловит ЛЮБОЕ исключение (из BuildRequest, из m_store, из LlmClient и т.п.),
     // чтобы воркер-потоковый цикл не умер. Всё, что уже сохранено на диске до падения, остаётся.
     try {
+        m_activeClientId = ev.clientId;
+        m_activeChatId   = ev.chatId;
         spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
 
     // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
