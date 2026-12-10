@@ -7,8 +7,8 @@
 // имена MCP-тулов префиксуются как "<serverId>__<toolName>".
 //
 // TODO(impl): перенести резолв имени без изменения нейминга.
-// TODO(impl): собрать ToolSpec для всех зарегистрированных инструментов
-//             (сейчас — в конструкторе LlmClient).
+//             Сборка ToolSpec для всех инструментов + динамическая фильтрация
+//             (enable/disable) через RebuildSpecs().
 // ============================================================================
 
 #include "Events/ChatEvents.h"
@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace SHam::Llm {
@@ -44,6 +45,30 @@ public:
     // Полный список схем для отправки модели.
     std::vector<ToolSpec> BuildSpecs() const;
 
+    // Динамическая фильтрация (Tool Search / Lazy Tool Loading).
+    // Регистрация доп. тула (например, после его подключения).
+    void RegisterTool(std::shared_ptr<Systems::ITool> tool);
+
+    // Устанавливает стартовый набор включённых тулов (tools.default_enabled из конфига).
+    // Пустой список — режим «всё включено».
+    void SetDefaultEnabled(const std::vector<std::string>& names);
+
+    // Возвращает всё к стартовому набору (смена чата).
+    void ResetToDefault();
+
+    // Включает перечисленные тулы. Возвращает список реально включённых (отфильтрованный).
+    std::vector<std::string> EnableTools(const std::vector<std::string>& names);
+
+    // Выключает перечисленные тулы. Возвращает список реально выключённых (отфильтрованный).
+    // manage_tools выключать нельзя — иначе модель заперёт себя.
+    std::vector<std::string> DisableTools(const std::vector<std::string>& names);
+
+    // Краткая строка-сводка: для каждого тула [ВКЛ]/[ВЫКЛ] + первая строка описания.
+    std::string ListToolsSummary() const;
+
+    // true, если схема тула с именем сейчас уходит в промпт.
+    bool IsToolEnabled(const std::string& name) const;
+
     // Найти инструмент по имени модели ("read_file" или "server__tool").
     std::optional<ResolvedTool> Resolve(const std::string& name) const;
 
@@ -54,6 +79,21 @@ private:
     std::vector<std::shared_ptr<Systems::ITool>> m_localTools;
     std::vector<std::unique_ptr<Systems::McpClient>>    m_mcp;
     std::vector<ToolSpec>                       m_specs;
+
+    void RebuildSpecs();
+
+    // Собрать ToolSpec для всех инструментов (с учётом включённости — только включённые).
+    std::vector<ToolSpec> CollectAllSpecs();
+
+    // Приватные хелперы для фильтрации и сводки.
+    bool IsRegisteredTool(const std::string& name) const;
+    std::vector<std::string> ListToolNames() const;
+    std::string FindDescription(const std::string& name) const;
+
+    // Модель-управляемый фильтр (tools.default_enabled). true = только включённые идут в промпт.
+    bool m_filterEnabled = false;
+    std::unordered_set<std::string> m_defaultEnabled;
+    std::unordered_set<std::string> m_enabledTools;
 };
 
 } // namespace SHam::Llm

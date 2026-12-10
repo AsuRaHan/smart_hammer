@@ -32,6 +32,30 @@ void LlmEngine::SetHandlers(DeltaHandler delta, ToolCallHandler toolCall, ToolRe
 bool LlmEngine::SetAbort(bool value) { return m_abort = value; }
 
 std::vector<ToolSpec> LlmEngine::ToolSpecs() const { return m_registry.BuildSpecs(); }
+
+void LlmEngine::SetDefaultEnabled(const std::vector<std::string>& names) {
+    m_registry.SetDefaultEnabled(names);
+}
+
+void LlmEngine::ResetToDefault() {
+    m_registry.ResetToDefault();
+}
+
+std::vector<std::string> LlmEngine::EnableTools(const std::vector<std::string>& names) {
+    return m_registry.EnableTools(names);
+}
+
+std::vector<std::string> LlmEngine::DisableTools(const std::vector<std::string>& names) {
+    return m_registry.DisableTools(names);
+}
+
+std::string LlmEngine::ListToolsSummary() const {
+    return m_registry.ListToolsSummary();
+}
+
+bool LlmEngine::IsToolEnabled(const std::string& name) const {
+    return m_registry.IsToolEnabled(name);
+}
 std::size_t LlmEngine::McpServersCount() const { return m_registry.McpServersCount(); }
 std::vector<std::string> LlmEngine::ServerIds() const { return m_registry.ServerIds(); }
 
@@ -139,6 +163,16 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // ВАЖНО: сначала stopped, потом !ok.
             // Иначе abort по «Стоп»/loop превращается в «Ошибка модели».
             if (stopped) {
+                // 1. Сначала проверяем ручную остановку пользователем (кнопка «Стоп»)
+                if (m_stop.stop_requested() || m_abort.load(std::memory_order_relaxed)) {
+                    out.isError = true;
+                    out.content = "Прервано пользователем";
+                    out.reasoning = finalReasoning;
+                    out.tools = std::move(collected);
+                    return out;
+                }
+
+                // 2. И только если остановил сам детектор — запускаем автопинок
                 if (loopOrOverflow) {
                     ++loopCount;
                     constexpr int kMaxAutoKicks = 4;
