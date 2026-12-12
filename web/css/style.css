@@ -1223,3 +1223,142 @@ body.settings-open .wd-panel { pointer-events: none; }
 /* Статус сохранения. */
 .settings-page__footer .settings-page__status.saved { color: var(--ok); }
 .settings-page__footer .settings-page__status.error { color: var(--err); }
+
+/* ============ TOOLS PAGE (standalone) ============ */
+.tools-page {
+    position: fixed;
+    inset: 0;
+    z-index: 101;
+    display: none;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    overflow-y: auto;
+    animation: fade .16s ease;
+}
+.tools-page.open { display: flex; }
+
+.tools-page__header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 2;
+}
+.tools-page__header h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    display: flex; align-items: center; gap: 8px;
+}
+.tools-page__back {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    transition: color .12s ease;
+}
+.tools-page__back:hover { color: var(--accent); }
+
+.tools-page__footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+    position: sticky;
+    bottom: 0;
+    background: var(--bg);
+    z-index: 2;
+}
+
+.tools-page__main {
+    padding: 8px 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.tools-empty {
+    padding: 40px 20px;
+    text-align: center;
+    color: var(--muted-2);
+    border: 1px dashed var(--border-2);
+    border-radius: var(--radius);
+}
+
+.tools-list__title {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+
+.tool-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    transition: border-color .12s ease, background .12s ease;
+}
+.tool-row:hover {
+    border-color: var(--border-2);
+    background: var(--panel-2);
+}
+
+.tool-row__label {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.tool-row__name {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tool-row__desc {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.tool-row__kind {
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted-2);
+}
+.tool-row__kind.local { color: var(--accent); }
+.tool-row__kind.mcp { color: var(--accent-2); }
+
+/* Toggle-переключатель (нативный checkbox, стилизованный). */
+.tool-switch__input {
+    width: 40px;
+    height: 22px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+    position: relative;
+    z-index: 2;
+    margin: 4px 0;
+}
