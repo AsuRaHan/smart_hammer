@@ -97,6 +97,11 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // поэтому он должен жить только внутри одной итерации (не static, не снаружи цикла).
             std::map<int, std::size_t> prevArgSizes;
 
+            // ОБЯЗАТЕЛЬНО сбрасываем причину остановки на каждой итерации:
+            // иначе после первого автопинка/ошибки stopReason залипает и на следующей
+            // итерации срабатывает некорректно (тихий выход с пустым ответом).
+            stopReason = StopReason::None;
+
             if (m_abort) {
                 out.isError = true;
                 out.content = "Прервано пользователем";
@@ -133,7 +138,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 }
 
                 // Проверяем, не зациклились ли мы (включается флагом конфига loopDetectorEnabled)
-                if (m_cfg.loopDetectorEnabled && m_loopDetector.is_looping()) { stopped = true; return false; }
+                if (m_cfg.loopDetectorEnabled && m_loopDetector.is_looping()) { stopped = true; stopReason = StopReason::Loop; return false; }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -249,30 +254,30 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     continue;
                 }
 
-                // Если просто остановили пользователем (нажата кнопка Стоп)
+                // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
+                //    Модель получает адекватный пинок, а не обвинение в зацикливании.
+                if (stopReason == StopReason::ReasoningOverflow) {
+                    std::string kickText =
+                        "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
+                        "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
+                        "сразу вызови нужный инструмент или дай финальный ответ.";
+                    request.messages.push_back({
+                        {"role", "assistant"},
+                        {"content", "[мысли прерваны — лимит размышлений]"}
+                    });
+                    request.messages.push_back({
+                        {"role", "user"},
+                        {"content", kickText}
+                    });
+                    m_loopDetector.reset();
+                    continue;
+                }
+
+                // 4. Если просто остановили пользователем (нажата кнопка Стоп)
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
-            }
-
-            // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
-            //    Модель получает адекватный пинок, а не обвинение в зацикливании.
-            if (stopReason == StopReason::ReasoningOverflow) {
-                std::string kickText =
-                    "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
-                    "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
-                    "сразу вызови нужный инструмент или дай финальный ответ.";
-                request.messages.push_back({
-                    {"role", "assistant"},
-                    {"content", "[мысли прерваны — лимит размышлений]"}
-                });
-                request.messages.push_back({
-                    {"role", "user"},
-                    {"content", kickText}
-                });
-                m_loopDetector.reset();
-                continue;
             }
 
             if (!ok) {
@@ -288,7 +293,12 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             for (auto& [idx, tc] : toolCallsAcc) toolCalls.push_back(tc);
 
             if (toolCalls.empty()) {
-                out.content = finalContent;
+                if (finalContent.empty()) {
+                    out.isError = true;
+                    out.content = "Модель завершила ответ без текста и без вызова инструментов.";
+                } else {
+                    out.content = finalContent;
+                }
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;

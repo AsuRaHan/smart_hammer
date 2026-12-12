@@ -65,17 +65,17 @@ void LoopDetector::feed(const std::string& chunk) {
     // 1. Спам одного и того же символа: "aaaaaaaa…"
     if (checkCharSpam())                     { m_looping = true; return; }
 
-    // 2. Блоки разной длины — от средних фраз к длинным абзацам
-    if (checkBlockRepeat(  45, 5))           { m_looping = true; return; }
-    if (checkBlockRepeat( 100, 3))           { m_looping = true; return; }
-    if (checkBlockRepeat( 220, 2))           { m_looping = true; return; }
+    // 2. Блоки разной длины — ослаблено для 9B-рассуждений
+    if (checkBlockRepeat(  60, 6))           { m_looping = true; return; }
+    if (checkBlockRepeat( 120, 4))           { m_looping = true; return; }
+    if (checkBlockRepeat( 250, 3))           { m_looping = true; return; }
 
     // 3. Повтор строк и перефразированных предложений
     if (checkLineRepeat())                   { m_looping = true; return; }
 
-    // 4. Повтор n-грамм из слов (6-8 слов, чтобы не цеплять пути к файлам)
-    if (checkWordNgram(6, 5))                { m_looping = true; return; }
-    if (checkWordNgram(8, 3))                { m_looping = true; return; }
+    // 4. Повтор n-грамм из слов (увеличен порог повторов до 7/4)
+    if (checkWordNgram(6, 7))                { m_looping = true; return; }
+    if (checkWordNgram(8, 4))                { m_looping = true; return; }
 }
 
 
