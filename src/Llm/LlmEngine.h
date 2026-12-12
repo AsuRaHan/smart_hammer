@@ -22,6 +22,9 @@
 
 namespace SHam::Llm {
 
+// Причины, по которым HTTP-стрим был оборван (false → прерывание потока).
+enum class StopReason { None, UserAbort, StreamError, Loop, ReasoningOverflow };
+
 using Systems::ChatStore;
 using Systems::StoredMessage;
 using Systems::StoredToolStep;

@@ -10,13 +10,23 @@ namespace {
 
 // Lowercase, пунктуация → пробел, схлопываем пробелы.
 // Это ключ: "I will call!" и "i will call." → "i will call".
+// Сохраняем байты >= 0x80 (UTF-8 кириллица) как есть — иначе в C-локали они
+// проходят ни isalnum, ни isspace, ни ispunct и молча удаляются, и детектор
+// слепнет на русском. \n сохраняем как есть, чтобы checkLineRepeat мог ловить
+// повторяющиеся строки (Normalize не должен их схлопывать).
 std::string Normalize(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     bool lastSpace = true;
     for (unsigned char c : s) {
-        if (std::isalnum(c)) {
+        if (c >= 0x80) {                       // UTF-8 кириллица/символы — как есть
+            out += static_cast<char>(c);
+            lastSpace = false;
+        } else if (std::isalnum(c)) {
             out += static_cast<char>(std::tolower(c));
+            lastSpace = false;
+        } else if (c == '\n') {                // перенос строки — как есть
+            out += '\n';
             lastSpace = false;
         } else if (std::isspace(c) || std::ispunct(c)) {
             if (!lastSpace && !out.empty()) { out += ' '; lastSpace = true; }

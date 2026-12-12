@@ -54,7 +54,6 @@ private:
     // пробрасывать события UI (плашки subagent:*).
     std::string m_activeClientId;
     std::string m_activeChatId;
-
     // Локальные тулы — каждый в отдельном классе. Собраны здесь как член
     // класса (а не как локальная переменная): на MSVC 14.44 (VS Build Tools
     // 2022) локальное "std::vector<std::unique_ptr<ITool>>" в теле функции

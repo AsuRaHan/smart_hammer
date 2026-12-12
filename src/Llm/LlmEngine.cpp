@@ -86,7 +86,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     m_abort = false;
     m_loopDetector.reset();
     int loopCount = 0;
-    bool loopOrOverflow = true;
+    StopReason stopReason = StopReason::None;
 
     if (m_executor) m_executor->ResetTurn();
 
@@ -144,6 +144,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 } else if (c.kind == ChunkKind::Reasoning) {
                     if (iterReasoning.size() > static_cast<std::size_t>(m_cfg.maxReasoningChars)) {
                         stopped = true;
+                        stopReason = StopReason::ReasoningOverflow;
                         return false;
                     }
                     iterReasoning += c.text;
@@ -175,18 +176,19 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     return out;
                 }
 
-                // 2. И только если остановил сам детектор — запускаем автопинок
-                if (loopOrOverflow) {
+                // 2. Автопинок — только при реальном зацикливании (детектор LoopDetector).
+                //    Overflow по лимиту maxReasoningChars НЕ является loop и не триптит автопинок.
+                if (stopReason == StopReason::Loop) {
                     ++loopCount;
                     constexpr int kMaxAutoKicks = 4;
 
-                    spdlog::warn("[LlmEngine] Loop/overflow detected ({}/{}), sending auto-kick...",
+                    spdlog::warn("[LlmEngine] Loop detected ({}/{}), sending auto-kick...",
                                  loopCount, kMaxAutoKicks);
 
                     if (loopCount > kMaxAutoKicks) {
                         out.isError = true;
                         out.content = "Автопинок сработал " + std::to_string(kMaxAutoKicks) +
-                                      " раза подряд, но модель не смогла выйти из петли. Уточните или упростите задачу.";
+                                      " раз подряд, но модель не смогла выйти из петли. Уточните или упростите задачу.";
                         out.reasoning = finalReasoning;
                         return out;
                     }
@@ -218,7 +220,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         request.presencePenalty = std::max(request.presencePenalty, 0.5);
                     }
 
-                    // Сохраняем чередование ролей assistant -> user для Jinja-шаблонов llama.cpp
+                    // Точный автопинок — модель реально зациклилась в Reasoning, а не упрёлась в лимит.
                     std::string kickText;
                     if (loopCount == 1) {
                         kickText =
@@ -252,6 +254,25 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
+            }
+
+            // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
+            //    Модель получает адекватный пинок, а не обвинение в зацикливании.
+            if (stopReason == StopReason::ReasoningOverflow) {
+                std::string kickText =
+                    "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
+                    "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
+                    "сразу вызови нужный инструмент или дай финальный ответ.";
+                request.messages.push_back({
+                    {"role", "assistant"},
+                    {"content", "[мысли прерваны — лимит размышлений]"}
+                });
+                request.messages.push_back({
+                    {"role", "user"},
+                    {"content", kickText}
+                });
+                m_loopDetector.reset();
+                continue;
             }
 
             if (!ok) {

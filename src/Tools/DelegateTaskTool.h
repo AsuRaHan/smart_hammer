@@ -5,10 +5,12 @@
 #include "Llm/LlmEngineFactory.h"
 #include "Tools/ITool.h"
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SHam::Systems {
@@ -31,8 +33,7 @@ public:
                       std::vector<std::shared_ptr<ITool>> sharedTools,
                       Core::EventBus*                     events,
                       std::stop_token                     stopToken,
-                      const std::string&                  activeClientId,
-                      const std::string&                  activeChatId);
+                      std::function<std::pair<std::string, std::string>()> contextProvider);
 
     std::string    getName() const override;
     std::string    getDescription() const override;
@@ -44,8 +45,7 @@ private:
     std::vector<std::shared_ptr<ITool>> m_sharedTools;
     Core::EventBus*                     m_events = nullptr;
     std::stop_token                     m_stopToken;
-    std::string                         m_activeClientId;
-    std::string                         m_activeChatId;
+    std::function<std::pair<std::string, std::string>()> m_contextProvider;
 };
 
 } // namespace SHam::Systems

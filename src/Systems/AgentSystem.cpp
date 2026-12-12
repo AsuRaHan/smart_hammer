@@ -211,7 +211,9 @@ static std::string GenerateServerId(const std::string& url) {
     auto toolsForSubAgent = m_localTools;
     m_localTools.push_back(std::make_shared<DelegateTaskTool>(
         m_llmConfig, std::move(toolsForSubAgent), m_events, token,
-        m_activeClientId, m_activeChatId));
+        [this]() -> std::pair<std::string, std::string> {
+            return {m_activeClientId, m_activeChatId};
+        }));
 
     m_llmClient = SHam::Llm::LlmEngineFactory::Create(m_llmConfig, std::move(m_localTools),
                                                       std::move(m_mcpClients), token);
