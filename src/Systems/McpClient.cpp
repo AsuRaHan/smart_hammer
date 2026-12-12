@@ -143,25 +143,23 @@ bool McpClient::Connect(const std::string& sse_url, const std::string& serverId)
     ParseUrl(sse_url, scheme, host, port, path);
     if (path.empty()) path = "/sse";
     m_base_url = scheme + "://" + host + ":" + std::to_string(port);
+    m_sse_path = path;
 
     spdlog::info("[McpClient] Connecting to SSE {} (base={}, id={})", sse_url, m_base_url, m_serverId);
 
     m_sseClient = std::make_shared<httplib::Client>(m_base_url);
     m_sseClient->set_read_timeout(3600, 0);     // долгое соединение
     m_sseClient->set_keep_alive(true);
-    m_sseClient->set_follow_location(false);
+    m_sseClient->set_follow_location(true);
 
-    m_reader = std::jthread([this, path](std::stop_token st) {
-        // Обёртка для читателя: нужен доступ к path.
-        // Реализация внутри SseReaderLoop, а path передаём через лямбду-обёртку.
-        (void)path;
+    m_reader = std::jthread([this](std::stop_token st) {
         SseReaderLoop(st);
     });
 
     // Ждём первого event: endpoint
     {
         std::unique_lock lk(m_mtx);
-        if (!m_cv.wait_for(lk, std::chrono::seconds(10),
+        if (!m_cv.wait_for(lk, std::chrono::seconds(25),
                            [this] { return m_endpointReady.load(); }))
         {
             spdlog::error("[McpClient] Timeout waiting for SSE endpoint event");
@@ -215,10 +213,6 @@ bool McpClient::Connect(const std::string& sse_url, const std::string& serverId)
 
 void McpClient::SseReaderLoop(std::stop_token st)
 {
-    // Путь берём из m_post_url — нет, он ещё не известен. Используем "/sse".
-    // Если путь нестандартный — поменяй хардкод тут и в Connect выше.
-    const std::string path = "/sse";
-
     std::string buffer;
     std::string currentEvent;
 
@@ -255,8 +249,8 @@ void McpClient::SseReaderLoop(std::stop_token st)
         return true;
     };
 
-    spdlog::debug("[McpClient] SSE reader started on {}", path);
-    auto res = m_sseClient->Get(path, receiver);
+    spdlog::debug("[McpClient] SSE reader started on {}", m_sse_path);
+    auto res = m_sseClient->Get(m_sse_path, receiver);
     if (!res) {
         spdlog::warn("[McpClient] SSE GET ended with error: {}",
                      httplib::to_string(res.error()));
@@ -308,7 +302,7 @@ nlohmann::json McpClient::SendRequest(const std::string& method, const nlohmann:
         {"params",  params}
     };
 
-    // POST на endpoint
+    // POST на endpoint (HTTPS через SSL)
     httplib::Client postCli(m_base_url);
     postCli.set_connection_timeout(10, 0);
     postCli.set_read_timeout(30, 0);

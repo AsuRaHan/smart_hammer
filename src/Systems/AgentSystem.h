@@ -32,6 +32,10 @@ public:
 
     std::string_view Name() const override { return "AgentSystem"; }
 
+    // Публичный доступ к движку — WebSocketServer достаёт именно AgentSystem и
+    // вызывает Engine(), а не Get<Llm::LlmEngine>() (того в системе нет).
+    SHam::Llm::LlmEngine* Engine() { return m_llmClient.get(); }
+
     bool Init(Core::SystemContext& ctx) override;
     void Shutdown() override;
 
@@ -77,6 +81,7 @@ private:
     std::mutex                      m_tasksMtx;
     std::condition_variable         m_tasksCv;
     std::queue<Events::ChatMessage> m_tasks;
+
 };
 
 } // namespace SHam::Systems

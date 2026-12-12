@@ -90,6 +90,7 @@ private:
 
 private:
     std::string m_base_url;   // http://host:port
+    std::string m_sse_path;   // /sse/<uuid> — путь к SSE-эндпоинту
     std::string m_post_url;   // /messages?sessionId=...
     std::atomic<bool> m_endpointReady{false};
 

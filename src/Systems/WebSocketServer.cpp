@@ -1,8 +1,10 @@
 #include "Systems/WebSocketServer.h"
 #include "Core/SystemManager.h"
 #include "Core/Config.h"
+#include "Llm/LlmEngine.h"
 #include "Systems/ChatStore.h"
 #include "Systems/ChatJson.h"
+#include "Systems/AgentSystem.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -343,6 +345,15 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
         } else if (type == "chat_load") {
             std::string chatId = payload.value("chatId", std::string{});
             if (!chatId.empty()) SendChatHistory(clientId, chatId);
+        } else if (type == "tools") {
+            // type == "tools" без action — GET-запрос: отправить список тулов.
+            // type == "tools" с action enable/disable — переключить тулы через движок.
+            const std::string action = payload.value("action", std::string{});
+            if (action.empty()) {
+                SendToolsList(clientId);
+            } else if (action == "enable" || action == "disable") {
+                HandleToolToggle(clientId, action, payload);
+            }
         } else if (type == "ping") {
             nlohmann::json pong = {{"type", "pong"}, {"payload", nlohmann::json::object()}};
             Enqueue(clientId, SafeDump(pong));
@@ -415,6 +426,86 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
         {"payload", {{"chatId", chatId}, {"messages", msgs}}}
     };
     Enqueue(clientId, SafeDump(j));
+}
+
+void WebSocketServer::SendToolsList(const std::string& clientId)
+{
+    if (!m_systems) return;
+    auto* agent = m_systems->Get<SHam::Systems::AgentSystem>();
+    if (!agent) return;
+    auto* engine = agent->Engine();
+    if (!engine) return;
+
+    auto entries = engine->AllToolEntries();
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& e : entries) {
+        arr.push_back({
+            {"name",        e.name},
+            {"description", e.description},
+            {"enabled",     e.enabled},
+            {"kind",        e.kind}
+        });
+    }
+    nlohmann::json j = {{"type", "tools_list"}, {"payload", {{"tools", arr}}}};
+    Enqueue(clientId, SafeDump(j));
+}
+
+void WebSocketServer::HandleToolToggle(const std::string& clientId,
+                                       const std::string& action,
+                                       const nlohmann::json& payload)
+{
+    if (!m_systems) return;
+    auto* agent = m_systems->Get<SHam::Systems::AgentSystem>();
+    if (!agent) return;
+    auto* engine = agent->Engine();
+    if (!engine) return;
+
+    auto names = payload.value("tools", nlohmann::json::array());
+    if (!names.is_array()) {
+        spdlog::warn("[WS::OnClientMessage] {} tools toggle: 'tools' must be an array", clientId);
+        Enqueue(clientId, SafeDump(nlohmann::json{{"type", "tool_error"},
+            {"payload", {{"success", false}, {"error", "invalid_params"}}}}));
+        return;
+    }
+
+    std::vector<std::string> toolNames;
+    toolNames.reserve(names.size());
+    for (const auto& n : names) {
+        if (n.is_string()) toolNames.push_back(n.get<std::string>());
+    }
+
+    nlohmann::json result;
+    if (action == "enable") {
+        auto enabled = engine->EnableTools(toolNames);
+        // Сохраняем в конфиг секцию tools.default_enabled, если она не задана.
+        // Если список уже был включён — это де-факто текущий набор включённых тулов.
+        if (!m_systems->GetConfig().Has("tools.default_enabled")) {
+            nlohmann::json def = nlohmann::json::array();
+            for (const auto& n : enabled) def.push_back(n);
+            m_systems->GetConfig().Set("tools.default_enabled", def);
+            m_systems->GetConfig().Save();
+        }
+        result = nlohmann::json{{"type", "tool_result"},
+            {"payload", {{"success", true}, {"action", "enable"}, {"tools", enabled}}}};
+    } else { // action == "disable"
+        auto disabled = engine->DisableTools(toolNames);
+        // Забаненные тулы (tools.disabled) выключать нельзя — Registry их не трогает.
+        result = nlohmann::json{{"type", "tool_result"},
+            {"payload", {{"success", true}, {"action", "disable"}, {"tools", disabled}}}};
+    }
+
+    Enqueue(clientId, SafeDump(result));
+
+    // Broadcast другим клиентам — аналогично chat_list. Передаём актуальное
+    // состояние всех тулов после переключения.
+    auto entries = engine->AllToolEntries();
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& e : entries) {
+        arr.push_back({{"name", e.name}, {"description", e.description},
+            {"enabled", e.enabled}, {"kind", e.kind}});
+    }
+    nlohmann::json j = {{"type", "tools_list"}, {"payload", {{"tools", arr}}}};
+    Enqueue("", SafeDump(j));
 }
 
 void WebSocketServer::OnChatListChanged(const Events::ChatListChanged&)

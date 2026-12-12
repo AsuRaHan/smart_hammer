@@ -17,6 +17,9 @@ public:
     SystemManager(Config& config, EventBus& events, WorkingDirectory& workingDirectory);
     ~SystemManager();
 
+    // Аксессор к конфигурации процесса.
+    Config& GetConfig() { return m_config; }
+
     SystemManager(const SystemManager&) = delete;
     SystemManager& operator=(const SystemManager&) = delete;
 

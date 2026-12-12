@@ -85,6 +85,7 @@ public:
                      const std::vector<StoredMessage>& history);
 
     std::vector<ToolSpec> ToolSpecs() const;
+    std::vector<ToolEntry> AllToolEntries() const;
     std::size_t McpServersCount() const;
     std::vector<std::string> ServerIds() const;
 

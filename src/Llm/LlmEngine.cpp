@@ -33,6 +33,15 @@ bool LlmEngine::SetAbort(bool value) { return m_abort = value; }
 
 std::vector<ToolSpec> LlmEngine::ToolSpecs() const { return m_registry.BuildSpecs(); }
 
+std::vector<ToolEntry> LlmEngine::AllToolEntries() const {
+    std::vector<ToolEntry> out;
+    out.reserve(m_registry.AllToolEntries().size());
+    for (const auto& e : m_registry.AllToolEntries()) {
+        out.push_back(e);
+    }
+    return out;
+}
+
 void LlmEngine::SetDefaultEnabled(const std::vector<std::string>& names) {
     m_registry.SetDefaultEnabled(names);
 }
