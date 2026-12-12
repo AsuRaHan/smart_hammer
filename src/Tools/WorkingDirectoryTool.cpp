@@ -13,16 +13,15 @@ std::string WorkingDirectoryTool::getDescription() const {
 }
 
 nlohmann::json WorkingDirectoryTool::getParameters() const {
-    nlohmann::json pathProp = {
-        {"type", "string"},
-        {"description", "Путь папки относительно home или абсолютный"}
-    };
-    nlohmann::json props = {{"properties", pathProp}};
-    nlohmann::json required = {{"required", {"path"}}};
     return {
         {"type", "object"},
-        {"properties", props},
-        {"required", required}
+        {"properties", {
+            {"path", {
+                {"type", "string"},
+                {"description", "Путь папки относительно home или абсолютный"}
+            }}
+        }},
+        {"required", nlohmann::json::array({"path"})}
     };
 }
 

@@ -132,8 +132,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     }
                 }
 
-                // Проверяем, не зациклились ли мы
-                // if (m_loopDetector.is_looping()) { stopped = true; return false; }
+                // Проверяем, не зациклились ли мы (включается флагом конфига loopDetectorEnabled)
+                if (m_cfg.loopDetectorEnabled && m_loopDetector.is_looping()) { stopped = true; return false; }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -141,8 +141,11 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Content};
                         m_onDelta(d);
                     }
-                } else 
-                if (c.kind == ChunkKind::Reasoning) {
+                } else if (c.kind == ChunkKind::Reasoning) {
+                    if (iterReasoning.size() > static_cast<std::size_t>(m_cfg.maxReasoningChars)) {
+                        stopped = true;
+                        return false;
+                    }
                     iterReasoning += c.text;
                     if (m_onDelta) {
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Reasoning};
@@ -337,6 +340,14 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     request.model = m_cfg.model;
     request.maxTokens = m_cfg.maxTokens;
     request.temperature = m_cfg.temperature;
+    request.topK = m_cfg.topK;
+    request.topP = m_cfg.topP;
+    request.minP = m_cfg.minP;
+    request.repeatPenalty = m_cfg.repeatPenalty;
+    request.presencePenalty = m_cfg.presencePenalty;
+    request.frequencyPenalty = m_cfg.frequencyPenalty;
+    request.seed = m_cfg.seed;
+    request.repeatLastN = m_cfg.repeatLastN;
     // --- ЛОГИРОВАНИЕ ПРОМПТА ДЛЯ ДЕБАГА ---
     // if (spdlog::get_level() <= spdlog::level::debug) {
     //     std::ofstream dump("last_prompt.json");

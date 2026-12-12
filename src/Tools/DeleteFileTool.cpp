@@ -25,7 +25,7 @@ nlohmann::json DeleteFileTool::getParameters() const {
                 {"type", "string"},
                 {"description", "Относительный путь к файлу или папке относительно корня проекта."}
             }},
-            {"target", {
+            {"type", {
                 {"type", "string"},
                 {"description", "Что удалять: 'file' — только файл, 'dir' — только папка, 'any' — файл или папка."},
                 {"enum", {"file", "dir", "any"}}   // ← фигурные

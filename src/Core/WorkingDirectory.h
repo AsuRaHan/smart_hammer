@@ -5,6 +5,8 @@
 
 #include "Core/Platform.h"
 
+#include <nlohmann/json.hpp>
+
 namespace Core {
 
 // --- Управление рабочей директорией процесса (Windows: SetCurrentDirectory) ---
@@ -43,6 +45,11 @@ public:
             return {};
         }
     }
+
+    // Чтение из уже загруженного JSON-дерева (без второго чтения файла).
+    // Возвращает true, если working_directory задан и успешно применён.
+    bool ApplyFromConfigJson(const nlohmann::json& config,
+                             const std::filesystem::path& home) const;
 
     // Применяет app.working_directory из конфига (если там что-то задано).
     // Возвращает true, если путь успешно применён.

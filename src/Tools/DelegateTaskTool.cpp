@@ -9,8 +9,8 @@ DelegateTaskTool::DelegateTaskTool(SHam::Llm::EngineConfig             baseConfi
                                    std::vector<std::shared_ptr<ITool>> sharedTools,
                                    Core::EventBus*                     events,
                                    std::stop_token                     stopToken,
-                                   const std::string*                  activeClientId,
-                                   const std::string*                  activeChatId)
+                                   const std::string&                  activeClientId,
+                                   const std::string&                  activeChatId)
     : m_baseConfig(std::move(baseConfig)),
       m_sharedTools(std::move(sharedTools)),
       m_events(events),
@@ -134,8 +134,8 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
 
     // 4. Формируем входное сообщение для субагента
     Events::ChatMessage subInput;
-    subInput.clientId = m_activeClientId ? *m_activeClientId : std::string{};
-    subInput.chatId   = m_activeChatId   ? *m_activeChatId   : std::string{"subagent"};
+    subInput.clientId = m_activeClientId.empty() ? std::string{} : m_activeClientId;
+    subInput.chatId   = m_activeChatId.empty()   ? std::string{"subagent"} : m_activeChatId;
     subInput.text     = "ЗАДАЧА:\n" + task;
     if (!context.empty()) {
         subInput.text += "\n\nКОНТЕКСТ ОТ ОСНОВНОГО АГЕНТА:\n" + context;
@@ -148,13 +148,10 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
                  res.isError, res.tools.size(), res.content.size());
 
     if (res.isError) {
-        return "Sub-agent failed (" + std::to_string(res.tools.size()) + " tool steps): " + res.content;
+        return "Sub-agent error: " + res.content;
     }
 
-    std::string report = "=== ОТЧЁТ СУБАГЕНТА (выполнено шагов: "
-                       + std::to_string(res.tools.size()) + ") ===\n";
-    report += res.content.empty() ? "(Субагент завершил работу без текстового ответа)" : res.content;
-    return report;
+    return std::string(res.content);
 }
 
 } // namespace SHam::Systems
