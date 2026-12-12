@@ -23,6 +23,8 @@ export const btnSettings = $('#btn-settings');
 
 export const settingsOverlayEl = $('#settings-overlay');
 export const settingsModalEl   = $('#settings-modal');
+export const settingsPageMainEl = $('#settings-page-body-main');
+export const settingsPageStatusEl = $('#settings-page-status');
 
 export const btnStop            = $('#btn-stop');
 export const btnScrollBottom   = $('#btn-scroll-bottom');
