@@ -133,4 +133,8 @@ function connect() {
 }
 
 // --- Wiring ---------------------------------------------------------------
-connect();
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', connect);
+} else {
+    connect();
+}
