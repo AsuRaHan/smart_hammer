@@ -98,6 +98,37 @@ bool ToolRegistry::IsToolEnabled(const std::string& name) const {
     return m_enabledTools.count(name) > 0;
 }
 
+std::vector<ToolEntry> ToolRegistry::AllToolEntries() const {
+    std::vector<ToolEntry> result;
+
+    const std::string nsSep = kNamespaceSep;
+    for (std::size_t i = 0; i < m_localTools.size(); ++i) {
+        const auto& t = m_localTools[i];
+        result.push_back(ToolEntry{
+            t->getName(),
+            t->getDescription(),
+            IsToolEnabled(t->getName()),
+            "local"});
+    }
+
+    for (std::size_t j = 0; j < m_mcp.size(); ++j) {
+        auto& client = m_mcp[j];
+        if (!client) continue;
+        const std::string serverId = client->GetServerId();
+        for (std::size_t k = 0; k < client->GetTools().size(); ++k) {
+            const auto& t = client->GetTools()[k];
+            const std::string prefixedName = serverId + nsSep + t.name;
+            result.push_back(ToolEntry{
+                prefixedName,
+                t.description,
+                IsToolEnabled(prefixedName),
+                "mcp"});
+        }
+    }
+
+    return result;
+}
+
 void ToolRegistry::RegisterTool(std::shared_ptr<Systems::ITool> tool) {
     m_localTools.push_back(std::move(tool));
     RebuildSpecs();

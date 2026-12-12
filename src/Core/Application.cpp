@@ -35,7 +35,7 @@ bool Application::ParseCommandLine(const std::vector<std::string>& args)
             continue;
         }
         if (arg.rfind("--working-directory=", 0) == 0) {
-            positional = arg.substr(18);
+            positional = arg.substr(20);  // длина "--working-directory=" = 20 символов
             haveOption = true;
             continue;
         }
@@ -101,9 +101,9 @@ bool Application::Init()
     }
 
     // --- Рабочая директория агента ---
-    // По умолчанию (app.working_directory пуст) рабочая директория = CWD
-    // процесса (обычно папка с exe = свой проект). Так агент «видит себя».
-    if (!m_workingDir.ApplyFromConfig(m_config->Home())) {
+    // Читаем уже загруженное дерево конфига (m_config->Raw()), а не открываем
+    // config.json второй раз — ApplyFromConfig читает файл с диска.
+    if (!m_workingDir.ApplyFromConfigJson(m_config->Raw(), m_config->Home())) {
         spdlog::info("[Core] Working directory = CWD = {}",
                      m_workingDir.CurrentDir().string());
     } else {

@@ -33,6 +33,15 @@ bool LlmEngine::SetAbort(bool value) { return m_abort = value; }
 
 std::vector<ToolSpec> LlmEngine::ToolSpecs() const { return m_registry.BuildSpecs(); }
 
+std::vector<ToolEntry> LlmEngine::AllToolEntries() const {
+    std::vector<ToolEntry> out;
+    out.reserve(m_registry.AllToolEntries().size());
+    for (const auto& e : m_registry.AllToolEntries()) {
+        out.push_back(e);
+    }
+    return out;
+}
+
 void LlmEngine::SetDefaultEnabled(const std::vector<std::string>& names) {
     m_registry.SetDefaultEnabled(names);
 }
@@ -86,7 +95,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     m_abort = false;
     m_loopDetector.reset();
     int loopCount = 0;
-    bool loopOrOverflow = true;
+    StopReason stopReason = StopReason::None;
 
     if (m_executor) m_executor->ResetTurn();
 
@@ -96,6 +105,11 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // Лямбда emitDelta ловит prevArgSizes по ссылке и переживает несколько чанков,
             // поэтому он должен жить только внутри одной итерации (не static, не снаружи цикла).
             std::map<int, std::size_t> prevArgSizes;
+
+            // ОБЯЗАТЕЛЬНО сбрасываем причину остановки на каждой итерации:
+            // иначе после первого автопинка/ошибки stopReason залипает и на следующей
+            // итерации срабатывает некорректно (тихий выход с пустым ответом).
+            stopReason = StopReason::None;
 
             if (m_abort) {
                 out.isError = true;
@@ -132,8 +146,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     }
                 }
 
-                // Проверяем, не зациклились ли мы
-                // if (m_loopDetector.is_looping()) { stopped = true; return false; }
+                // Проверяем, не зациклились ли мы (включается флагом конфига loopDetectorEnabled)
+                if (m_cfg.loopDetectorEnabled && m_loopDetector.is_looping()) { stopped = true; stopReason = StopReason::Loop; return false; }
                 
                 if (c.kind == ChunkKind::Content) {
                     iterContent += c.text;
@@ -141,8 +155,12 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Content};
                         m_onDelta(d);
                     }
-                } else 
-                if (c.kind == ChunkKind::Reasoning) {
+                } else if (c.kind == ChunkKind::Reasoning) {
+                    if (iterReasoning.size() > static_cast<std::size_t>(m_cfg.maxReasoningChars)) {
+                        stopped = true;
+                        stopReason = StopReason::ReasoningOverflow;
+                        return false;
+                    }
                     iterReasoning += c.text;
                     if (m_onDelta) {
                         Events::ChatDelta d{input.clientId, input.chatId, c.text, Events::DeltaKind::Reasoning};
@@ -172,18 +190,19 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     return out;
                 }
 
-                // 2. И только если остановил сам детектор — запускаем автопинок
-                if (loopOrOverflow) {
+                // 2. Автопинок — только при реальном зацикливании (детектор LoopDetector).
+                //    Overflow по лимиту maxReasoningChars НЕ является loop и не триптит автопинок.
+                if (stopReason == StopReason::Loop) {
                     ++loopCount;
                     constexpr int kMaxAutoKicks = 4;
 
-                    spdlog::warn("[LlmEngine] Loop/overflow detected ({}/{}), sending auto-kick...",
+                    spdlog::warn("[LlmEngine] Loop detected ({}/{}), sending auto-kick...",
                                  loopCount, kMaxAutoKicks);
 
                     if (loopCount > kMaxAutoKicks) {
                         out.isError = true;
                         out.content = "Автопинок сработал " + std::to_string(kMaxAutoKicks) +
-                                      " раза подряд, но модель не смогла выйти из петли. Уточните или упростите задачу.";
+                                      " раз подряд, но модель не смогла выйти из петли. Уточните или упростите задачу.";
                         out.reasoning = finalReasoning;
                         return out;
                     }
@@ -215,7 +234,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         request.presencePenalty = std::max(request.presencePenalty, 0.5);
                     }
 
-                    // Сохраняем чередование ролей assistant -> user для Jinja-шаблонов llama.cpp
+                    // Точный автопинок — модель реально зациклилась в Reasoning, а не упрёлась в лимит.
                     std::string kickText;
                     if (loopCount == 1) {
                         kickText =
@@ -244,7 +263,26 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     continue;
                 }
 
-                // Если просто остановили пользователем (нажата кнопка Стоп)
+                // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
+                //    Модель получает адекватный пинок, а не обвинение в зацикливании.
+                if (stopReason == StopReason::ReasoningOverflow) {
+                    std::string kickText =
+                        "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
+                        "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
+                        "сразу вызови нужный инструмент или дай финальный ответ.";
+                    request.messages.push_back({
+                        {"role", "assistant"},
+                        {"content", "[мысли прерваны — лимит размышлений]"}
+                    });
+                    request.messages.push_back({
+                        {"role", "user"},
+                        {"content", kickText}
+                    });
+                    m_loopDetector.reset();
+                    continue;
+                }
+
+                // 4. Если просто остановили пользователем (нажата кнопка Стоп)
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
@@ -264,7 +302,12 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             for (auto& [idx, tc] : toolCallsAcc) toolCalls.push_back(tc);
 
             if (toolCalls.empty()) {
-                out.content = finalContent;
+                if (finalContent.empty()) {
+                    out.isError = true;
+                    out.content = "Модель завершила ответ без текста и без вызова инструментов.";
+                } else {
+                    out.content = finalContent;
+                }
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
@@ -337,6 +380,14 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     request.model = m_cfg.model;
     request.maxTokens = m_cfg.maxTokens;
     request.temperature = m_cfg.temperature;
+    request.topK = m_cfg.topK;
+    request.topP = m_cfg.topP;
+    request.minP = m_cfg.minP;
+    request.repeatPenalty = m_cfg.repeatPenalty;
+    request.presencePenalty = m_cfg.presencePenalty;
+    request.frequencyPenalty = m_cfg.frequencyPenalty;
+    request.seed = m_cfg.seed;
+    request.repeatLastN = m_cfg.repeatLastN;
     // --- ЛОГИРОВАНИЕ ПРОМПТА ДЛЯ ДЕБАГА ---
     // if (spdlog::get_level() <= spdlog::level::debug) {
     //     std::ofstream dump("last_prompt.json");

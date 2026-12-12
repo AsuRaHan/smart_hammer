@@ -146,6 +146,7 @@ target_include_directories(${APP_NAME} PRIVATE
 )
 
 target_compile_definitions(${APP_NAME} PRIVATE
+    CPPHTTPLIB_OPENSSL_SUPPORT
     CPPHTTPLIB_WEBSOCKET_SUPPORT
 )
 

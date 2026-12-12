@@ -32,6 +32,8 @@ export function connectWS() {
     };
 }
 
+export { handleServerMessage };
+
 function handleServerMessage(raw) {
     let msg;
     try { msg = JSON.parse(raw); }
@@ -43,6 +45,11 @@ function handleServerMessage(raw) {
     if (chatId && chatId !== state.activeChatId) return;
 
     switch (type) {
+        case 'tools_list': {
+            state.toolsList = payload?.tools ?? [];
+            break;
+        }
+
         case 'chat_list': {
             const chats = payload?.chats ?? [];
             state.chats = chats.map(c => ({ ...c, sub: formatSub(c.updated_at) }));
@@ -122,9 +129,11 @@ function handleServerMessage(raw) {
 }
 
 function setConn(cls, text) {
+    if (!connEl) return;
     connEl.classList.remove('online', 'offline', 'connecting');
     connEl.classList.add(cls);
-    connEl.querySelector('.conn__text').textContent = text;
+    const tEl = connEl.querySelector('.conn__text');
+    if (tEl) tEl.textContent = text;
 }
 
 function scheduleReconnect() {

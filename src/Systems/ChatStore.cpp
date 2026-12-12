@@ -248,14 +248,18 @@ std::vector<std::shared_ptr<const StoredMessage>> ChatStore::GetPaginatedMessage
     if (it == m_chats.end()) return {};
 
     const auto& messages = it->second.messages;
-    std::vector<std::shared_ptr<const StoredMessage>> out;
-    out.reserve(limit);
+    // ts — фикс-ширинная ISO8601 UTC → сравнение как строка = хронологическое.
+    // Собираем все сообщения строго СТАРШЕ курсора (m.ts < before) в порядке появления,
+    // затем берём последние `limit` из них и разворачиваем — чтобы вернуть хронологический
+    // порядок «наверх» (новые старше курсора идут раньше в выводе).
+    std::vector<std::shared_ptr<const StoredMessage>> older;
+    older.reserve(messages.size());
     for (const auto& m : messages) {
-        if (out.size() >= limit) break;
-        if (!before.empty() && m.ts <= before) continue;  // пропускаем ≤ курсора
-        out.push_back(std::make_shared<const StoredMessage>(m));
+        if (!before.empty() && !(m.ts < before)) continue;  // проходим те, что ≤ курсора
+        older.push_back(std::make_shared<const StoredMessage>(m));
     }
-    return out;
+    if (older.size() > limit) older.erase(older.begin(), older.begin() + (older.size() - limit));
+    return older;
 }
 
 std::vector<ChatSummary> ChatStore::List() const

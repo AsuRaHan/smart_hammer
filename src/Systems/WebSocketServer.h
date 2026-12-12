@@ -68,6 +68,10 @@ private:
     void OnClientMessage(const std::string& clientId, const std::string& raw);
     void SendChatList(const std::string& clientId);
     void SendChatHistory(const std::string& clientId, const std::string& chatId);
+    void SendToolsList(const std::string& clientId);
+    void HandleToolToggle(const std::string& clientId,
+                           const std::string& action,
+                           const nlohmann::json& payload);
 
     void Enqueue(const std::string& clientId, const std::string& text);
     void RunClient(const std::string& clientId,

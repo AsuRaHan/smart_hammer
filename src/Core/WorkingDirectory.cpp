@@ -84,18 +84,23 @@ bool WorkingDirectory::Set(const std::string& target,
         (void)written;
     }
     if (!SetCurrentDirectoryW(wpath.c_str())) {
-        std::wstring msg;
-        DWORD err = GetLastError();
-        if (err != 0) {
-            // FormatMessageW принимает wchar_t* (не const), поэтому buffer уже широкий.
-            FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                           nullptr, err, 0, msg.data(), static_cast<int>(msg.size()), nullptr);
-        }
+        const DWORD err = GetLastError();
+        spdlog::error("[WorkingDirectory] SetCurrentDirectoryW failed ({}): {}",
+                      abs.string(), std::system_category().message(static_cast<int>(err)));
         return false;
     }
 
     spdlog::info("[WorkingDirectory] CWD -> {}", abs.string());
     return true;
+}
+
+bool WorkingDirectory::ApplyFromConfigJson(const nlohmann::json& config,
+                                           const std::filesystem::path& home) const {
+    if (config.contains("app") && config.at("app").contains("working_directory")
+        && config.at("app").at("working_directory").is_string()) {
+        return Set(config.at("app").at("working_directory").get<std::string>(), home);
+    }
+    return false;
 }
 
 std::string WorkingDirectory::ToUtf8() const

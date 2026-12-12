@@ -11,6 +11,7 @@ export function autoResize() {
 }
 
 export function updateSendState() {
+    if (!inputEl) return;
     const hasContent = inputEl.value.trim().length > 0 || state.pendingImages.length > 0;
     sendBtn.disabled = !hasContent
         || !state.ws || state.ws.readyState !== WebSocket.OPEN

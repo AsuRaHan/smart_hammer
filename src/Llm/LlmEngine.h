@@ -22,6 +22,9 @@
 
 namespace SHam::Llm {
 
+// Причины, по которым HTTP-стрим был оборван (false → прерывание потока).
+enum class StopReason { None, UserAbort, StreamError, Loop, ReasoningOverflow };
+
 using Systems::ChatStore;
 using Systems::StoredMessage;
 using Systems::StoredToolStep;
@@ -82,6 +85,7 @@ public:
                      const std::vector<StoredMessage>& history);
 
     std::vector<ToolSpec> ToolSpecs() const;
+    std::vector<ToolEntry> AllToolEntries() const;
     std::size_t McpServersCount() const;
     std::vector<std::string> ServerIds() const;
 

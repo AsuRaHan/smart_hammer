@@ -5,9 +5,12 @@
 #include "Llm/LlmEngineFactory.h"
 #include "Tools/ITool.h"
 
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SHam::Systems {
@@ -26,12 +29,11 @@ namespace SHam::Systems {
 //   4. Возвращает родителю только чистый финальный отчёт.
 class DelegateTaskTool final : public ITool {
 public:
-    DelegateTaskTool(SHam::Llm::EngineConfig              baseConfig,
-                     std::vector<std::shared_ptr<ITool>>  sharedTools,
-                     Core::EventBus*                      events,
-                     std::stop_token                      stopToken,
-                     const std::string*                   activeClientId = nullptr,
-                     const std::string*                   activeChatId   = nullptr);
+    DelegateTaskTool(SHam::Llm::EngineConfig             baseConfig,
+                      std::vector<std::shared_ptr<ITool>> sharedTools,
+                      Core::EventBus*                     events,
+                      std::stop_token                     stopToken,
+                      std::function<std::pair<std::string, std::string>()> contextProvider);
 
     std::string    getName() const override;
     std::string    getDescription() const override;
@@ -43,8 +45,7 @@ private:
     std::vector<std::shared_ptr<ITool>> m_sharedTools;
     Core::EventBus*                     m_events = nullptr;
     std::stop_token                     m_stopToken;
-    const std::string* m_activeClientId = nullptr;
-    const std::string* m_activeChatId   = nullptr;
+    std::function<std::pair<std::string, std::string>()> m_contextProvider;
 };
 
 } // namespace SHam::Systems

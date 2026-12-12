@@ -32,6 +32,10 @@ public:
 
     std::string_view Name() const override { return "AgentSystem"; }
 
+    // Публичный доступ к движку — WebSocketServer достаёт именно AgentSystem и
+    // вызывает Engine(), а не Get<Llm::LlmEngine>() (того в системе нет).
+    SHam::Llm::LlmEngine* Engine() { return m_llmClient.get(); }
+
     bool Init(Core::SystemContext& ctx) override;
     void Shutdown() override;
 
@@ -54,7 +58,6 @@ private:
     // пробрасывать события UI (плашки subagent:*).
     std::string m_activeClientId;
     std::string m_activeChatId;
-
     // Локальные тулы — каждый в отдельном классе. Собраны здесь как член
     // класса (а не как локальная переменная): на MSVC 14.44 (VS Build Tools
     // 2022) локальное "std::vector<std::unique_ptr<ITool>>" в теле функции
@@ -78,6 +81,7 @@ private:
     std::mutex                      m_tasksMtx;
     std::condition_variable         m_tasksCv;
     std::queue<Events::ChatMessage> m_tasks;
+
 };
 
 } // namespace SHam::Systems

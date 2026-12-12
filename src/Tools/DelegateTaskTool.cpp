@@ -7,18 +7,17 @@ namespace SHam::Systems {
 
 DelegateTaskTool::DelegateTaskTool(SHam::Llm::EngineConfig             baseConfig,
                                    std::vector<std::shared_ptr<ITool>> sharedTools,
-                                   Core::EventBus*                     events,
-                                   std::stop_token                     stopToken,
-                                   const std::string*                  activeClientId,
-                                   const std::string*                  activeChatId)
+                                   Core::EventBus*                      events,
+                                   std::stop_token                      stopToken,
+                                   std::function<std::pair<std::string, std::string>()> contextProvider)
     : m_baseConfig(std::move(baseConfig)),
       m_sharedTools(std::move(sharedTools)),
       m_events(events),
       m_stopToken(std::move(stopToken)),
-      m_activeClientId(activeClientId),
-      m_activeChatId(activeChatId)
+      m_contextProvider(std::move(contextProvider))
 {
 }
+
 
 std::string DelegateTaskTool::getName() const { return "delegate_task"; }
 
@@ -57,7 +56,7 @@ nlohmann::json DelegateTaskTool::getParameters() const {
             }},
             {"max_steps", {
                 {"type", "integer"},
-                {"description", "Лимит шагов инструментов для субагента (1..25, по умолчанию 15)."}
+                {"description", "Лимит шагов инструментов для субагента (1..250, по умолчанию 150)."}
             }}
         }},
         {"required", nlohmann::json::array({"task"})}
@@ -75,9 +74,9 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
     }
 
     const std::string context = args.value("context", std::string{});
-    int maxSteps = args.value("max_steps", 15);
+    int maxSteps = args.value("max_steps", 150);
     if (maxSteps < 1) maxSteps = 1;
-    if (maxSteps > 25) maxSteps = 25;
+    if (maxSteps > 250) maxSteps = 250;
 
     spdlog::info("[DelegateTaskTool] Spawning sub-agent (max_steps={}): {}",
                  maxSteps, task.substr(0, 120));
@@ -134,8 +133,9 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
 
     // 4. Формируем входное сообщение для субагента
     Events::ChatMessage subInput;
-    subInput.clientId = m_activeClientId ? *m_activeClientId : std::string{};
-    subInput.chatId   = m_activeChatId   ? *m_activeChatId   : std::string{"subagent"};
+    auto [clientId, chatId] = m_contextProvider ? m_contextProvider() : std::pair<std::string, std::string>{};
+    subInput.clientId = clientId.empty() ? std::string{} : clientId;
+    subInput.chatId   = chatId.empty()   ? std::string{"subagent"} : chatId;
     subInput.text     = "ЗАДАЧА:\n" + task;
     if (!context.empty()) {
         subInput.text += "\n\nКОНТЕКСТ ОТ ОСНОВНОГО АГЕНТА:\n" + context;
@@ -148,13 +148,10 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
                  res.isError, res.tools.size(), res.content.size());
 
     if (res.isError) {
-        return "Sub-agent failed (" + std::to_string(res.tools.size()) + " tool steps): " + res.content;
+        return "Sub-agent error: " + res.content;
     }
 
-    std::string report = "=== ОТЧЁТ СУБАГЕНТА (выполнено шагов: "
-                       + std::to_string(res.tools.size()) + ") ===\n";
-    report += res.content.empty() ? "(Субагент завершил работу без текстового ответа)" : res.content;
-    return report;
+    return res.content.empty() ? std::string("(Субагент завершил работу без текстового ответа)") : res.content;
 }
 
 } // namespace SHam::Systems

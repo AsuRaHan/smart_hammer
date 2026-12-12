@@ -23,6 +23,11 @@ export const btnSettings = $('#btn-settings');
 
 export const settingsOverlayEl = $('#settings-overlay');
 export const settingsModalEl   = $('#settings-modal');
+export const settingsPageMainEl = $('#settings-page-body-main');
+export const settingsPageStatusEl = $('#settings-page-status');
+
+export const toolsPageMainEl = $('#tools-page-main');
+export const toolsPageStatusEl = $('#tools-page-status');
 
 export const btnStop            = $('#btn-stop');
 export const btnScrollBottom   = $('#btn-scroll-bottom');
@@ -51,4 +56,7 @@ export const state = {
     ws: null,
     reconnectDelay: 1000,
     reconnectTimer: null,
+
+    // Список инструментов (из broadcast tools_list).
+    toolsList: [],
 };

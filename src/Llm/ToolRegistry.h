@@ -35,6 +35,14 @@ struct ResolvedTool {
     std::string toolName;              // имя без префикса (для MCP)
 };
 
+// Публикуемый записной инструмент для фронтенда (все тулы + состояние).
+struct ToolEntry {
+    std::string name;        // для MCP — с префиксом "<serverId>__<toolName>"
+    std::string description;
+    bool        enabled = false;
+    std::string kind = "local"; // "local" или "mcp"
+};
+
 class ToolRegistry {
 public:
     static constexpr const char* kNamespaceSep = "__";
@@ -68,6 +76,10 @@ public:
 
     // true, если схема тула с именем сейчас уходит в промпт.
     bool IsToolEnabled(const std::string& name) const;
+
+    // Публичный аксессор: список ВСЕХ инструментов (включая «спящих» и «забаненных»),
+    // с актуальным флагом enabled. Для MCP — имя с префиксом "<serverId>__<toolName>".
+    std::vector<ToolEntry> AllToolEntries() const;
 
     // Найти инструмент по имени модели ("read_file" или "server__tool").
     std::optional<ResolvedTool> Resolve(const std::string& name) const;
