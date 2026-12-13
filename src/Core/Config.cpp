@@ -60,11 +60,29 @@ void Config::ApplyDefaults()
                 "memory",
                 "read_file",
                 "run_command",
+                "ssh",
                 "web_search",
                 "write_file"
             })},
             // disabled — жёсткий бан: тулы, которые вообще не регистрируются.
             {"disabled", json::array({})}
+        }},
+
+        {"ssh", {
+            {"enabled", true},
+            {"timeout_sec", 30},
+            {"default_key", ""},
+            {"servers", json::object({
+                {"example-vps", {
+                    {"host", "192.168.1.100"},
+                    {"port", 22},
+                    {"user", "root"},
+                    {"password", ""},
+                    {"key", ""},
+                    {"sudo_password", ""},
+                    {"description", "Пример сервера (замените на свои данные)"}
+                }}
+            })}
         }},
 
         {"llm", {

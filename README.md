@@ -140,11 +140,85 @@ SHam.exe --working-directory=D:\work\proj
 
 По умолчанию включены 14 тулов (из `tools.default_enabled`). Остальные регистрируются, но отключены по умолчанию — включите их в `tools.default_enabled`.
 
-Включены по умолчанию: `read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `file_glob_search`, `run_command`, `get_time`, `web_search`, `browse_web`, `github`, `search_text`, `memory`, `delegate_task`.
+Включены по умолчанию: `read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `file_glob_search`, `run_command`, `get_time`, `web_search`, `browse_web`, `github`, `search_text`, `memory`, `delegate_task`, `ssh`.
 
 Тулы, которые есть в коде, но НЕ в списке по умолчанию (регистрация зависит от `tools.default_enabled` / `tools.disabled`): `working_directory`, `grep`, `wait`, `rag`.
 
 Тулы из `tools.disabled` не загружаются вообще. MCP-тулы по умолчанию не включены — добавьте серверы в `mcp.servers` и включите `mcp.enabled`.
+
+### 🔌 SSH-клиент (SSHTool)
+
+Нативный SSH-клиент на библиотеке [libssh2](https://github.com/libssh2/libssh2), statically собранная в проекте поверх OpenSSL. Работает как обычный агентный тул — вызываете его из LLM-промпта, а получаете готовый результат (stdout + stderr, exit code).
+
+**Что умеет:**
+- Подключение по ключу (OpenSSH/PEM, с passphrase) или по паролю.
+- Автоматическая авторизация: пробует publickey → password → keyboard-interactive.
+- Выполнение команд с таймаутом и ограничением объёма вывода (по умолчанию 32 КБ).
+- Поддержка `sudo` (передача пароля sudo через stdin, промпт не показывается).
+- Sanitization вывода (битые/невалидные UTF-8 последовательности заменяются на `?`).
+
+**Конфигурация** — раздел `ssh` в `config.json` (включён по умолчанию, `"ssh": {"enabled": true}`):
+
+```json
+{
+  "ssh": {
+    "enabled": true,
+    "timeout_sec": 30,
+    "default_key": "",
+    "servers": {
+        "example-vps": {
+            "host": "192.168.1.100",
+            "port": 22,
+            "user": "root",
+            "password": "",
+            "key": "",
+            "sudo_password": "",
+            "description": "Пример сервера (замените на свои данные)"
+        }
+    }
+}
+```
+
+| Ключ | Тип | Назначение |
+|---|---|---|
+| `ssh.enabled` | bool | Включить/отключить тул (по умолчанию `true`) |
+| `ssh.timeout_sec` | int | Таймаут подключения и выполнения команды (по умолчанию `30`) |
+| `ssh.default_key` | string | Путь к приватному ключу по умолчанию для всех серверов (по умолчанию `""`) |
+| `ssh.servers.<name>` | object | Профиль сервера |
+
+| Ключ профиля сервера | Тип | Назначение |
+|---|---|---|
+| `host` | string | IP/DNS-имя хоста (обязательно) |
+| `port` | int | Порт SSH (по умолчанию `22`) |
+| `user` | string | Логин (обязательно) |
+| `password` | string | Пароль пользователя (для password/keyboard-interactive auth) |
+| `key` | string | Путь к приватному ключу для этого сервера (если не указан — берётся `ssh.default_key`) |
+| `sudo_password` | string | Пароль sudo (если не пуст — тул автоматически оборачивает команды в `sudo`) |
+| `description` | string | Вспомогательное описание профиля |
+
+**Как использовать:**
+
+Тул автоматически создаёт сессии по `ssh.servers` и индексирует их по имени (`example-vps`). При вызове тул сначала пробует подключиться по ключу (если указан `key` или `ssh.default_key`), затем по паролю, затем через keyboard-interactive.
+
+Пример вызова из промпта:
+
+```
+Подключитесь к серверу "example-vps" и проверьте, работает ли SSH-сервис:
+ssh.example-vps.execute("systemctl status sshd --no-pager")
+```
+
+Пример выполнения команды с sudo (если в профиле сервера задан `sudo_password`):
+
+```
+ssh.example-vps.execute("systemctl restart sshd", useSudo=true)
+```
+
+**Приватные ключи:** кладите их в защищённое место, например `C:\Users\<user>\.ssh\id_ed25519` — достаточно задать путь в поле `key` профиля сервера или в `ssh.default_key`. Парольную фразу ключа (если ключ зашифрован) введите в поле `key_passphrase`.
+
+**Заметки по безопасности:**
+- Сессии кэшируются (пул `std::map<serverId, SshSession>`), поэтому повторные вызовы к одному и тому же серверу быстрее.
+- Вывод команд санитизирован: невалидные UTF-8 последовательности заменяются символом `?`, что защищает JSON-ответы.
+- Если команда превышает лимит вывода (по умолчанию 32 КБ), возвращается флаг `truncated=true`.
 
 ---
 

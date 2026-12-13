@@ -25,6 +25,7 @@
 #include "Systems/MemorySystem.h"
 #include "Tools/MemoryTool.h"
 #include "Tools/DelegateTaskTool.h"
+#include "Tools/SshTool.h"
 
 namespace SHam::Systems {
 
@@ -84,6 +85,11 @@ static std::string GenerateServerId(const std::string& url) {
     if (auto* memory = ctx.systems.Get<SHam::Systems::MemorySystem>()) {
         m_localTools.push_back(std::make_shared<MemoryTool>(memory->Get()));
     }
+
+    // SSH-клиент на libssh2. Регистрация безусловная — проверка ssh.enabled
+    // уже есть внутри SshTool::execute. tools.default_enabled управляет видимостью для LLM.
+    m_localTools.push_back(std::make_shared<SshTool>(&ctx.config));
+
     // --- Конфиг LLM (в единый struct) ---
     // Лямбда парсит строку base_url в разбитый Endpoint (scheme/host/port/pathPrefix).
     auto parse_url = [](const std::string& url, SHam::Llm::Endpoint& ep) {
