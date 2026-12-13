@@ -383,6 +383,7 @@ function renderRow(section, field, values) {
         inp.dataset.section = section.section;
         if (field.placeholder) inp.placeholder = field.placeholder;
         if (field.title) inp.title = field.title;
+        applyValue(field, inp, values?.[section.section]?.[field.key]);
         if (field.type === 'checkbox') {
             inp.className = 'settings-input settings-checkbox';
         }
