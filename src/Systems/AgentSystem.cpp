@@ -113,7 +113,7 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.apiKey       = ctx.config.Get<std::string>("llm.api_key", "");
     m_llmConfig.endpoint.apiKey = m_llmConfig.apiKey;
     m_llmConfig.model        = ctx.config.Get<std::string>("llm.model", "llama3");
-    m_llmConfig.systemPrompt = ctx.config.Get<std::string>("llm.system_prompt", "Ты — 'Smart Hammer', полезный AI-ассистент. Отвечай кратко и по делу.");
+    m_llmConfig.systemPrompt = ctx.config.Get<std::string>("llm.system_prompt", "Ты — 'Smart Hammer' AI-ассистент.");
     m_llmConfig.timeoutSec   = ctx.config.Get<int>("llm.timeout_sec", 120);
     m_llmConfig.maxTokens    = ctx.config.Get<int>("llm.max_tokens", 8192);
     m_llmConfig.temperature  = ctx.config.Get<double>("llm.temperature", 0.7);
@@ -217,6 +217,19 @@ static std::string GenerateServerId(const std::string& url) {
 
     m_llmClient = SHam::Llm::LlmEngineFactory::Create(m_llmConfig, std::move(m_localTools),
                                                       std::move(m_mcpClients), token);
+
+    // Применяем политику инструментов из config.json: забаненные (tools.disabled)
+    // не регистрируем в движке, а tools.default_enabled задаёт стартовый набор.
+    if (ctx.config.Has("tools.default_enabled")) {
+        auto defEnabled = ctx.config.Get<std::vector<std::string>>("tools.default_enabled", {});
+        m_llmClient->SetDefaultEnabled(defEnabled);
+    }
+    if (ctx.config.Has("tools.disabled")) {
+        auto disabled = ctx.config.Get<std::vector<std::string>>("tools.disabled", {});
+        if (!disabled.empty()) {
+            m_llmClient->DisableTools(disabled);
+        }
+    }
 
     // LlmClient читает bytes картинок из истории (path -> data-URL) через ChatStore.
     m_llmClient->SetStore(m_store);

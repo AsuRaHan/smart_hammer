@@ -264,6 +264,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-radius: var(--radius);
     color: var(--muted);
 }
+.row-btn a { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: var(--radius); color: var(--muted); }
 .row-btn:hover { background: var(--panel-2); color: var(--text); }
 
 /* ============ MAIN ============ */

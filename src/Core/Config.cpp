@@ -40,23 +40,23 @@ void Config::ApplyDefaults()
 
         {"tools", {
             // default_enabled — тулы, включённые по умолчанию. По умолчанию
-            // это все локальные тулы; MCP-тулы в списке отсутствуют, поэтому
-            // по умолчанию они отключены.
+            // это все локальные тулы (имена строго совпадают с ITool::getName());
+            // MCP-тулы в списке отсутствуют, поэтому по умолчанию отключены.
             {"default_enabled", json::array({
-                "BrowseWebTool",
-                "DelegateTaskTool",
-                "DeleteFileTool",
-                "EditFileTool",
-                "FileGlobSearchTool",
-                "GetTimeTool",
-                "GitHubTool",
-                "GrepTool",
-                "ListDirTool",
-                "MemoryTool",
-                "ReadFileTool",
-                "RunCommandTool",
-                "WebSearchTool",
-                "WriteFileTool"
+                "browse_web",
+                "delegate_task",
+                "delete_file",
+                "edit_file",
+                "file_glob_search",
+                "get_time",
+                "github",
+                "search_text",
+                "list_dir",
+                "memory",
+                "read_file",
+                "run_command",
+                "web_search",
+                "write_file"
             })},
             // disabled — жёсткий бан: тулы, которые вообще не регистрируются.
             {"disabled", json::array({})}

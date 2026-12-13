@@ -1,5 +1,6 @@
 #include "Systems/HttpServer.h"
 #include "Core/Config.h"
+#include "Systems/AgentSystem.h"
 #include "Systems/ChatStore.h"
 #include "Core/SystemManager.h"
 #include "Systems/ChatJson.h"
@@ -189,6 +190,83 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         res.status = 200;
         res.set_content(nlohmann::json{{"ok", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
+    // --- POST /api/tools/enable и /api/tools/disable ---
+    // Переключение тулов по именам. Возвращает результат напрямую в HTTP-ответ (не в
+    // WS-очередь). После мутации синхронизируем секцию tools.default_enabled с config.json.
+    auto handleToolToggle = [this](bool enable, const httplib::Request& req, httplib::Response& res) {
+        auto* agent  = m_systems ? m_systems->Get<Systems::AgentSystem>() : nullptr;
+        auto* engine = agent ? agent->Engine() : nullptr;
+        if (!engine) {
+            res.status = 500;
+            res.set_content("{\"ok\":false,\"error\":\"no_engine\"}", "application/json");
+            return;
+        }
+
+        nlohmann::json body;
+        try { body = nlohmann::json::parse(req.body); }
+        catch (...) {
+            res.status = 400;
+            res.set_content("{\"ok\":false,\"error\":\"invalid_json\"}", "application/json");
+            return;
+        }
+
+        if (!body.is_object() || !body.contains("tools") || !body["tools"].is_array()) {
+            res.status = 400;
+            res.set_content("{\"ok\":false,\"error\":\"invalid_params\"}", "application/json");
+            return;
+        }
+
+        std::vector<std::string> names;
+        for (const auto& item : body["tools"]) {
+            if (item.is_string()) names.push_back(item.get<std::string>());
+        }
+
+        auto changed = enable ? engine->EnableTools(names) : engine->DisableTools(names);
+
+        // Синхронизируем актуальный список включённых тулов с config.json
+        if (m_cfg) {
+            nlohmann::json enabledArr = nlohmann::json::array();
+            for (const auto& e : engine->AllToolEntries()) {
+                if (e.enabled) enabledArr.push_back(e.name);
+            }
+            m_cfg->Set("tools.default_enabled", enabledArr);
+            m_cfg->Save();
+        }
+
+        nlohmann::json out = {
+            {"ok", true},
+            {"payload", {
+                {"success", true},
+                {"action",  enable ? "enable" : "disable"},
+                {"tools",   changed}
+            }}
+        };
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                        "application/json");
+    };
+
+    m_server->Post("/api/tools/enable",  [this, handleToolToggle](const httplib::Request& req, httplib::Response& res) {
+        handleToolToggle(true, req, res);
+    });
+    m_server->Post("/api/tools/disable", [this, handleToolToggle](const httplib::Request& req, httplib::Response& res) {
+        handleToolToggle(false, req, res);
+    });
+
+    // --- GET /api/tools ---
+    // Возвращает полный список тулов (name/description/enabled/kind) для UI.
+    m_server->Get("/api/tools", [this](const httplib::Request&, httplib::Response& res) {
+        auto* engine = m_systems ? m_systems->Get<Systems::AgentSystem>()->Engine() : nullptr;
+        if (!engine) { res.status = 500; res.set_content("{\"ok\":false,\"error\":\"no_engine\"}", "application/json"); return; }
+
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& e : engine->AllToolEntries())
+            arr.push_back({{"name", e.name}, {"description", e.description},
+                {"enabled", e.enabled}, {"kind", e.kind}});
+
+        nlohmann::json out = {{"ok", true}, {"payload", {{"tools", arr}}}};
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
     // --- GET /api/working-directory ---
     // Возвращает текущую рабочую директорию агента. Используется веб-интерфейсом,
     // чтобы сразу показать актуальный CWD при открытии страницы.
