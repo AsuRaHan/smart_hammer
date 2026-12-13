@@ -1,25 +1,17 @@
 // tools-page.js — standalone-страница управления инструментами (Tool Manager).
 //
-// Открывает WebSocket, запрашивает список инструментов (GET {type:"tools"}),
-// рендерит toggle-список и обновляет его в реальном времени по broadcast
-// {type:"tools_list"}. Vanilla JS, без jQuery.
+// Управление инструментами через HTTP (см. WebSocketServer.cpp /api/tools):
+//   GET  /api/tools          -> список тулов
+//   POST /api/tools/enable   -> включить тулы по именам (body: {tools:[...]})
+//   POST /api/tools/disable  -> выключить тулы по именам (body: {tools:[...]})
 //
-// ВАЖНО: коннект берём из shared ws.js (connectWS), а входящие события — через
-// handleServerMessage. Это позволяет выжить реконнекту: после перезагрузки сокета
-// state.ws уже указывает на новый сокет, и новый хендлер ловит broadcast.
+// Сокеты откладываем на будущее — HTTP достаточно для управления.
+// Vanilla JS, без jQuery.
 
-import { connectWS, handleServerMessage } from './ws.js';
 import { state, toolsPageMainEl, toolsPageStatusEl } from './store.js';
 
-// --- Переключение ---------------------------------------------------------
-function onToggle(name, enabled) {
-    const action = enabled ? 'enable' : 'disable';
-    try {
-        state.ws.send(JSON.stringify({ type: 'tools', action, payload: { tools: [name] } }));
-    } catch (e) {
-        setStatus('✕ Ошибка подключения: ' + e.message);
-    }
-}
+// --- Состояние ------------------------------------------------------------
+let syncTimer = null;
 
 function setStatus(text) {
     if (toolsPageStatusEl) toolsPageStatusEl.textContent = text;
@@ -40,7 +32,7 @@ function render() {
     if (!toolsPageMainEl) return;
     toolsPageMainEl.innerHTML = '';
 
-    if (state.toolsList.length === 0) {
+    if (!state.toolsList.length) {
         const empty = document.createElement('div');
         empty.className = 'tools-empty';
         empty.textContent = 'Инструменты не найдены';
@@ -80,57 +72,70 @@ function renderRow(t) {
     input.className = 'tool-switch__input';
     input.checked = !!t.enabled;
     input.title = t.enabled ? 'Отключить' : 'Включить';
-    input.addEventListener('change', () => onToggle(t.name, input.checked));
+    input.addEventListener('change', () => onToggle(t.name, input));
     row.appendChild(input);
 
     return row;
 }
 
-// --- WebSocket ------------------------------------------------------------
-function connect() {
-    // Инициализируем сокет через shared-коннект. При реконнекте state.ws сам
-    // перепривяжется на новый сокет, и мы заново попросим список тулов.
-    connectWS();
-
-    const open = () => {
-        try {
-            state.ws.send(JSON.stringify({ type: 'tools' }));
-        } catch (e) {
-            setStatus('✕ Ошибка подключения: ' + e.message);
-        }
-    };
-
-    // Хендлер broadcast tools_list — прицепляем сразу, независимо от того, открыт
-    // сокет в этот момент или нет (первый запуск: socket ещё handshake-ится).
-    if (state.ws) {
-        state.ws.addEventListener('message', e => {
-            try {
-                handleServerMessage(e.data);
-                render();
-            } catch (err) {
-                console.warn('[tools] message handler', err);
-            }
+// --- HTTP -----------------------------------------------------------------
+async function onToggle(name, inputEl) {
+    const wantEnable = inputEl.checked;
+    const action = wantEnable ? 'enable' : 'disable';
+    setStatus('⏳ Обновление…');
+    try {
+        const res = await fetch(`/api/tools/${action}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tools: [name] }),
         });
-    }
-
-    // Если сокет уже есть (первый запуск) — сразу рисуем текущий список.
-    if (state.ws && state.ws.OPEN) {
-        open();
-        render();
-        return;
-    }
-
-    // Иначе ждём, пока shared-коннект поставит открытый сокет, и попросим список.
-    const check = () => {
-        if (state.ws && state.ws.OPEN) {
-            open();
-            render();
+        const data = await res.json();
+        const ok = data && data.payload && data.payload.success === true;
+        if (!ok) {
+            inputEl.checked = !wantEnable;
+            setStatus('✕ Ошибка: ' + (data?.payload?.error || 'unknown'));
         } else {
-            setTimeout(check, 100);
+            setStatus('✓ Обновлено');
         }
-    };
-    setTimeout(check, 100);
+    } catch (e) {
+        inputEl.checked = !wantEnable;
+        setStatus('✕ Ошибка подключения: ' + e.message);
+    }
+    scheduleSync();
+}
+
+// --- Синхронизация после мутаций -----------------------------------------
+function scheduleSync() {
+    if (syncTimer) return;
+    syncTimer = setTimeout(loadTools, 150);
+}
+
+async function loadTools() {
+    if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+    setStatus('⏳ Загрузка…');
+    try {
+        const res = await fetch('/api/tools', { method: 'GET' });
+        const data = await res.json();
+        if (data && Array.isArray(data.payload && data.payload.tools)) {
+            state.toolsList = data.payload.tools.map(t => ({
+                name: t.name,
+                description: t.description || '',
+                enabled: !!t.enabled,
+                kind: t.kind || 'local',
+            }));
+            render();
+            setStatus('Готово');
+        } else {
+            setStatus('✕ Пустой ответ');
+        }
+    } catch (e) {
+        setStatus('✕ Ошибка подключения: ' + e.message);
+    }
 }
 
 // --- Wiring ---------------------------------------------------------------
-connect();
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', loadTools);
+} else {
+    loadTools();
+}

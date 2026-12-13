@@ -1,5 +1,12 @@
 # Build
 build/
+# libssh2 build artifacts
+external/libssh2/CMakeCache.txt
+external/libssh2/CMakeFiles/
+external/libssh2/build/
+external/libssh2/libssh2.a
+external/libssh2/libssh2.lib
+external/libssh2/.vs/
 data/*
 # Output (exe лежит в корне проекта)
 /*.exe

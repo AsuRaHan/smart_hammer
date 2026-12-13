@@ -34,6 +34,15 @@ add_subdirectory(external/json EXCLUDE_FROM_ALL)
 # --- external/cpp-httplib ---
 add_subdirectory(external/cpp-httplib EXCLUDE_FROM_ALL)
 
+# --- external/libssh2 (SSH-клиент, статическая сборка поверх OpenSSL) ---
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON  CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES    OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING     OFF CACHE BOOL "" FORCE)
+set(CRYPTO_BACKEND    OpenSSL CACHE STRING "" FORCE)
+set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/libssh2 EXCLUDE_FROM_ALL)
+
 # --- external/hnswlib (vector index for RAG) ---
 add_library(hnswlib INTERFACE)
 add_library(hnswlib::hnswlib ALIAS hnswlib)
@@ -143,6 +152,7 @@ target_include_directories(${APP_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/c"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/cpp"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src"
+    "${CMAKE_SOURCE_DIR}/external/libssh2/include"
 )
 
 target_compile_definitions(${APP_NAME} PRIVATE
@@ -160,7 +170,12 @@ target_link_libraries(${APP_NAME} PRIVATE
     hnswlib::hnswlib
     OpenSSL::SSL 
     OpenSSL::Crypto
+    libssh2::libssh2
 )
+
+if(WIN32)
+    target_link_libraries(${APP_NAME} PRIVATE ws2_32 crypt32 bcrypt)
+endif()
 
 # Куда сохранять скомпилированный .exe файл
 set_target_properties(${APP_NAME} PROPERTIES

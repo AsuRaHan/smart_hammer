@@ -13,14 +13,24 @@ import {
 import { renderUsage } from './messages.js';
 import { updateSendState } from './composer.js';
 
-export function connectWS() {
+export function log(...args) {
+    console.log('[ws]', ...args);
+}
+
+function connectWS(onOpen) {
     setConn('connecting', 'Подключение…');
     let ws;
     try { ws = new WebSocket(WS_URL); }
     catch { setConn('offline', 'Ошибка'); scheduleReconnect(); return; }
 
     state.ws = ws;
-    ws.onopen    = () => { state.reconnectDelay = 1000; setConn('online', 'Онлайн'); updateSendState(); };
+    ws.onopen = () => {
+        state.reconnectDelay = 1000;
+        setConn('online', 'Онлайн');
+        updateSendState();
+        log('[ws] connected');
+        if (onOpen) onOpen();
+    };
     ws.onmessage = e => handleServerMessage(e.data);
     ws.onerror   = e => console.warn('[ws] error', e);
     ws.onclose   = () => {
@@ -32,7 +42,7 @@ export function connectWS() {
     };
 }
 
-export { handleServerMessage };
+export { connectWS, handleServerMessage };
 
 function handleServerMessage(raw) {
     let msg;

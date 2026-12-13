@@ -25,3 +25,6 @@
 [submodule "external/tree-sitter-javascript"]
 	path = external/tree-sitter-javascript
 	url = https://github.com/tree-sitter/tree-sitter-javascript.git
+[submodule "external/libssh2"]
+	path = external/libssh2
+	url = https://github.com/libssh2/libssh2.git

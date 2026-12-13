@@ -18,6 +18,11 @@ Config::Config(std::filesystem::path path)
     ApplyDefaults();
 }
 
+void Config::Reset()
+{
+    ApplyDefaults();
+}
+
 void Config::ApplyDefaults()
 {
     m_data = {
@@ -40,26 +45,44 @@ void Config::ApplyDefaults()
 
         {"tools", {
             // default_enabled — тулы, включённые по умолчанию. По умолчанию
-            // это все локальные тулы; MCP-тулы в списке отсутствуют, поэтому
-            // по умолчанию они отключены.
+            // это все локальные тулы (имена строго совпадают с ITool::getName());
+            // MCP-тулы в списке отсутствуют, поэтому по умолчанию отключены.
             {"default_enabled", json::array({
-                "BrowseWebTool",
-                "DelegateTaskTool",
-                "DeleteFileTool",
-                "EditFileTool",
-                "FileGlobSearchTool",
-                "GetTimeTool",
-                "GitHubTool",
-                "GrepTool",
-                "ListDirTool",
-                "MemoryTool",
-                "ReadFileTool",
-                "RunCommandTool",
-                "WebSearchTool",
-                "WriteFileTool"
+                "browse_web",
+                "delegate_task",
+                "delete_file",
+                "edit_file",
+                "file_glob_search",
+                "get_time",
+                "github",
+                "search_text",
+                "list_dir",
+                "memory",
+                "read_file",
+                "run_command",
+                "ssh",
+                "web_search",
+                "write_file"
             })},
             // disabled — жёсткий бан: тулы, которые вообще не регистрируются.
             {"disabled", json::array({})}
+        }},
+
+        {"ssh", {
+            {"enabled", true},
+            {"timeout_sec", 30},
+            {"default_key", ""},
+            {"servers", json::object({
+                {"example-vps", {
+                    {"host", "192.168.1.100"},
+                    {"port", 22},
+                    {"user", "root"},
+                    {"password", ""},
+                    {"key", ""},
+                    {"sudo_password", ""},
+                    {"description", "Пример сервера (замените на свои данные)"}
+                }}
+            })}
         }},
 
         {"llm", {
@@ -116,6 +139,7 @@ void Config::ApplyDefaults()
             {"recall_k", 5},
             {"compact_min_records", 200},
             {"compact_ratio", 2.0},
+            {"dim", 1536},
             {"embedder", {
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},
@@ -136,6 +160,7 @@ void Config::ApplyDefaults()
 
         {"rag", {
             {"enabled", false},
+            {"threshold", 0.35},
             {"embedder", {
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},
