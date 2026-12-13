@@ -64,6 +64,90 @@
 
 ---
 
+## 🚀 Как запустить и настроить
+
+### Сборка
+
+Проект собирается через CMake. На Windows удобно пользоваться готовым скриптом:
+
+```bat
+build.bat
+```
+
+или вручную:
+
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+Исполняемый файл (`SHam.exe`) появится в корне проекта.
+
+### Запуск
+
+Запускать нужно сам бинарник `SHam.exe` — он сам инициализирует конфиг, логирование и все системы.
+
+```bat
+SHam.exe
+```
+
+**Установка рабочей директории через командную строку** (приоритет над конфигом):
+
+```bat
+SHam.exe "D:\work\proj"                 ! positional-папка
+SHam.exe -wd "D:\work\proj"              ! короткая опция
+SHam.exe --working-directory "D:\work\proj"
+SHam.exe --working-directory=D:\work\proj
+```
+
+Рабочая директория процесса переключается на указанную папку, если она доступна. Путь к `config.json`, логам, чатам и веб-интерфейсу всегда берётся относительно папки с `SHam.exe` (не от CWD), чтобы данные не терялись при смене директории агента.
+
+### Интерфейсы
+
+- **HTTP-сервер** (`http.enabled`, порт по умолчанию `8090`) — отдаёт веб-интерфейс. Открыть в браузере: `http://<host>:8090/`.
+- **WebSocket** (`ws.enabled`, порт по умолчанию `8091`, путь `/ws`) — двусторонняя связь с веб-интерфейсом в реальном времени (стриминг чата, управление).
+
+### Настройка через config.json
+
+Настройки хранятся в `config.json` (рядом с `SHam.exe`). Файл редактируется в обычном текстовом редакторе. Отсутствующие ключи подтягиваются к дефолтным значениям, поэтому достаточно править то, что нужно.
+
+| Секция | Ключ | Тип | Что делает по умолчанию | Назначение |
+|---|---|---|---|---|
+| `app` | `name`, `version`, `working_directory` | string | — | Имя/версия приложения, начальная рабочая директория |
+| `core` | `web_search_api_key` | string | `""` | API-ключ для веб-поиска (WebSearchTool) |
+| `http` | `enabled`, `host`, `port`, `root` | bool/str/int | `8090` | HTTP-сервер и веб-интерфейс |
+| `llm` | `base_url`, `model`, `api_key`, `enabled` | str | `http://localhost:8080` | Коннект к LLM-серверу и модель |
+| `llm` | `max_tokens`, `max_tool_iterations` | int | `8192`, `1000` | Лимит токенов и число итераций инструментов |
+| `llm` | `temperature`, `top_k`, `top_p`, `seed` | float/int | `0.7`, `40`, `0.95`, `-1` | Параметры генерации |
+| `llm` | `loop_detector_enabled` | bool | `true` | Защита от бесконечных цепочек инструментов |
+| `llm` | `system_prompt` | string | — | Системный промпт агента |
+| `log` | `file`, `level` | str | `log.txt`, `trace` | Файл лога и уровень (`trace/debug/info/warn/error/critical`) |
+| `memory` | `enabled`, `dir`, `recall_k` | bool/str/int | `true`, `data/ltm`, `5` | Долговременная память |
+| `memory` | `max_memory_bytes`, `compact_min_records`, `compact_ratio` | size_t/… | `4096`, `200`, `2.0` | Лимит и сжатие памяти |
+| `memory` | `embedder` | object | `http://localhost:8080/v1/embeddings` | Внешний сервис эмбеддингов (mode: `remote`) |
+| `memory` | `hnsw` | object | `M=16`, `ef_construction=200`, `ef_search=64` | Параметры векторного индекса |
+| `memory` | `hybrid` | object | `enabled=true`, `keyword_weight=0.3` | Гибрид эмбеддингов + ключевых слов |
+| `rag` | `enabled` | bool | `false` | RAG (поиск по проекту) |
+| `rag` | `index` | object | `data/rag` | Индексация, чанкинг, HNSW |
+| `tools` | `default_enabled` | array | 14 локальных тулов | Тулы, включённые по умолчанию |
+| `tools` | `disabled` | array | `[]` | Жёсткий бан — тулы вообще не регистрируются |
+| `mcp` | `enabled`, `servers` | bool/array | `false`, `[{id,url}]` | Подключение внешних MCP-серверов |
+| `realtime` | `tick_hz`, `max_frame_ms` | int | `60`, `250` | Шаги и лимит кадра |
+| `storage` | `chats_dir` | str | `data/chats` | Папка хранения чатов |
+| `ws` | `enabled`, `host`, `port`, `path` | bool/str/int/str | `8091`, `/ws` | WebSocket-сервер |
+
+### Доступные инструменты (tools)
+
+По умолчанию включены 14 тулов (из `tools.default_enabled`). Остальные регистрируются, но отключены по умолчанию — включите их в `tools.default_enabled`.
+
+Включены по умолчанию: `read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `file_glob_search`, `run_command`, `get_time`, `web_search`, `browse_web`, `github`, `search_text`, `memory`, `delegate_task`.
+
+Тулы, которые есть в коде, но НЕ в списке по умолчанию (регистрация зависит от `tools.default_enabled` / `tools.disabled`): `working_directory`, `grep`, `wait`, `rag`.
+
+Тулы из `tools.disabled` не загружаются вообще. MCP-тулы по умолчанию не включены — добавьте серверы в `mcp.servers` и включите `mcp.enabled`.
+
+---
+
 ## 📁 Структура проекта
 
 - `src/Core` — базовые компоненты приложения.
