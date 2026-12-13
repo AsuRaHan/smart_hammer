@@ -18,6 +18,11 @@ Config::Config(std::filesystem::path path)
     ApplyDefaults();
 }
 
+void Config::Reset()
+{
+    ApplyDefaults();
+}
+
 void Config::ApplyDefaults()
 {
     m_data = {
@@ -116,6 +121,7 @@ void Config::ApplyDefaults()
             {"recall_k", 5},
             {"compact_min_records", 200},
             {"compact_ratio", 2.0},
+            {"dim", 1536},
             {"embedder", {
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},
@@ -136,6 +142,7 @@ void Config::ApplyDefaults()
 
         {"rag", {
             {"enabled", false},
+            {"threshold", 0.35},
             {"embedder", {
                 {"mode", "remote"},
                 {"base_url", "http://localhost:8080/v1/embeddings"},

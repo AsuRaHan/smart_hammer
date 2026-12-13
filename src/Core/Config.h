@@ -39,6 +39,11 @@ public:
     // рабочей директории агента. Доступен только после инициализации Application.
     const std::filesystem::path& Home() const { return m_home; }
 
+    // Сбрасывает дерево конфига в значения по умолчанию (публичный обёрточный метод
+    // для ApplyDefaults(), который приватный). Используется HTTP-эндпоинтом
+    // /api/config/reset для возврата к заводским настройкам.
+    void Reset();
+
 private:
     // Заполняет m_data значениями по умолчанию.
     void ApplyDefaults();

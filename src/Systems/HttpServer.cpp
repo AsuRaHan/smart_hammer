@@ -190,6 +190,59 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         res.status = 200;
         res.set_content(nlohmann::json{{"ok", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
+
+    // --- GET /api/config/reset ---
+    // Сбрасывает config.json в дефолты (ApplyDefaults + Save). Используется кнопкой
+    // «Сбросить настройки» в UI, чтобы вернуть всё к заводским значениям.
+    m_server->Get("/api/config/reset", [this](const httplib::Request&, httplib::Response& res) {
+        if (!m_cfg) { res.status = 500; res.set_content("{\"ok\":false,\"error\":\"no_config\"}", "application/json"); return; }
+        m_cfg->Reset();
+        if (!m_cfg->Save()) {
+            spdlog::error("[HttpServer] Config reset succeeded but Save() failed");
+            res.status = 500;
+            res.set_content("{\"ok\":false,\"error\":\"save_failed\"}", "application/json");
+            return;
+        }
+        spdlog::info("[HttpServer] Config reset to defaults");
+        res.status = 200;
+        res.set_content(nlohmann::json{{"ok", true}, {"success", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- GET /api/config/export ---
+    // Выдаёт текущий config.json как скачиваемый JSON-файл (Content-Disposition: attachment).
+    m_server->Get("/api/config/export", [this](const httplib::Request&, httplib::Response& res) {
+        nlohmann::json j = m_cfg ? m_cfg->Raw() : nlohmann::json::object();
+        res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                "application/json");
+        res.set_header("Content-Disposition", "attachment; filename=\"config.json\"");
+    });
+
+    // --- POST /api/config/import ---
+    // Принимает JSON-конфиг и сохраняет его в config.json, перезаписывая текущие значения.
+    m_server->Post("/api/config/import", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!m_cfg) { res.status = 500; res.set_content("{\"ok\":false,\"error\":\"no_config\"}", "application/json"); return; }
+
+        nlohmann::json body;
+        if (!req.body.empty()) {
+            try { body = nlohmann::json::parse(req.body); }
+            catch (...) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"invalid_json\"}", "application/json"); return; }
+        }
+        if (!body.is_object()) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"expected_object\"}", "application/json"); return; }
+
+        // Применяем переданные ключи через Set() — те же, что и в /api/config.
+        for (auto& [key, val] : body.items()) {
+            m_cfg->Set(key, val);
+        }
+        if (!m_cfg->Save()) {
+            spdlog::error("[HttpServer] Config import succeeded but Save() failed");
+            res.status = 500;
+            res.set_content("{\"ok\":false,\"error\":\"save_failed\"}", "application/json");
+            return;
+        }
+        spdlog::info("[HttpServer] Config imported");
+        res.status = 200;
+        res.set_content(nlohmann::json{{"ok", true}, {"success", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
     // --- POST /api/tools/enable и /api/tools/disable ---
     // Переключение тулов по именам. Возвращает результат напрямую в HTTP-ответ (не в
     // WS-очередь). После мутации синхронизируем секцию tools.default_enabled с config.json.

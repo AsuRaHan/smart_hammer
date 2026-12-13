@@ -1221,6 +1221,34 @@ body.settings-open .wd-panel { pointer-events: none; }
 .settings-array__add:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
 .settings-array__remove:hover { background: var(--err); color: #fff; border-color: var(--err); }
 
+/* Строки редактора массива (mcp.servers и т.п.). */
+.settings-array-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.settings-array-row .settings-input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Вложенные подформы (memory.embedder, rag.index и т.п.). */
+.settings-subform {
+    margin-top: 10px;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px dashed var(--border-2);
+    border-radius: 9px;
+}
+.settings-subform__title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 0 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--border-2);
+}
+
 /* Статус сохранения. */
 .settings-page__footer .settings-page__status.saved { color: var(--ok); }
 .settings-page__footer .settings-page__status.error { color: var(--err); }
