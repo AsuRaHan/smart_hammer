@@ -19,10 +19,7 @@ export const btnNewChat = $('#btn-new-chat');
 export const btnClear   = $('#btn-clear');
 export const btnExport  = $('#btn-export');
 export const btnToggle  = $('#btn-toggle-sidebar');
-export const btnSettings = $('#btn-settings');
 
-export const settingsOverlayEl = $('#settings-overlay');
-export const settingsModalEl   = $('#settings-modal');
 export const settingsPageMainEl = $('#settings-page-body-main');
 export const settingsPageStatusEl = $('#settings-page-status');
 
