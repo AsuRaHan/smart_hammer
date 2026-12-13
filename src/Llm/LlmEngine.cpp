@@ -95,6 +95,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     m_abort = false;
     m_loopDetector.reset();
     int loopCount = 0;
+    int overflowCount = 0; // <-- ДОБАВИТЬ: счётчик переполнений reasoning
     StopReason stopReason = StopReason::None;
 
     if (m_executor) m_executor->ResetTurn();
@@ -212,7 +213,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         std::string notice = "\n\n⚡ [Автопинок #" + std::to_string(loopCount) +
                                              ": модель зациклилась — сбиваю петлю и заставляю продолжить...]\n\n";
                         iterReasoning += notice;
-                        finalReasoning += notice;
+                        finalReasoning += iterReasoning;
                         Events::ChatDelta d{input.clientId, input.chatId, notice, Events::DeltaKind::Reasoning};
                         m_onDelta(d);
                     }
@@ -264,12 +265,41 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 }
 
                 // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
-                //    Модель получает адекватный пинок, а не обвинение в зацикливании.
+                //    Модель получает адекватный пинок, а в UI уходит уведомление.
                 if (stopReason == StopReason::ReasoningOverflow) {
+                    ++overflowCount;
+                    constexpr int kMaxReasoningOverflows = 3;
+
+                    spdlog::warn("[LlmEngine] Reasoning overflow ({}/{}, chars={})",
+                                 overflowCount, kMaxReasoningOverflows, iterReasoning.size());
+
+                    finalReasoning += iterReasoning;
+
+                    if (overflowCount > kMaxReasoningOverflows) {
+                        out.isError = true;
+                        out.content = "Лимит размышлений превышен " + std::to_string(kMaxReasoningOverflows) +
+                                      " раз подряд — модель не смогла перейти к действию. Упростите запрос или увеличьте max_reasoning_chars.";
+                        out.reasoning = finalReasoning;
+                        out.tools = std::move(collected);
+                        return out;
+                    }
+
+                    if (m_onDelta) {
+                        std::string notice = "\n\n⏳ [Лимит размышлений #" + std::to_string(overflowCount) +
+                                             ": мысли прерваны, заставляю сразу вызвать инструмент или ответить...]\n\n";
+                        finalReasoning += notice;
+                        Events::ChatDelta d{input.clientId, input.chatId, notice, Events::DeltaKind::Reasoning};
+                        m_onDelta(d);
+                    }
+
+                    // Слегка снижаем температуру, чтобы модель быстрее перешла к вызову инструмента
+                    request.temperature = std::min(request.temperature, 0.3);
+
                     std::string kickText =
                         "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
                         "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
                         "сразу вызови нужный инструмент или дай финальный ответ.";
+
                     request.messages.push_back({
                         {"role", "assistant"},
                         {"content", "[мысли прерваны — лимит размышлений]"}
@@ -278,6 +308,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         {"role", "user"},
                         {"content", kickText}
                     });
+
                     m_loopDetector.reset();
                     continue;
                 }
