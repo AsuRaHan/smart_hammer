@@ -266,6 +266,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .row-btn a { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: var(--radius); color: var(--muted); }
 .row-btn:hover { background: var(--panel-2); color: var(--text); }
+.row-btn__img {
+    flex: 0 0 auto;
+    max-width: 42px;
+    width: auto;
+    height: auto;
+    margin-left: 2px;
+    border-radius: 6px;
+    object-fit: contain;
+}
+
 
 /* ============ MAIN ============ */
 .main {
