@@ -518,7 +518,7 @@ std::string SshSession::SanitizeUtf8(const std::string& in) {
         const unsigned char c = static_cast<unsigned char>(in[i]);
         std::size_t len = 0;
         if      (c < 0x80)              len = 1;
-        else if ((c & 0xE0) == 0xC0)    len = 2;
+        else if ((c & 0xE0) == 0xC0 && c != 0xC0 && c != 0xC1) len = 2;  // 0xC0/0xC1 — невалидные lead-байты
         else if ((c & 0xF0) == 0xE0)    len = 3;
         else if ((c & 0xF8) == 0xF0)    len = 4;
         else { out.push_back('?'); ++i; continue; }
