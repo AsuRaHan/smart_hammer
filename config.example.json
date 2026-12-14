@@ -1,7 +1,7 @@
 {
     "app": {
         "name": "Smart Hammer",
-        "version": "0.2.0",
+        "version": "0.2.5",
         "working_directory": ""
     },
     "core": {
@@ -54,7 +54,7 @@
             },
             {
                 "id": "Browser",
-                "url": "https://web-mcp.koyeb.app/sse/418e5e7d-6634-42b8-bd85-ec4b5f12b3e4"
+                "url": "https://web-mcp.koyeb.app/sse/418e5e7d-6634-42b8-bd85-ec4b587"
             }
         ]
     },
@@ -170,7 +170,7 @@
             },
             "my-vpn": {
                 "description": "Example VPN server (replace with your data)",
-                "host": "62.217.183.95",
+                "host": "62.217.283.95",
                 "key": "",
                 "password": "",
                 "port": 22,
