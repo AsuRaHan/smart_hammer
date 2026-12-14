@@ -1,0 +1,212 @@
+{
+    "app": {
+        "name": "Smart Hammer",
+        "version": "0.2.0",
+        "working_directory": ""
+    },
+    "core": {
+        "web_search_api_key": ""
+    },
+    "http": {
+        "enabled": true,
+        "host": "0.0.0.0",
+        "port": 8090,
+        "root": "web"
+    },
+    "llm": {
+        "api_key": "",
+        "auth_header": "Authorization",
+        "auth_prefix": "Bearer ",
+        "backend": "openai",
+        "base_url": "http://localhost:8080",
+        "enabled": true,
+        "frequency_penalty": 0.0,
+        "loop_detector_enabled": true,
+        "max_reasoning_chars": 6000,
+        "max_tokens": 262144,
+        "max_tool_iterations": 1000,
+        "min_p": 0.05,
+        "model": "Ornith-1.5-9B",
+        "n_ctx": 262144,
+        "presence_penalty": 0.0,
+        "recent_tool_results_full": 6,
+        "repeat_last_n": 64,
+        "repeat_penalty": 1.0,
+        "safety_margin": 4000,
+        "seed": -1,
+        "system_prompt": "Placeholder: replace with the real system prompt for the app.",
+        "temperature": 0.7,
+        "timeout_sec": 120,
+        "top_k": 40,
+        "top_p": 0.95,
+        "vision": true
+    },
+    "log": {
+        "file": "log.txt",
+        "level": "trace"
+    },
+    "mcp": {
+        "enabled": false,
+        "servers": [
+            {
+                "id": "VisualStudio",
+                "url": "http://localhost:5050/sse"
+            },
+            {
+                "id": "Browser",
+                "url": "https://web-mcp.koyeb.app/sse/418e5e7d-6634-42b8-bd85-ec4b5f12b3e4"
+            }
+        ]
+    },
+    "memory": {
+        "compact_min_records": 200,
+        "compact_ratio": 2.0,
+        "default_category": "general",
+        "dim": 1536,
+        "dir": "data/ltm",
+        "embedder": {
+            "api_key": "",
+            "base_url": "http://localhost:8080/v1/embeddings",
+            "mode": "remote",
+            "model": "Ornith-1.5-9B",
+            "timeout_sec": 60
+        },
+        "enabled": true,
+        "hnsw": {
+            "M": 16,
+            "ef_construction": 200,
+            "ef_search": 64
+        },
+        "hybrid": {
+            "enabled": true,
+            "keyword_weight": 0.3
+        },
+        "max_memory_bytes": 4096,
+        "recall_k": 5
+    },
+    "rag": {
+        "embedder": {
+            "api_key": "",
+            "base_url": "http://localhost:8080/v1/embeddings",
+            "batch_size": 16,
+            "mode": "remote",
+            "model": "Ornith-1.5-9B",
+            "timeout_sec": 60
+        },
+        "enabled": false,
+        "index": {
+            "chunking": {
+                "chunk_overlap": 150,
+                "chunk_size": 1000,
+                "min_chunk_size": 80
+            },
+            "dir": "data/rag",
+            "hnsw": {
+                "M": 16,
+                "ef_construction": 200,
+                "ef_search": 64
+            },
+            "hybrid": {
+                "enabled": true,
+                "keyword_weight": 0.15
+            },
+            "incremental": true,
+            "sources": {
+                "exclude_globs": [
+                    "build/**",
+                    "data/**",
+                    "third_party/**",
+                    "**/*.min.*",
+                    "**/.git/**"
+                ],
+                "include_ext": [
+                    ".cpp",
+                    ".h",
+                    ".hpp",
+                    ".c",
+                    ".cc",
+                    ".md",
+                    ".json",
+                    ".bat",
+                    ".ps1"
+                ],
+                "include_globs": [
+                    "src/**",
+                    "*.md",
+                    "*.json",
+                    "*.bat"
+                ],
+                "max_file_bytes": 1048576
+            },
+            "top_k": 4
+        },
+        "threshold": 0.35
+    },
+    "realtime": {
+        "max_frame_ms": 250,
+        "tick_hz": 60
+    },
+    "ssh": {
+        "default_key": "",
+        "enabled": true,
+        "servers": {
+            "example-vps": {
+                "description": "Example server (replace with your data)",
+                "host": "192.168.1.100",
+                "key": "",
+                "password": "",
+                "port": 22,
+                "sudo_password": "",
+                "user": "root"
+            },
+            "home-test-vps": {
+                "description": "Example server (replace with your data)",
+                "host": "192.168.0.236",
+                "key": "",
+                "password": "",
+                "port": 22,
+                "sudo_password": "",
+                "user": "root"
+            },
+            "my-vpn": {
+                "description": "Example VPN server (replace with your data)",
+                "host": "62.217.183.95",
+                "key": "",
+                "password": "",
+                "port": 22,
+                "sudo_password": "",
+                "user": "root"
+            }
+        },
+        "timeout_sec": 30
+    },
+    "storage": {
+        "chats_dir": "data/chats"
+    },
+    "tools": {
+        "default_enabled": [
+            "browse_web",
+            "delegate_task",
+            "delete_file",
+            "edit_file",
+            "file_glob_search",
+            "get_time",
+            "github",
+            "search_text",
+            "list_dir",
+            "memory",
+            "read_file",
+            "run_command",
+            "ssh",
+            "web_search",
+            "write_file"
+        ],
+        "disabled": []
+    },
+    "ws": {
+        "enabled": true,
+        "host": "0.0.0.0",
+        "path": "/ws",
+        "port": 8091
+    }
+}
