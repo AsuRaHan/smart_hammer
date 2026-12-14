@@ -30,6 +30,7 @@ nul
 # Prj
 config.json
 config.*
+!config.example.json
 log.*
 
 # Черновики со знаком подчёркивания '_' (маркер-суффикс перед расширением): StreamLoopDetector_, settings_.js и т.п.

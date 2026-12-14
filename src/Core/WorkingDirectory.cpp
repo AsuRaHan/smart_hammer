@@ -2,19 +2,27 @@
 
 #include <nlohmann/json.hpp>
 
-#include <windows.h>
-#include <errhandlingapi.h>
-
 #include <spdlog/spdlog.h>
 
 #include <fstream>
 
-#include <codecvt>
-#include <locale>
+#include <filesystem>
 
 namespace Core {
 
+// Путь в UTF-8. На Windows std::filesystem::path.u8string() даёт UTF-8;
+// на POSIX std::filesystem::path уже несёт UTF-8. Универсально.
+std::string PathToUtf8(const std::filesystem::path& p)
+{
+    const auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 namespace {
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <errhandlingapi.h>
 
 std::wstring Utf8ToWide(const std::string& s)
 {
@@ -30,11 +38,39 @@ std::wstring Utf8ToWide(const std::string& s)
     return out;
 }
 
-std::string PathToUtf8(const std::filesystem::path& p)
+bool SetCwd(const std::wstring& path)
 {
-    const auto u8 = p.u8string();
-    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+    return SetCurrentDirectoryW(path.c_str()) != 0;
 }
+
+int CwdError()
+{
+    return static_cast<int>(GetLastError());
+}
+#else
+#include <cerrno>
+#include <unistd.h>
+// POSIX: пути std::filesystem уже UTF-8, chdir работает с char*.
+
+bool SetCwd(const std::filesystem::path& path)
+{
+    errno = 0;
+    return ::chdir(path.c_str()) == 0;
+}
+
+int CwdError()
+{
+    return errno;
+}
+
+std::wstring Utf8ToWide(const std::string& s)
+{
+    // На POSIX std::filesystem::path уже несёт UTF-8, поэтому достаточно
+    // вернуть строку как есть — широкие строки здесь не нужны.
+    return {};
+}
+
+#endif
 
 } // namespace
 
@@ -57,7 +93,7 @@ bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
             if (!wd.empty()) {
                 // Проверяем существование через дом.
                 std::error_code ec;
-                std::filesystem::create_directories((home / Utf8ToWide(wd)), ec);
+                std::filesystem::create_directories((home / wd), ec);
                 if (!ec) return Set(wd, home);
             }
         }
@@ -73,8 +109,7 @@ bool WorkingDirectory::Set(const std::string& target,
 {
     // Пустой target = «дом» — сбрасываем CWD в home.
     if (target.empty()) {
-        const std::wstring wHome = home.wstring();
-        if (!SetCurrentDirectoryW(wHome.c_str())) {
+        if (!SetCwd(home)) {
             spdlog::error("[WorkingDirectory] Failed to reset CWD to Home: {}", PathToUtf8(home));
             return false;
         }
@@ -82,9 +117,8 @@ bool WorkingDirectory::Set(const std::string& target,
         return true;
     }
 
-    // 1. Конвертируем UTF-8 строку в wstring до создания std::filesystem::path,
-    //    чтобы кириллица из target не прошла через системную ANSI-кодировку Windows.
-    const std::filesystem::path targetPath(Utf8ToWide(target));
+    // 1. Нормализуем путь относительно «дома».
+    std::filesystem::path targetPath(target);
     std::filesystem::path abs = (home / targetPath).lexically_normal();
 
     // 2. Путь должен существовать и быть директорией.
@@ -99,11 +133,10 @@ bool WorkingDirectory::Set(const std::string& target,
         return false;
     }
 
-    // 3. Меняем CWD напрямую через abs.wstring().
-    if (!SetCurrentDirectoryW(abs.wstring().c_str())) {
-        const DWORD err = GetLastError();
-        spdlog::error("[WorkingDirectory] SetCurrentDirectoryW failed ({}): {}",
-                      PathToUtf8(abs), std::system_category().message(static_cast<int>(err)));
+    // 3. Меняем CWD.
+    if (!SetCwd(abs)) {
+        spdlog::error("[WorkingDirectory] chdir failed ({}): {}",
+                      PathToUtf8(abs), std::system_category().message(CwdError()));
         return false;
     }
 
