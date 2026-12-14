@@ -218,6 +218,11 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         m_onDelta(d);
                     }
 
+                    // Чистим предыдущие сообщения автопинка уже со 2-й попытки, чтобы не раздувать контекст
+                    if (loopCount > 1 && request.messages.size() >= 2) {
+                        request.messages.erase(request.messages.end() - 2, request.messages.end());
+                    }
+
                     // Эскалация параметров сэмплинга для выбивания из петли
                     if (loopCount == 1) {
                         request.temperature = std::min(request.temperature, 0.25);
@@ -226,10 +231,6 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         request.repeatPenalty   = std::max(request.repeatPenalty, 1.18);
                         request.presencePenalty = std::max(request.presencePenalty, 0.35);
                     } else {
-                        // На 3-4 попытке чистим предыдущие сообщения автопинка, чтобы не раздувать контекст
-                        if (request.messages.size() >= 2) {
-                            request.messages.erase(request.messages.end() - 2, request.messages.end());
-                        }
                         request.temperature     = 0.1;
                         request.repeatPenalty   = std::max(request.repeatPenalty, 1.25);
                         request.presencePenalty = std::max(request.presencePenalty, 0.5);
@@ -293,6 +294,11 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     }
 
                     // Слегка снижаем температуру, чтобы модель быстрее перешла к вызову инструмента
+                    // Чистим предыдущие сообщения автопинка, чтобы не раздувать контекст
+                    if (overflowCount > 1 && request.messages.size() >= 2) {
+                        request.messages.erase(request.messages.end() - 2, request.messages.end());
+                    }
+
                     request.temperature = std::min(request.temperature, 0.3);
 
                     std::string kickText =
@@ -325,6 +331,13 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 out.content = "Ошибка модели: " + outError;
                 return out;
             }
+
+            // Сбрасываем эскалированные параметры сэмплинга после автопинка
+            // (сбрасывания сообщений в ReasoningOverflow), чтобы на следующем
+            // шаге модель снова получала исходную температуру/penalty.
+            request.temperature     = m_cfg.temperature;
+            request.repeatPenalty   = m_cfg.repeatPenalty;
+            request.presencePenalty = m_cfg.presencePenalty;
 
             finalContent = iterContent;
             finalReasoning += iterReasoning;

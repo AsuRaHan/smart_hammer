@@ -220,8 +220,8 @@ std::string EditFileTool::execute(const nlohmann::json& args) const {
         msg += ", first_line_hits=" + std::to_string(firstLineHits);
         if (firstLineHits > 0) {
             msg += ". The first line DOES occur in the file — "
-                   "likely a whitespace/EOL/trailing-space difference "
-                   "in the rest of old_string. Re-read the file with "
+                   "check leading indentation (spaces/tabs; top-level functions/templates have 0 spaces) "
+                   "or trailing whitespace in old_string. Re-read the file with "
                    "read_file and copy the exact fragment.";
         } else {
             msg += ". The first line does not occur either — "
