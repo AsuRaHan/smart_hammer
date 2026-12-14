@@ -25,8 +25,6 @@
 
 namespace SHam::Llm {
 
-class Systems::McpClient; // forward, чтобы не тянуть заголовок
-
 // Найденный инструмент: либо локальный, либо MCP.
 struct ResolvedTool {
     enum class Kind { Local, Mcp } kind = Kind::Local;

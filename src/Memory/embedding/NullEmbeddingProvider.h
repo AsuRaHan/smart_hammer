@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "IEmbeddingProvider.h"
+#include "../IEmbeddingProvider.h"
 
 namespace SHam::Memory {
 

@@ -1,6 +1,7 @@
 #include "Memory/storage/Base64.h"
 
 #include <array>
+#include <cstring>
 #include <stdexcept>
 
 namespace SHam::Memory::Base64 {
