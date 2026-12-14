@@ -44,7 +44,7 @@ bool HttpServer::Init(Core::SystemContext& ctx)
 
     const std::string rootStr = ctx.config.Get<std::string>("http.root", "web");
     std::error_code ec;
-    m_root = std::filesystem::absolute(rootStr, ec).lexically_normal();
+    m_root = (ctx.config.Home() / rootStr).lexically_normal();
     if (ec) {
         spdlog::error("[HttpServer::Init] Cannot resolve http.root='{}': {}", rootStr, ec.message());
         return false;
@@ -79,8 +79,9 @@ bool HttpServer::Init(Core::SystemContext& ctx)
     // --- Монтируем /uploads -> data/<chats>/uploads (картинки чатов) ---
     // Путь берём из конфига (тот же, что и у ChatStore), чтобы стороны совпадали.
     {
-        std::filesystem::path uploads = std::filesystem::absolute(
-            ctx.config.Get<std::string>("storage.chats_dir", "data/chats")).lexically_normal() / "uploads";
+        std::filesystem::path uploads = (ctx.config.Home() /
+                                         ctx.config.Get<std::string>("storage.chats_dir", "data/chats"))
+                                          .lexically_normal() / "uploads";
         std::error_code ec;
         if (!std::filesystem::is_directory(uploads, ec)) {
             std::filesystem::create_directories(uploads, ec);   // создаём при первом хранении картинки

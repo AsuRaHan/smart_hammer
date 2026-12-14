@@ -114,7 +114,7 @@ bool IsSafeRelativePath(const std::string& path)
 bool ChatStore::Init(Core::SystemContext& ctx)
 {
     const auto dirStr = ctx.config.Get<std::string>("storage.chats_dir", "data/chats");
-    m_dir = std::filesystem::absolute(dirStr).lexically_normal();
+    m_dir = (ctx.config.Home() / dirStr).lexically_normal();
 
     std::error_code ec;
     std::filesystem::create_directories(m_dir, ec);

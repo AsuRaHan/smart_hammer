@@ -95,7 +95,7 @@ bool Application::Init()
     try {
         const auto level = m_config->Get<std::string>("log.level", "info");
         const auto file  = m_config->Get<std::string>("log.file",  "logs/sham.log");
-        Core::Log::Init(file, level);
+        Core::Log::Init((m_config->Home() / file).lexically_normal().string(), level);
     } catch (const std::exception& e) {
         spdlog::warn("[Core] Invalid log.level: {}", e.what());
     }
@@ -186,7 +186,8 @@ bool Application::Init()
         }
         SHam::Memory::MemoryConfig memCfg;
         memCfg.enabled            = memoryEnabled;
-        memCfg.dir                = m_config->Get<std::string>("memory.dir", memCfg.dir);
+        const auto rawMemDir = m_config->Get<std::string>("memory.dir", memCfg.dir);
+        memCfg.dir           = (m_config->Home() / rawMemDir).lexically_normal().string();
         memCfg.default_category   = m_config->Get<std::string>("memory.default_category",
                                                                 memCfg.default_category);
         memCfg.max_memory_bytes   = m_config->Get<std::size_t>("memory.max_memory_bytes",
