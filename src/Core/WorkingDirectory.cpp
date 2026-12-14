@@ -14,6 +14,30 @@
 
 namespace Core {
 
+namespace {
+
+std::wstring Utf8ToWide(const std::string& s)
+{
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) {
+        len = MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    }
+    if (len <= 0) return {};
+
+    std::wstring out(static_cast<std::size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+    return out;
+}
+
+std::string PathToUtf8(const std::filesystem::path& p)
+{
+    const auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+} // namespace
+
 bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
 {
     // Путь к конфиг-файлу всегда относительно «дома» (а не CWD), иначе при
@@ -33,7 +57,7 @@ bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
             if (!wd.empty()) {
                 // Проверяем существование через дом.
                 std::error_code ec;
-                std::filesystem::create_directories((home / wd), ec);
+                std::filesystem::create_directories((home / Utf8ToWide(wd)), ec);
                 if (!ec) return Set(wd, home);
             }
         }
@@ -47,50 +71,43 @@ bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
 bool WorkingDirectory::Set(const std::string& target,
                            const std::filesystem::path& home) const
 {
+    // Пустой target = «дом» — сбрасываем CWD в home.
     if (target.empty()) {
-        // Возвращаем CWD как было.
-        spdlog::info("[WorkingDirectory] Set(\"\") — оставляем CWD = {}",
-                     CurrentDir().string());
+        const std::wstring wHome = home.wstring();
+        if (!SetCurrentDirectoryW(wHome.c_str())) {
+            spdlog::error("[WorkingDirectory] Failed to reset CWD to Home: {}", PathToUtf8(home));
+            return false;
+        }
+        spdlog::info("[WorkingDirectory] Set(\"\") — сбросили CWD в Home = {}", PathToUtf8(home));
         return true;
     }
 
-    // 1. Резолвим относительно «дома» (если путь относительный).
-    std::filesystem::path abs = home / target;
-    abs = abs.lexically_normal();
+    // 1. Конвертируем UTF-8 строку в wstring до создания std::filesystem::path,
+    //    чтобы кириллица из target не прошла через системную ANSI-кодировку Windows.
+    const std::filesystem::path targetPath(Utf8ToWide(target));
+    std::filesystem::path abs = (home / targetPath).lexically_normal();
 
     // 2. Путь должен существовать и быть директорией.
-    //    Граница безопасности (запрет выхода за пределы cwd) — это задача
-    //    файловых инструментов, а не здесь. Здесь мы лишь позволяем переключиться
-    //    на любую существующую директорию.
     std::error_code ec;
     std::filesystem::create_directories(abs, ec);
     if (ec) {
-        spdlog::error("[WorkingDirectory] Cannot create dir {}: {}", abs.string(), ec.message());
+        spdlog::error("[WorkingDirectory] Cannot create dir {}: {}", PathToUtf8(abs), ec.message());
         return false;
     }
     if (!std::filesystem::is_directory(abs, ec)) {
-        spdlog::error("[WorkingDirectory] Not a directory: {}", abs.string());
+        spdlog::error("[WorkingDirectory] Not a directory: {}", PathToUtf8(abs));
         return false;
     }
 
-    // 4. Меняем CWD процесса (конвертация UTF-8 -> UTF-16).
-    std::wstring wpath;
-    {
-        int len = MultiByteToWideChar(CP_UTF8, 0, abs.string().c_str(), -1, nullptr, 0);
-        if (len <= 0) len = MultiByteToWideChar(CP_ACP, 0, abs.string().c_str(), -1, nullptr, 0);
-        wpath.resize(static_cast<std::size_t>(len > 0 ? len : 1));
-        int written = MultiByteToWideChar(CP_UTF8, 0, abs.string().c_str(), -1, wpath.data(), static_cast<int>(wpath.size()));
-        if (written <= 0) written = MultiByteToWideChar(CP_ACP, 0, abs.string().c_str(), -1, wpath.data(), static_cast<int>(wpath.size()));
-        (void)written;
-    }
-    if (!SetCurrentDirectoryW(wpath.c_str())) {
+    // 3. Меняем CWD напрямую через abs.wstring().
+    if (!SetCurrentDirectoryW(abs.wstring().c_str())) {
         const DWORD err = GetLastError();
         spdlog::error("[WorkingDirectory] SetCurrentDirectoryW failed ({}): {}",
-                      abs.string(), std::system_category().message(static_cast<int>(err)));
+                      PathToUtf8(abs), std::system_category().message(static_cast<int>(err)));
         return false;
     }
 
-    spdlog::info("[WorkingDirectory] CWD -> {}", abs.string());
+    spdlog::info("[WorkingDirectory] CWD -> {}", PathToUtf8(abs));
     return true;
 }
 
@@ -105,7 +122,7 @@ bool WorkingDirectory::ApplyFromConfigJson(const nlohmann::json& config,
 
 std::string WorkingDirectory::ToUtf8() const
 {
-    return std::filesystem::path(CurrentDir()).string();
+    return PathToUtf8(CurrentDir());
 }
 
 } // namespace Core

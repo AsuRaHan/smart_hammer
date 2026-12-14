@@ -20,11 +20,13 @@ Config::Config(std::filesystem::path path)
 
 void Config::Reset()
 {
+    std::lock_guard lk(m_mtx);
     ApplyDefaults();
 }
 
 void Config::ApplyDefaults()
 {
+    std::lock_guard lk(m_mtx);
     m_data = {
         {"app", {
             {"name", "Smart Hammer"},
@@ -231,6 +233,7 @@ void Config::ApplyDefaults()
 
 bool Config::Load()
 {
+    std::lock_guard lk(m_mtx);
     if (!std::filesystem::exists(m_path)) {
         spdlog::warn("[Config] File not found: {}. Creating with defaults.",
                      m_path.string());
@@ -267,6 +270,7 @@ bool Config::Load()
 
 bool Config::Save() const
 {
+    std::lock_guard lk(m_mtx);
     if (m_path.has_parent_path()) {
         std::error_code ec;
         std::filesystem::create_directories(m_path.parent_path(), ec);
@@ -289,6 +293,7 @@ bool Config::Save() const
 
 bool Config::Has(const std::string& key) const
 {
+    std::lock_guard lk(m_mtx);
     return Find(key) != nullptr;
 }
 

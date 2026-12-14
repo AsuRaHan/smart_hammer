@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -55,6 +56,11 @@ private:
     nlohmann::json& Resolve(const std::string& key);
 
 private:
+    // std::mutex для потокобезопасности доступа к дереву конфига (m_data):
+    // HTTP-эндпоинты (GET/POST /reset /tools/enable) и воркер-поток агента могут
+    // читать/писать конфиг одновременно. mutable — методы ниже const, но управляют
+    // внутренним состоянием, поэтому mutex должен быть mutable.
+    mutable std::recursive_mutex m_mtx;
     std::filesystem::path m_path;
     nlohmann::json        m_data;
     std::filesystem::path m_home;
@@ -65,6 +71,7 @@ private:
 template <typename T>
 T Config::Get(const std::string& key, const T& defaultValue)
 {
+    std::lock_guard lk(m_mtx);
     if (const auto* node = Find(key)) {
         try {
             return node->get<T>();
@@ -83,6 +90,7 @@ T Config::Get(const std::string& key, const T& defaultValue)
 template <typename T>
 void Config::Set(const std::string& key, const T& value)
 {
+    std::lock_guard lk(m_mtx);
     Resolve(key) = value;
 }
 

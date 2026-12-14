@@ -98,7 +98,14 @@ function renderToolBlocks(m) {
     partsEl.className = 'msg__parts';
     body.appendChild(partsEl);
 
-    // 1. Сначала рисуем текст ассистента, если он есть
+    // 1. Сначала рисуем текст ассистента, если он есть (в т.ч. reasoning)
+    if (m.reasoning && m.reasoning.trim()) {
+        const rb = createReasoningBlock(partsEl);
+        rb.raw = m.reasoning;
+        rb.bodyEl.textContent = m.reasoning;
+    }
+
+    // 2. Затем рисуем текст ассистента, если он есть
     if (m.content) {
         const cb = createContentBlock(partsEl);
         cb.raw = m.content;
