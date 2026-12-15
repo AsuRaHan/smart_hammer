@@ -4,6 +4,18 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Smart Hammer — Настройки</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('sham.theme');
+                if (t !== 'light' && t !== 'dark') {
+                    t = window.matchMedia('(prefers-color-scheme: light)').matches
+                        ? 'light' : 'dark';
+                }
+                document.documentElement.dataset.theme = t;
+            } catch (_) {}
+        })();
+    </script>
     <link rel="stylesheet" href="/css/style.css">
 </head>
 <body class="settings-page-body">

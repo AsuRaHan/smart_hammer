@@ -40,7 +40,13 @@
     --warn-bg:          rgba(240, 182, 87, .15);
 }
 
-[data-theme="dark"] {
+#btn-theme.theme-toggle__sun { display: none; }
+[data-theme="light"] .theme-toggle__moon,
+#btn-theme.theme-toggle__moon { display: block; }
+[data-theme="light"] .theme-toggle__sun { display: none; }
+
+[data-theme="light"] {
+    --bg: #f6f7fa;
     color-scheme: light;
 
     --bg:        #f6f7fa;
