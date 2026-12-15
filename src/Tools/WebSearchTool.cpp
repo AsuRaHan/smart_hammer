@@ -91,7 +91,7 @@ std::string WebSearchTool::execute(const nlohmann::json& args) const {
         {"q", query},
         {"num", 5}
     };
-    std::string body_str = body.dump();
+    std::string body_str = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
     // ВАЖНО: Content-Type НЕ кладём в headers вручную.
     // cpp-httplib добавляет его сам из параметра content_type в Post(...).

@@ -349,7 +349,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             request.presencePenalty = m_cfg.presencePenalty;
 
             finalContent = iterContent;
-            finalReasoning += iterReasoning;
+            finalReasoning.clear();  // сбрасываем — мысли шага с вызовами инструментов не должны дублироваться в финальном ответе
 
             std::vector<ToolCallDelta> toolCalls;
             for (auto& [idx, tc] : toolCallsAcc) toolCalls.push_back(tc);
@@ -361,12 +361,13 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 } else {
                     out.content = finalContent;
                 }
+                finalReasoning = iterReasoning;   // мысли финального шага (плюс уведомления автопинка/лимита, если были)
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
                 return out;
             }
 
-            if (!ExecuteToolCallsForIteration(input, toolCalls, iterContent, collected, request.messages)) {
+            if (!ExecuteToolCallsForIteration(input, toolCalls, iterContent, iterReasoning, collected, request.messages)) {
                 out.content = finalContent;
                 out.reasoning = finalReasoning;
                 out.tools = std::move(collected);
@@ -467,7 +468,7 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     return request;
 }
 
-bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, const std::vector<ToolCallDelta>& acc, const std::string& iterContent, std::vector<StoredToolStep>& collected, nlohmann::json& messages) {
+bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, const std::vector<ToolCallDelta>& acc, const std::string& iterContent, const std::string& iterReasoning, std::vector<StoredToolStep>& collected, nlohmann::json& messages) {
     constexpr std::size_t kMaxToolsPerIteration = 5;
 
     nlohmann::json tcArray = nlohmann::json::array();

@@ -187,8 +187,6 @@ void WebSocketServer::RunClient(const std::string&  clientId,
                                 const std::string&  remoteAddr,
                                 httplib::ws::WebSocket& ws)
 {
-    SendChatList(clientId);
-
     auto client = std::make_shared<Client>();
     client->ws  = &ws;
 
@@ -196,6 +194,10 @@ void WebSocketServer::RunClient(const std::string&  clientId,
         std::lock_guard lk(m_clientsMtx);
         m_clients[clientId] = client;
     }
+
+    // Чаты отправляем уже после регистрации клиента, иначе Enqueue не найдёт его
+    // и список будет отброшен.
+    SendChatList(clientId);
 
     spdlog::info("[WebSocketServer] {} connected from {}", clientId, remoteAddr);
 

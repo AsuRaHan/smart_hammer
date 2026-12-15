@@ -113,6 +113,7 @@ public:
     bool ExecuteToolCallsForIteration(const Events::ChatMessage&   input,
                                       const std::vector<ToolCallDelta>& acc,
                                       const std::string&           iterContent,
+                                      const std::string&           iterReasoning,
                                       std::vector<StoredToolStep>& collected,
                                       nlohmann::json&              messages);
 

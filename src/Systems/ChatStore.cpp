@@ -310,7 +310,8 @@ bool ChatStore::AppendMessage(const std::string& chatId,
 // Так гарантируется, что assistant/tool всегда идут парой — модель поймёт цепочку.
 bool ChatStore::AppendToolExchange(const std::string& chatId,
                                    const std::string& assistantContent,
-                                   const std::vector<StoredToolStep>& steps)
+                                   const std::vector<StoredToolStep>& steps,
+                                   const std::string& reasoning)
 {
     // AppendStoredMessageLocked НЕ берёт m_mtx (вызывается под уже удерживаемым lock),
     // поэтому держим один общий lock на всё время обмена — иначе дедлок.
@@ -321,6 +322,7 @@ bool ChatStore::AppendToolExchange(const std::string& chatId,
         m.role    = "assistant";
         m.content = assistantContent;    // может быть пустым — это нормально
         m.ts      = ChatUtils::NowIso();
+        m.reasoning = reasoning;         // мысли модели перед этим шагом инструмента
         m.tools   = steps;               // для UI
 
         m.toolCalls = nlohmann::json::array();

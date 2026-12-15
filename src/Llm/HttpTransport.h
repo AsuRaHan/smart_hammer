@@ -49,6 +49,9 @@ public:
 
     const Endpoint& GetEndpoint() const { return m_endpoint; }
 
+    // Склеить pathPrefix и path без дублирования слэшей (избегать /v1/v1/...).
+    std::string ResolvePath(const std::string& path) const;
+
     // Собрать заголовки (auth + extraHeaders).
     std::map<std::string, std::string> BuildHeaders() const;
 

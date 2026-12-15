@@ -21,7 +21,11 @@ endif()
 message(STATUS "Building for architecture: ${ARCHITECTURE}")
 
 # Find OpenSSL for HTTPS support in httplib
+if(WIN32)
+    set(OPENSSL_USE_STATIC_LIBS TRUE)
+endif()
 find_package(OpenSSL REQUIRED)
+
 
 # --- external/spdlog ---
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)

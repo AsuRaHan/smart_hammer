@@ -156,9 +156,9 @@ std::vector<float> RemoteEmbeddingProvider::embed(const std::string& text) const
     nlohmann::json body;
     body["model"] = model_;
     body["input"] = text;
-    SPDLOG_TRACE("[RemoteEmbedding] request body: {}", body.dump());
+    SPDLOG_TRACE("[RemoteEmbedding] request body: {}", body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 
-    auto res = client_->Post(endpoint_path_, headers, body.dump(), "application/json");
+    auto res = client_->Post(endpoint_path_, headers, body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     SPDLOG_INFO("[RemoteEmbedding] response status={} body_size={} body_prefix='{}'",
                 res ? std::to_string(res->status) : "no-response",
                 res ? static_cast<int>(res->body.size()) : -1,
