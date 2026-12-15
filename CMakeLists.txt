@@ -6,7 +6,32 @@ endif()
 set(ALLOW_DUPLICATE_CUSTOM_TARGETS ON)
 
 set(APP_NAME SHam)
-project(${APP_NAME} VERSION 0.2.0 LANGUAGES CXX)
+
+# Версия сборки берётся из тега Git (vMAJOR.MINOR.PATCH), если доступен; иначе дефолтная 0.2.0
+set(DEFAULT_VERSION 0.2.0)
+set(GIT_TAG "")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" describe --tags --abbrev=0
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE GIT_TAG
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    string(REGEX MATCH "^v([0-9]+\\.[0-9]+\\.[0-9]+)$" _ "${GIT_TAG}")
+    if(_ AND GIT_TAG)
+        set(GIT_TAG "${CMAKE_MATCH_1}")
+    endif()
+endif()
+project(${APP_NAME} VERSION ${GIT_TAG} LANGUAGES CXX)
+
+# Если Git не нашёл тег — явно задаём дефолтную версию, чтобы PROJECT_VERSION не была пустой
+if(NOT GIT_TAG)
+    set(PROJECT_VERSION "${DEFAULT_VERSION}")
+endif()
+
+# Чистим пустой тег, если Git не нашёл (остаётся пустой, project() применит дефолтную версию)
+set(PROJECT_VERSION "${GIT_TAG}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
