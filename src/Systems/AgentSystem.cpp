@@ -218,6 +218,7 @@ static std::string GenerateServerId(const std::string& url) {
     m_localTools.push_back(std::make_shared<DelegateTaskTool>(
         m_llmConfig, std::move(toolsForSubAgent), m_events, token,
         [this]() -> std::pair<std::string, std::string> {
+            std::lock_guard lock(m_activeMtx);
             return {m_activeClientId, m_activeChatId};
         }));
 
@@ -287,12 +288,18 @@ void AgentSystem::Shutdown()
 
 void AgentSystem::OnChatStop(const Events::ChatStop& ev)
 {
-    // Кнопка «Стоп» нажата. Устанавливаем atomic-флаг: воркер в LlmClient проверит его между
-    // шагами tool-loop и оборвёт цикл инструментов. Агент после этого жив — ловит новые сообщения.
-    spdlog::info("[AgentSystem] ChatStop client={} chat={} -> aborting current task", ev.clientId, ev.chatId);
-    m_abortRequested.store(true, std::memory_order_relaxed);
+    // Кнопка «Стоп» нажата. Сравниваем с активным чатом (защита m_activeMtx):
+    // прерываем только ту генерацию, что идёт в этом же чате.
+    std::lock_guard stdLock(m_activeMtx);
+    const std::string activeChatId = m_activeChatId;
+    if (activeChatId.empty() || (!ev.chatId.empty() && ev.chatId != activeChatId)) {
+        spdlog::info("[AgentSystem] ChatStop client={} chat={} -> не свой чат (active={}), игнорирую",
+                     ev.clientId, ev.chatId, activeChatId);
+        return;
+    }
+    spdlog::info("[AgentSystem] ChatStop client={} chat={} -> прерываю текущую задачу", ev.clientId, ev.chatId);
     // Передаём флаг в движок через public API — строка SetAbort там читает именно его.
-    if (m_llmClient) m_llmClient->SetAbort(m_abortRequested.load());
+    if (m_llmClient) m_llmClient->SetAbort(true);
 }
 
 void AgentSystem::OnChatMessage(const Events::ChatMessage& ev)
@@ -321,6 +328,24 @@ void AgentSystem::WorkerLoop(std::stop_token st)
     }
 }
 
+// RAII-хранитель активного чата: забирает мьютекс при входе и очищает ID при выходе
+// (срабатывает даже при исключении). Гарантирует, что active-IDs не «зависают»
+// после завершения задачи.
+struct ActiveChatGuard {
+    explicit ActiveChatGuard(std::mutex& mtx, std::string& clientId, std::string& chatId)
+        : m_mtx(mtx), m_clientId(std::move(clientId)), m_chatId(std::move(chatId)) {}
+    ~ActiveChatGuard() {
+        std::lock_guard lock(m_mtx);
+        m_clientId.clear();
+        m_chatId.clear();
+    }
+    ActiveChatGuard(const ActiveChatGuard&) = delete;
+    ActiveChatGuard& operator=(const ActiveChatGuard&) = delete;
+    std::mutex& m_mtx;
+    std::string m_clientId;
+    std::string m_chatId;
+};
+
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
     // Обёртка ловит ЛЮБОЕ исключение (из BuildRequest, из m_store, из LlmClient и т.п.),
@@ -329,6 +354,12 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         m_activeClientId = ev.clientId;
         m_activeChatId   = ev.chatId;
         spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
+
+        // Сбрасываем флаг отмены в самом начале задачи (до стартовой ChatDelta и до GetUsage),
+        // чтобы «Стоп», нажатый в первые секунды, гарантированно прервал именно эту генерацию.
+        if (m_llmClient) m_llmClient->SetAbort(false);
+
+        ActiveChatGuard activeGuard(m_activeMtx, m_activeClientId, m_activeChatId);
 
     // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
     // тёрн без картинок идёт как раньше (attachments = {} по умолчанию).
@@ -394,7 +425,11 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         }
     }
     SHam::Llm::LlmEngine::ThinkResult result;
-    if (m_llmClient) result = m_llmClient->Chat(ev, history);
+    if (m_llmClient && !m_llmClient->IsAborted()) result = m_llmClient->Chat(ev, history);
+    else {
+        result.isError = true;
+        result.content = "Прервано пользователем";
+    }
 
     if (!result.isError && !result.content.empty()) {
         m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning);

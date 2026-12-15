@@ -30,6 +30,7 @@ void LlmEngine::SetHandlers(DeltaHandler delta, ToolCallHandler toolCall, ToolRe
 }
 
 bool LlmEngine::SetAbort(bool value) { return m_abort = value; }
+bool LlmEngine::IsAborted() const { return m_abort.load(); }
 
 std::vector<ToolSpec> LlmEngine::ToolSpecs() const { return m_registry.BuildSpecs(); }
 
@@ -92,7 +93,6 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
     std::string finalContent;
     std::string finalReasoning;
     std::vector<StoredToolStep> collected;
-    m_abort = false;
     m_loopDetector.reset();
     int loopCount = 0;
     int overflowCount = 0; // <-- ДОБАВИТЬ: счётчик переполнений reasoning

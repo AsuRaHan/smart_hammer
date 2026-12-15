@@ -73,6 +73,7 @@ public:
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
     void SetStore(ChatStore* store) { m_store = store; }
     bool SetAbort(bool value);
+    bool IsAborted() const;
 
     struct ThinkResult {
         std::string                 content;
@@ -127,6 +128,7 @@ private:
     ToolResultHandler m_onToolResult = nullptr;
     std::stop_token   m_stop;
     std::atomic<bool> m_abort{false};
+
     LoopDetector      m_loopDetector;
 };
 
