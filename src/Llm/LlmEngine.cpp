@@ -532,11 +532,12 @@ bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, c
     }
 
     if (m_store && !iterSteps.empty()) {
-        m_store->AppendToolExchange(input.chatId, iterContent, iterSteps);
+        m_store->AppendToolExchange(input.chatId, iterContent, iterSteps, iterReasoning);
     }
 
     return !loopDetected;
 }
+
 
 std::string LlmEngine::Preview(const std::string& s, std::size_t n) {
     return s.size() <= n ? s : s.substr(0, n) + "...";
