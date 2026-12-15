@@ -99,23 +99,32 @@ function handleServerMessage(raw) {
             break;
 
         case 'usage':
-            renderUsage(payload?.n_ctx, payload?.used, payload?.pct,
-                        payload?.tokens_per_sec, payload?.ok ?? false);
+            renderUsage(payload?.n_ctx, payload?.used, payload?.pct, payload?.ok ?? false);
             break;
 
-        case 'assistant':
-        case 'chat': {
-            finalizeAssistantTurn({
-                text:      payload?.text ?? '',
-                reasoning: payload?.reasoning ?? '',
-            });
-            // Полный финальный ответ кладём в activeMessages — вместе с reasoning,
-            // чтобы локальный стейт совпадал с тем, что вернёт сервер при reload.
+        case 'assistant': {
+            if (state.streaming) {
+                if (payload?.kind === 'reasoning' || payload?.kind === 'thinking') appendReasoningDelta(payload?.reasoning ?? '');
+                else                                                              appendContentDelta(payload?.text ?? '');
+            }
             if (payload?.text) {
-                state.activeMessages.push({
-                    role:      'assistant',
-                    content:   payload.text,
-                    reasoning: payload.reasoning || '',
+                finalizeAssistantTurn({
+                    text:      payload.text,
+                    reasoning: payload.reasoning ?? '',
+                });
+            }
+            break;
+        }
+
+        case 'chat': {
+            if (state.streaming) {
+                if (payload?.kind === 'reasoning' || payload?.kind === 'thinking') appendReasoningDelta(payload?.reasoning ?? '');
+                else                                                              appendContentDelta(payload?.text ?? '');
+            }
+            if (payload?.text) {
+                finalizeAssistantTurn({
+                    text:      payload.text,
+                    reasoning: payload.reasoning ?? '',
                 });
             }
             break;

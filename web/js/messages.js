@@ -19,6 +19,7 @@ export function renderUsage(n_ctx, used, pct, ok = true) {
     if (!ok || !n_ctx || !used) {
         el.classList.add('inactive');
         usageTextEl.textContent = '—';
+        el.title = 'Заполнение окна модели';
         usageBarEl.style.width = '0%';
         return;
     }
@@ -29,7 +30,18 @@ export function renderUsage(n_ctx, used, pct, ok = true) {
     // warn/danger — визуальные подсказки, что близок/превысил лимит.
     usageBarEl.classList.toggle('warn', clamped >= 75 && clamped < 100);
     usageBarEl.classList.toggle('danger', clamped >= 100);
-    usageTextEl.textContent = `${clamped}%`;
+    usageTextEl.textContent = `${fmtTokens(used)} / ${fmtTokens(n_ctx)} (${clamped}%)`;
+    el.title = `Контекст модели: ${used.toLocaleString('ru-RU')} из ${n_ctx.toLocaleString('ru-RU')} токенов (${clamped}%)`;
+}
+
+// Компактное форматирование числа токенов: <1000 — как есть, 1000..999999 — «7.4k»,
+// >=1e6 — «1.0M».
+function fmtTokens(n) {
+    if (n < 1000) return String(n);
+    const k = n / 1000;
+    if (k < 10) return k.toFixed(1) + 'k';
+    if (k < 100) return Math.round(k).toString() + 'k';
+    return (k / 100).toFixed(1) + 'M';
 }
 
 export function bindAutoScroll() {

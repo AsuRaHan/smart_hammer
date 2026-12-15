@@ -7,10 +7,16 @@ namespace SHam::Llm {
 std::vector<bool> ComputeStubMask(const std::vector<BudgetMessage>& history, std::size_t recentFull) {
     std::vector<bool> stubTool(history.size(), false);
     std::size_t toolsSeen = 0;
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        if (history[i].role == "tool") {
-            if (toolsSeen >= recentFull) stubTool[i] = true;
-            ++toolsSeen;
+    // Идём с конца к началу: последние `recentFull` tool-результатов держим
+    // целиком, а более старые сжимаем в заглушки.
+    for (std::size_t i = history.size(); i-- > 0; )
+    {
+        if (history[i].role == "tool")
+        {
+            if (toolsSeen < recentFull)
+                ++toolsSeen;
+            else
+                stubTool[i] = true;
         }
     }
     return stubTool;
@@ -29,13 +35,15 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
 
     auto estimateMsgTokens = [&](const BudgetMessage& m, bool stub) -> std::size_t {
         if (m.role == "tool" && stub) return params.kStubMaxChars / params.kBytesPerToken + 32;
-        std::size_t bytes = m.content.size() + m.reasoning.size();
+        std::size_t bytes = m.content.size();
         if (m.hasToolCalls) bytes += m.toolCallsBytes;
         bytes += 64;
         return bytes / params.kBytesPerToken;
     };
 
     auto stubTool = ComputeStubMask(history, params.recentToolResultsFull);
+    std::size_t stubbedToolResults = 0;
+    for (const bool stub : stubTool) stubbedToolResults += stub;
     std::size_t accumulated = 0;
     std::size_t startIdx    = history.size();
 
@@ -65,6 +73,7 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
     result.promptBudget = promptBudget;
     result.estimatedTokens = systemAndTools + accumulated;
     result.maxTokensExceedsCtx = (maxTokens >= ctxSize);
+    result.stubbedToolResults = stubbedToolResults;
     result.stubTool = std::move(stubTool);
     return result;
 }

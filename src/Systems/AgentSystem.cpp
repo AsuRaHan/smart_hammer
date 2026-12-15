@@ -1,5 +1,4 @@
 #include "Systems/AgentSystem.h"
-#include "Systems/ContextMeter.h"
 #include "Core/Config.h"
 #include "Core/SystemManager.h"
 
@@ -218,6 +217,7 @@ static std::string GenerateServerId(const std::string& url) {
     m_localTools.push_back(std::make_shared<DelegateTaskTool>(
         m_llmConfig, std::move(toolsForSubAgent), m_events, token,
         [this]() -> std::pair<std::string, std::string> {
+            std::lock_guard lock(m_activeMtx);
             return {m_activeClientId, m_activeChatId};
         }));
 
@@ -245,6 +245,11 @@ static std::string GenerateServerId(const std::string& url) {
         [this](const Events::ChatDelta& d) { if (m_events) m_events->Emit(d); },
         [this](const Events::ChatToolCall& c) { if (m_events) m_events->Emit(c); },
         [this](const Events::ChatToolResult& r) { if (m_events) m_events->Emit(r); });
+
+    // Мгновенное обновление Usage-виджета прямо во время SSE-стрима (0 мс задержки):
+    // реальный prompt_tokens/completion_tokens от LLM-сервера доходит в каждом чанке.
+    m_llmClient->SetUsageHandler(
+        [this](const Events::ChatUsage& u) { if (m_events) m_events->Emit(u); });
 
     // --- Подписка на сообщения + воркер ---
     m_subToken = m_events->Subscribe<Events::ChatMessage>(
@@ -287,12 +292,18 @@ void AgentSystem::Shutdown()
 
 void AgentSystem::OnChatStop(const Events::ChatStop& ev)
 {
-    // Кнопка «Стоп» нажата. Устанавливаем atomic-флаг: воркер в LlmClient проверит его между
-    // шагами tool-loop и оборвёт цикл инструментов. Агент после этого жив — ловит новые сообщения.
-    spdlog::info("[AgentSystem] ChatStop client={} chat={} -> aborting current task", ev.clientId, ev.chatId);
-    m_abortRequested.store(true, std::memory_order_relaxed);
+    // Кнопка «Стоп» нажата. Сравниваем с активным чатом (защита m_activeMtx):
+    // прерываем только ту генерацию, что идёт в этом же чате.
+    std::lock_guard stdLock(m_activeMtx);
+    const std::string activeChatId = m_activeChatId;
+    if (activeChatId.empty() || (!ev.chatId.empty() && ev.chatId != activeChatId)) {
+        spdlog::info("[AgentSystem] ChatStop client={} chat={} -> не свой чат (active={}), игнорирую",
+                     ev.clientId, ev.chatId, activeChatId);
+        return;
+    }
+    spdlog::info("[AgentSystem] ChatStop client={} chat={} -> прерываю текущую задачу", ev.clientId, ev.chatId);
     // Передаём флаг в движок через public API — строка SetAbort там читает именно его.
-    if (m_llmClient) m_llmClient->SetAbort(m_abortRequested.load());
+    if (m_llmClient) m_llmClient->SetAbort(true);
 }
 
 void AgentSystem::OnChatMessage(const Events::ChatMessage& ev)
@@ -321,14 +332,44 @@ void AgentSystem::WorkerLoop(std::stop_token st)
     }
 }
 
+// RAII-хранитель активного чата: забирает мьютекс при входе и очищает ID при выходе
+// (срабатывает даже при исключении). Гарантирует, что active-IDs не «зависают»
+// после завершения задачи.
+struct ActiveChatGuard {
+    ActiveChatGuard(std::mutex& mtx, std::string& activeClient, std::string& activeChat,
+                    const std::string& newClient, const std::string& newChat)
+        : m_mtx(mtx), m_clientId(activeClient), m_chatId(activeChat) {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_clientId = newClient;
+        m_chatId   = newChat;
+    }
+    ~ActiveChatGuard() {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_clientId.clear();
+        m_chatId.clear();
+    }
+    ActiveChatGuard(const ActiveChatGuard&) = delete;
+    ActiveChatGuard& operator=(const ActiveChatGuard&) = delete;
+
+    std::mutex&  m_mtx;
+    std::string& m_clientId;
+    std::string& m_chatId;
+};
+
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
 {
     // Обёртка ловит ЛЮБОЕ исключение (из BuildRequest, из m_store, из LlmClient и т.п.),
     // чтобы воркер-потоковый цикл не умер. Всё, что уже сохранено на диске до падения, остаётся.
     try {
-        m_activeClientId = ev.clientId;
-        m_activeChatId   = ev.chatId;
+        // Захватываем активные ID (предыдущего задания) под локом, затем уже перезаписываем
+        // ими текущие. Обёртка гарантирует, что кнопка «Стоп», пришедшая в момент замены,
+        // не прочтёт «полупереходное» состояние, и active-IDs не «зависают» после задачи.
+        ActiveChatGuard activeGuard(m_activeMtx, m_activeClientId, m_activeChatId, ev.clientId, ev.chatId);
         spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
+
+        // Сбрасываем флаг отмены в самом начале задачи (до стартовой ChatDelta и до GetUsage),
+        // чтобы «Стоп», нажатый в первые секунды, гарантированно прервал именно эту генерацию.
+        if (m_llmClient) m_llmClient->SetAbort(false);
 
     // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
     // тёрн без картинок идёт как раньше (attachments = {} по умолчанию).
@@ -360,6 +401,10 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     // Диагностика роста контекста между ходами (один лог на новый ход пользователя):
     // показывает, как разрастается история — главный индикатор переполнения окна модели.
     // Плюс токены промпта относительно n_ctx (Usage widget, аналог KV-cache occupancy в llama.cpp).
+    // Стартовую оценку вычисляем локально (без HTTP) и сразу отправляем в UI — чтобы
+    // полосочка заполнения появилась мгновенно при отправке сообщения. Точные цифры
+    // (prompt_tokens/completion_tokens от LLM-сервера) дойдут через ChunkKind::Usage
+    // в потоке стрима и обновят виджет на каждой итерации вызова инструментов.
     {
         std::size_t histBytes = 0;
         for (const auto& m : history) {
@@ -368,33 +413,31 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         spdlog::info("[AgentSystem] diag newTurn chatId={} textLen={} messagesBeforeChat={} approxHistBytes={}",
                      ev.chatId, ev.text.size(), history.size(), histBytes);
 
-        ContextUsage usage;
-        if (m_llmClient) {
-            auto tokenCount = m_llmClient->GetUsage(ev, history);
-            usage.ok = tokenCount.ok;
-            usage.used = tokenCount.promptTokens;
-            usage.n_ctx = m_llmConfig.nCtx;
-            usage.model = m_llmConfig.model;
-            usage.pct = (usage.n_ctx > 0) ? (usage.used * 100 / usage.n_ctx) : 0;
+        TokenCount usage = (m_llmClient)
+            ? m_llmClient->EstimateUsage(ev, history)
+            : TokenCount{};
 
-            std::string status = usage.ok ? "ok" : "nctx=0";
-            spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
-                         ev.chatId, usage.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
+        std::string status = usage.ok ? "ok" : "nctx=0";
+        spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
+                     ev.chatId, m_llmConfig.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
 
-            if (m_events) {
-                Events::ChatUsage u;
-                u.clientId  = ev.clientId;
-                u.chatId    = ev.chatId;
-                u.n_ctx     = usage.n_ctx;
-                u.used      = usage.used;
-                u.pct       = usage.pct;
-                u.ok        = usage.ok;
-                m_events->Emit(std::move(u));
-            }
+        if (m_events) {
+            Events::ChatUsage u;
+            u.clientId  = ev.clientId;
+            u.chatId    = ev.chatId;
+            u.n_ctx     = usage.n_ctx;
+            u.used      = usage.used;
+            u.pct       = usage.pct;
+            u.ok        = usage.ok;
+            m_events->Emit(std::move(u));
         }
     }
     SHam::Llm::LlmEngine::ThinkResult result;
-    if (m_llmClient) result = m_llmClient->Chat(ev, history);
+    if (m_llmClient && !m_llmClient->IsAborted()) result = m_llmClient->Chat(ev, history);
+    else {
+        result.isError = true;
+        result.content = "Прервано пользователем";
+    }
 
     if (!result.isError && !result.content.empty()) {
         m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning);

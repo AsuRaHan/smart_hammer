@@ -63,6 +63,7 @@ public:
     using DeltaHandler      = std::function<void(const Events::ChatDelta&)>;
     using ToolCallHandler   = std::function<void(const Events::ChatToolCall&)>;
     using ToolResultHandler = std::function<void(const Events::ChatToolResult&)>;
+    using UsageHandler      = std::function<void(const Events::ChatUsage&)>;
 
     LlmEngine(const EngineConfig&                    cfg,
               std::unique_ptr<LlmBackend>             backend,
@@ -71,8 +72,10 @@ public:
               std::stop_token                         stop = std::stop_token());
 
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
+    void SetUsageHandler(UsageHandler handler);
     void SetStore(ChatStore* store) { m_store = store; }
     bool SetAbort(bool value);
+    bool IsAborted() const;
 
     struct ThinkResult {
         std::string                 content;
@@ -104,6 +107,9 @@ public:
     TokenCount GetUsage(const Events::ChatMessage&       input,
                         const std::vector<StoredMessage>& history) const;
 
+    TokenCount EstimateUsage(const Events::ChatMessage&       input,
+                             const std::vector<StoredMessage>& history) const;
+
     Request BuildRequest(const Events::ChatMessage&       input,
                          const std::vector<StoredMessage>& history) const;
 
@@ -112,6 +118,7 @@ public:
     bool ExecuteToolCallsForIteration(const Events::ChatMessage&   input,
                                       const std::vector<ToolCallDelta>& acc,
                                       const std::string&           iterContent,
+                                      const std::string&           iterReasoning,
                                       std::vector<StoredToolStep>& collected,
                                       nlohmann::json&              messages);
 
@@ -125,8 +132,10 @@ private:
     DeltaHandler      m_onDelta      = nullptr;
     ToolCallHandler   m_onToolCall   = nullptr;
     ToolResultHandler m_onToolResult = nullptr;
+    UsageHandler      m_onUsage      = nullptr;
     std::stop_token   m_stop;
     std::atomic<bool> m_abort{false};
+
     LoopDetector      m_loopDetector;
 };
 

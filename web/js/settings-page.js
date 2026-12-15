@@ -514,6 +514,9 @@ function closeSettingsPage() {
 loadConfig();
 loadWorkingDir();
 
+const saveBtn = document.querySelector('#settings-page-save');
+if (saveBtn) saveBtn.addEventListener('click', saveConfig);
+
 // При загрузке: если `.settings-page` в DOM — сразу openSettingsPage() + renderBody.
 if (document.querySelector('.settings-page')) {
     renderBody(_configValues);

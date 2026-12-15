@@ -19,6 +19,8 @@
 
 namespace SHam::Systems {
 
+using SHam::Llm::TokenCount;
+
 // Координатор чата: подписка на сообщения, очередь задач, воркер, хранилище.
 // Логика модели (стрим + tool calls) вынесена в LlmEngine, а сами тулы — в
 // отдельные файлы по src/Tools/. AgentSystem теперь очень тонкий слой.
@@ -73,14 +75,18 @@ private:
 
     std::stop_source m_stopSource;
 
-    // Atomic-флаг для прерывания цикла инструментов по событию ChatStop (кнопка "Стоп" в UI).
-    // Устанавливается на основном потоке при обработке события, читается воркером в LlmEngine.
-    std::atomic<bool> m_abortRequested{false};
+    // Мьютекс для безопасного чтения/записи активного чата и клиента
+    // (воркер пишет на строке ~330, DelegateTaskTool читает в лямбде-провайдере).
+    mutable std::mutex m_activeMtx;
+
+    // ID активного чата и клиента. Хранятся здесь, чтобы при делегировании
+    // подзадачи в DelegateTaskTool субагент знал, в какой чат и какому клиенту
+    // пробрасывать события UI (плашки subagent:*).
+    std::queue<Events::ChatMessage> m_tasks;
 
     std::jthread                    m_worker;
     std::mutex                      m_tasksMtx;
     std::condition_variable         m_tasksCv;
-    std::queue<Events::ChatMessage> m_tasks;
 
 };
 

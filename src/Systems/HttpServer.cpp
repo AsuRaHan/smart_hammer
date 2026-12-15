@@ -187,7 +187,7 @@ bool HttpServer::Init(Core::SystemContext& ctx)
             return;
         }
 
-        spdlog::info("[HttpServer] Config updated via UI: {}", body.dump());
+        spdlog::info("[HttpServer] Config updated via UI: {}", body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
         res.status = 200;
         res.set_content(nlohmann::json{{"ok", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });

@@ -103,10 +103,11 @@ public:
                                 const std::string& content,
                                 const std::string& reasoning = "");
 
-    // Один шаг инструмента: вызов модели + результат.
+    // Один шаг инструмента: вызов модели + результат + reasoning модели (мысли перед этим шагом).
     bool AppendToolExchange(const std::string& chatId,
                             const std::string& assistantContent,
-                            const std::vector<StoredToolStep>& steps);
+                            const std::vector<StoredToolStep>& steps,
+                            const std::string& reasoning = "");
 
     // Сохраняет data-URL картинки как текст в data/chats/uploads/<chatId>/<uuid>.txt.
     // Возвращает относительный путь "<chatId>/<uuid>.txt" для mount /uploads,

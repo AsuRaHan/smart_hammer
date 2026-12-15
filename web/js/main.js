@@ -73,6 +73,16 @@ window.addEventListener('resize', () => {
     if (!isMobile) app.classList.remove('sidebar-open');
 });
 
+// Переключение темы: кликаем ТОЛЬКО по кнопке #btn-theme.
+document.addEventListener('click', function (e) {
+    const btn = document.getElementById('btn-theme');
+    if (!btn || !btn.contains(e.target)) return;
+    const theme = document.documentElement.dataset.theme;
+    const next = theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('sham.theme', next); } catch (_) {}
+});
+
 // Кнопка «Настройки» открывает страницу web/setting.html (settings-page.js).
 
 init();

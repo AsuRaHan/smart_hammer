@@ -116,7 +116,7 @@ TokenCount OpenAiCompatBackend::CountTokens(const Request& req)
     nlohmann::json body = BuildBody(req);
     body["max_tokens"]  = 1;
     body["stream"]      = false;
-    const std::string body_str = body.dump();
+    const std::string body_str = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
     std::string responseBody;
     std::string outError;
