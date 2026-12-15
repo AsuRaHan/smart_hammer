@@ -79,6 +79,9 @@ struct TokenCount {
     int         promptTokens = 0;
     bool        ok           = false;
     std::string error;
+    int         n_ctx        = 0;   // размер окна модели (нормализовано к токенам)
+    int         used         = 0;   // токенов в промпте (prompt tokens)
+    int         pct          = 0;   // 0..100, (used / n_ctx) * 100
 };
 
 // ── Конфигурация транспорта (HTTP-слой) ───────────────────────────────────

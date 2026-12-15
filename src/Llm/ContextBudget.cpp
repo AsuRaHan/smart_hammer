@@ -35,7 +35,7 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
 
     auto estimateMsgTokens = [&](const BudgetMessage& m, bool stub) -> std::size_t {
         if (m.role == "tool" && stub) return params.kStubMaxChars / params.kBytesPerToken + 32;
-        std::size_t bytes = m.content.size() + m.reasoning.size();
+        std::size_t bytes = m.content.size();
         if (m.hasToolCalls) bytes += m.toolCallsBytes;
         bytes += 64;
         return bytes / params.kBytesPerToken;

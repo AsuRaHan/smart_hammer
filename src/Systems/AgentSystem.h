@@ -19,6 +19,8 @@
 
 namespace SHam::Systems {
 
+using SHam::Llm::TokenCount;
+
 // Координатор чата: подписка на сообщения, очередь задач, воркер, хранилище.
 // Логика модели (стрим + tool calls) вынесена в LlmEngine, а сами тулы — в
 // отдельные файлы по src/Tools/. AgentSystem теперь очень тонкий слой.

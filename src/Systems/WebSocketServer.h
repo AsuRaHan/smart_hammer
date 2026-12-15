@@ -3,6 +3,7 @@
 #include "Core/System.h"
 #include "Core/EventBus.h"
 #include "Events/ChatEvents.h"
+#include "Llm/LlmEngine.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -83,6 +84,9 @@ private:
 private:
     Core::SystemManager*  m_systems = nullptr;
     Core::EventBus*       m_events  = nullptr;
+
+    // Движок чат-модели (для локальной оценки контекста в SendChatHistory).
+    SHam::Llm::LlmEngine* m_llmEngine = nullptr;
 
     Core::EventBus::Token m_subToken         = 0;  // ChatResponse
     Core::EventBus::Token m_deltaToken       = 0;  // ChatDelta

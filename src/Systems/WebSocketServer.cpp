@@ -72,6 +72,8 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
     // --- Сохраняем ссылки на контекст ДО первого использования ---
     m_systems = &ctx.systems;
     m_events  = &ctx.events;
+    if (auto* agent = m_systems->Get<SHam::Systems::AgentSystem>())
+        m_llmEngine = agent->Engine();
 
     // --- Подписки на события ---
     m_subToken = m_events->Subscribe<Events::ChatResponse>(
@@ -423,6 +425,23 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
     nlohmann::json msgs = nlohmann::json::array();
     for (const auto& m : chat->messages)
         msgs.push_back(MessageToJson(m, "/uploads/"));
+
+    // Стартовая оценка заполнения окна модели (локально, без HTTP): чтобы при открытии
+    // чата или перезагрузке страницы полосочка Usage сразу показывала реальное
+    // заполнение истории, а не серое «—». Точные цифры дойдут позже через SSE.
+    SHam::Llm::TokenCount usage = chat->messages.empty() ? SHam::Llm::TokenCount{}
+                                                         : m_llmEngine->EstimateUsage({}, chat->messages);
+    int n_ctx = m_systems->GetConfig().Get<int>("llm.n_ctx", 262144);
+    nlohmann::json uPayload = {
+        {"chatId", chatId},
+        {"n_ctx",   n_ctx},
+        {"used",    usage.promptTokens},
+        {"pct",     (n_ctx > 0) ? (usage.promptTokens * 100 / n_ctx) : 0},
+        {"ok",      usage.ok}
+    };
+    nlohmann::json usageMsg = {{"type", "usage"}, {"payload", uPayload}};
+    Enqueue(clientId, SafeDump(usageMsg));
+
     nlohmann::json j = {
         {"type", "chat_history"},
         {"payload", {{"chatId", chatId}, {"messages", msgs}}}

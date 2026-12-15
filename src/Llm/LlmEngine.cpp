@@ -29,6 +29,8 @@ void LlmEngine::SetHandlers(DeltaHandler delta, ToolCallHandler toolCall, ToolRe
     m_executor = std::make_unique<ToolExecutor>(m_registry, m_onToolCall, m_onToolResult);
 }
 
+void LlmEngine::SetUsageHandler(UsageHandler handler) { m_onUsage = std::move(handler); }
+
 bool LlmEngine::SetAbort(bool value) { return m_abort = value; }
 bool LlmEngine::IsAborted() const { return m_abort.load(); }
 
@@ -77,6 +79,42 @@ TokenCount LlmEngine::GetUsage(const Events::ChatMessage& input, const std::vect
     return out;
 }
 
+TokenCount LlmEngine::EstimateUsage(const Events::ChatMessage& input, const std::vector<StoredMessage>& history) const {
+    // Мгновенная локальная оценка (без HTTP): точно так же, как BuildRequest,
+    // строим budgetHistory и считаем бюджет — только без вызова CountTokens к бэкенду.
+    std::vector<StoredMessage> snapshot = history;
+    std::vector<BudgetMessage> budgetHistory;
+    for (const auto& m : snapshot) {
+        BudgetMessage bm;
+        bm.role = m.role;
+        bm.content = m.content;
+        bm.reasoning = m.reasoning;
+        bm.toolCallId = m.toolCallId;
+        bm.hasToolCalls = m.toolCalls.is_array() && !m.toolCalls.empty();
+        bm.toolCalls = m.toolCalls;
+        bm.toolCallsBytes = m.toolCalls.dump().size();
+        bm.attachments = m.attachments;
+        budgetHistory.push_back(std::move(bm));
+    }
+
+    std::size_t schemaBytes = 0;
+    for (const auto& spec : m_registry.BuildSpecs()) {
+        schemaBytes += spec.name.size() + spec.description.size() + spec.parameters.dump().size();
+    }
+
+    const BudgetParams params{
+        (size_t)m_cfg.nCtx, (size_t)m_cfg.maxTokens, (size_t)m_cfg.safetyMargin,
+        (size_t)m_cfg.recentToolResultsFull, (size_t)m_cfg.systemPrompt.size(), schemaBytes
+    };
+    const BudgetResult budget = ComputeBudget(budgetHistory, params);
+
+    TokenCount out{ static_cast<int>(budget.estimatedTokens), true, "" };
+    out.n_ctx  = m_cfg.nCtx;
+    out.used   = static_cast<int>(budget.estimatedTokens);
+    out.pct    = (m_cfg.nCtx > 0) ? (out.used * 100 / m_cfg.nCtx) : 0;
+    return out;
+}
+
 LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const std::vector<StoredMessage>& history) {
     ThinkResult out;
     if (!m_cfg.enabled) {
@@ -111,6 +149,7 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
             // иначе после первого автопинка/ошибки stopReason залипает и на следующей
             // итерации срабатывает некорректно (тихий выход с пустым ответом).
             stopReason = StopReason::None;
+            m_loopDetector.reset();
 
             if (m_abort) {
                 out.isError = true;
@@ -169,6 +208,21 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                     }
                 } else if (c.kind == ChunkKind::ToolCall) {
                     toolCallsAcc[c.toolCall.index] = c.toolCall;
+                } else if (c.kind == ChunkKind::Usage && c.usage.is_object()) {
+                    int promptTokens = c.usage.value("prompt_tokens", 0);
+                    int completionTokens = c.usage.value("completion_tokens", 0);
+                    int totalTokens = c.usage.value("total_tokens", promptTokens + completionTokens);
+                    int used = (totalTokens > 0) ? totalTokens : promptTokens;
+                    if (used > 0 && m_onUsage) {
+                        Events::ChatUsage u;
+                        u.clientId = input.clientId;
+                        u.chatId   = input.chatId;
+                        u.n_ctx    = m_cfg.nCtx;
+                        u.used     = used;
+                        u.pct      = (m_cfg.nCtx > 0) ? (used * 100 / m_cfg.nCtx) : 0;
+                        u.ok       = true;
+                        m_onUsage(u);
+                    }
                 } else if (c.kind == ChunkKind::Error) {
                     stopped = true;
                     return false;   // поток закрывается после Error

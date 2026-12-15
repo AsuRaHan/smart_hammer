@@ -1,5 +1,4 @@
 #include "Systems/AgentSystem.h"
-#include "Systems/ContextMeter.h"
 #include "Core/Config.h"
 #include "Core/SystemManager.h"
 
@@ -247,6 +246,11 @@ static std::string GenerateServerId(const std::string& url) {
         [this](const Events::ChatToolCall& c) { if (m_events) m_events->Emit(c); },
         [this](const Events::ChatToolResult& r) { if (m_events) m_events->Emit(r); });
 
+    // Мгновенное обновление Usage-виджета прямо во время SSE-стрима (0 мс задержки):
+    // реальный prompt_tokens/completion_tokens от LLM-сервера доходит в каждом чанке.
+    m_llmClient->SetUsageHandler(
+        [this](const Events::ChatUsage& u) { if (m_events) m_events->Emit(u); });
+
     // --- Подписка на сообщения + воркер ---
     m_subToken = m_events->Subscribe<Events::ChatMessage>(
         [this](const Events::ChatMessage& ev) { OnChatMessage(ev); });
@@ -397,6 +401,10 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     // Диагностика роста контекста между ходами (один лог на новый ход пользователя):
     // показывает, как разрастается история — главный индикатор переполнения окна модели.
     // Плюс токены промпта относительно n_ctx (Usage widget, аналог KV-cache occupancy в llama.cpp).
+    // Стартовую оценку вычисляем локально (без HTTP) и сразу отправляем в UI — чтобы
+    // полосочка заполнения появилась мгновенно при отправке сообщения. Точные цифры
+    // (prompt_tokens/completion_tokens от LLM-сервера) дойдут через ChunkKind::Usage
+    // в потоке стрима и обновят виджет на каждой итерации вызова инструментов.
     {
         std::size_t histBytes = 0;
         for (const auto& m : history) {
@@ -405,29 +413,23 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
         spdlog::info("[AgentSystem] diag newTurn chatId={} textLen={} messagesBeforeChat={} approxHistBytes={}",
                      ev.chatId, ev.text.size(), history.size(), histBytes);
 
-        ContextUsage usage;
-        if (m_llmClient) {
-            auto tokenCount = m_llmClient->GetUsage(ev, history);
-            usage.ok = tokenCount.ok;
-            usage.used = tokenCount.promptTokens;
-            usage.n_ctx = m_llmConfig.nCtx;
-            usage.model = m_llmConfig.model;
-            usage.pct = (usage.n_ctx > 0) ? (usage.used * 100 / usage.n_ctx) : 0;
+        TokenCount usage = (m_llmClient)
+            ? m_llmClient->EstimateUsage(ev, history)
+            : TokenCount{};
 
-            std::string status = usage.ok ? "ok" : "nctx=0";
-            spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
-                         ev.chatId, usage.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
+        std::string status = usage.ok ? "ok" : "nctx=0";
+        spdlog::info("[AgentSystem] diag usage chatId={} model={} n_ctx={} used={} pct={} bytes={} [{}]",
+                     ev.chatId, m_llmConfig.model, usage.n_ctx, usage.used, usage.pct, histBytes, status);
 
-            if (m_events) {
-                Events::ChatUsage u;
-                u.clientId  = ev.clientId;
-                u.chatId    = ev.chatId;
-                u.n_ctx     = usage.n_ctx;
-                u.used      = usage.used;
-                u.pct       = usage.pct;
-                u.ok        = usage.ok;
-                m_events->Emit(std::move(u));
-            }
+        if (m_events) {
+            Events::ChatUsage u;
+            u.clientId  = ev.clientId;
+            u.chatId    = ev.chatId;
+            u.n_ctx     = usage.n_ctx;
+            u.used      = usage.used;
+            u.pct       = usage.pct;
+            u.ok        = usage.ok;
+            m_events->Emit(std::move(u));
         }
     }
     SHam::Llm::LlmEngine::ThinkResult result;
