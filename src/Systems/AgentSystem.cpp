@@ -332,18 +332,24 @@ void AgentSystem::WorkerLoop(std::stop_token st)
 // (срабатывает даже при исключении). Гарантирует, что active-IDs не «зависают»
 // после завершения задачи.
 struct ActiveChatGuard {
-    explicit ActiveChatGuard(std::mutex& mtx, std::string& clientId, std::string& chatId)
-        : m_mtx(mtx), m_clientId(std::move(clientId)), m_chatId(std::move(chatId)) {}
+    ActiveChatGuard(std::mutex& mtx, std::string& activeClient, std::string& activeChat,
+                    const std::string& newClient, const std::string& newChat)
+        : m_mtx(mtx), m_clientId(activeClient), m_chatId(activeChat) {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_clientId = newClient;
+        m_chatId   = newChat;
+    }
     ~ActiveChatGuard() {
-        std::lock_guard lock(m_mtx);
+        std::lock_guard<std::mutex> lock(m_mtx);
         m_clientId.clear();
         m_chatId.clear();
     }
     ActiveChatGuard(const ActiveChatGuard&) = delete;
     ActiveChatGuard& operator=(const ActiveChatGuard&) = delete;
-    std::mutex& m_mtx;
-    std::string m_clientId;
-    std::string m_chatId;
+
+    std::mutex&  m_mtx;
+    std::string& m_clientId;
+    std::string& m_chatId;
 };
 
 void AgentSystem::HandleTask(const Events::ChatMessage& ev)
@@ -351,15 +357,15 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     // Обёртка ловит ЛЮБОЕ исключение (из BuildRequest, из m_store, из LlmClient и т.п.),
     // чтобы воркер-потоковый цикл не умер. Всё, что уже сохранено на диске до падения, остаётся.
     try {
-        m_activeClientId = ev.clientId;
-        m_activeChatId   = ev.chatId;
+        // Захватываем активные ID (предыдущего задания) под локом, затем уже перезаписываем
+        // ими текущие. Обёртка гарантирует, что кнопка «Стоп», пришедшая в момент замены,
+        // не прочтёт «полупереходное» состояние, и active-IDs не «зависают» после задачи.
+        ActiveChatGuard activeGuard(m_activeMtx, m_activeClientId, m_activeChatId, ev.clientId, ev.chatId);
         spdlog::trace("[AgentSystem] <- client={} chat={} text='{}'", ev.clientId, ev.chatId, ev.text);
 
         // Сбрасываем флаг отмены в самом начале задачи (до стартовой ChatDelta и до GetUsage),
         // чтобы «Стоп», нажатый в первые секунды, гарантированно прервал именно эту генерацию.
         if (m_llmClient) m_llmClient->SetAbort(false);
-
-        ActiveChatGuard activeGuard(m_activeMtx, m_activeClientId, m_activeChatId);
 
     // Картинки из UI: сохраняем bytes на диск, путь кладем в сообщение. Текстовый
     // тёрн без картинок идёт как раньше (attachments = {} по умолчанию).
