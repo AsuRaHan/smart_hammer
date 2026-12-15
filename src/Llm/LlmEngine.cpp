@@ -293,22 +293,31 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         m_onDelta(d);
                     }
 
-                    // Слегка снижаем температуру, чтобы модель быстрее перешла к вызову инструмента
-                    // Чистим предыдущие сообщения автопинка, чтобы не раздувать контекст
+                    // Чистим предыдущую пару сообщений пинка, если это повторный overflow на ЭТОЙ же итерации
                     if (overflowCount > 1 && request.messages.size() >= 2) {
                         request.messages.erase(request.messages.end() - 2, request.messages.end());
                     }
 
-                    request.temperature = std::min(request.temperature, 0.3);
+                    request.temperature = std::min(request.temperature, 0.25);
+
+                    // Сохраняем начало и хвост мыслей, чтобы модель не начинала думать с нуля
+                    std::string preservedThoughts;
+                    if (iterReasoning.size() <= 2000) {
+                        preservedThoughts = iterReasoning;
+                    } else {
+                        preservedThoughts = iterReasoning.substr(0, 800) +
+                                            "\n...[часть мыслей пропущена]...\n" +
+                                            iterReasoning.substr(iterReasoning.size() - 1200);
+                    }
 
                     std::string kickText =
-                        "РАЗМЫШЛЕНИЯ ИСЧЕРПАНЫ: лимит размышлений (maxReasoningChars) превышен, "
-                        "но ты так и не вызвал инструмент и не ответил. Перестань строить планы и "
-                        "сразу вызови нужный инструмент или дай финальный ответ.";
+                        "РАЗМЫШЛЕНИЯ ПРЕРВАНЫ ПО ЛИМИТУ. Твой план и выводы выше уже готовы. "
+                        "НЕ рассуждай заново — прямо сейчас выполни следующее конкретное действие "
+                        "(вызови нужный инструмент) или дай финальный ответ.";
 
                     request.messages.push_back({
                         {"role", "assistant"},
-                        {"content", "[мысли прерваны — лимит размышлений]"}
+                        {"content", preservedThoughts + "\n[мысли прерваны — лимит размышлений]"}
                     });
                     request.messages.push_back({
                         {"role", "user"},
@@ -332,9 +341,9 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 return out;
             }
 
-            // Сбрасываем эскалированные параметры сэмплинга после автопинка
-            // (сбрасывания сообщений в ReasoningOverflow), чтобы на следующем
-            // шаге модель снова получала исходную температуру/penalty.
+            // Итерация прошла успешно — сбрасываем счётчики сбоев и эскалацию сэмплинга
+            loopCount               = 0;
+            overflowCount           = 0;
             request.temperature     = m_cfg.temperature;
             request.repeatPenalty   = m_cfg.repeatPenalty;
             request.presencePenalty = m_cfg.presencePenalty;
