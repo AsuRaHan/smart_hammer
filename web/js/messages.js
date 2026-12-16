@@ -132,6 +132,7 @@ function renderToolBlocks(m) {
             result: t.result ?? ''
         });
         toolEl.open = true; // В истории раскрываем сразу
+        renderToolResult(toolEl, t.result ?? '');
     }
 
     ensureInner().appendChild(el);
@@ -486,7 +487,14 @@ function createToolBlock(parent, { name, args, collapsed = true }) {
             </div>
         </div>`;
     el.querySelector('.msg__tool__name').textContent = name ?? 'unknown';
-    el.querySelector('.msg__tool__body').textContent = formatArgs(args);
+    const diff = name === 'edit_file' || name === 'subagent:edit_file'
+        ? renderEditDiff(args)
+        : null;
+    if (diff) {
+        el.querySelector('.msg__tool__body').appendChild(diff);
+    } else {
+        el.querySelector('.msg__tool__body').textContent = formatArgs(args);
+    }
     parent.appendChild(el);
     bindSmoothDetails(el, { collapsed });
     return el;
@@ -565,14 +573,162 @@ function formatArgs(args) {
     try { return JSON.stringify(args, null, 2); } catch { return String(args); }
 }
 
+// Рисует результат инструмента в <div class="msg__tool__result">.
+// Для успешного edit_file (результат начинается с "OK:") результат скрываем,
+// чтобы не дублировать/перекрывать визуальный diff в теле карточки.
+function renderToolResult(toolEl, result) {
+    if (result == null) return;
+    const trimmed = String(result).trim();
+    if (!trimmed) return;
+    if (result === 'OK' || trimmed.startsWith('OK:')) return;
+
+    const existing = toolEl.querySelector('.msg__tool__result');
+    if (existing) existing.remove();
+
+    const resBox = document.createElement('div');
+    resBox.className = 'msg__tool__result';
+    resBox.innerHTML = `<div class="msg__tool__result-label">Результат</div>` +
+        `<pre class="msg__tool__result-code">${escapeHTML(stringifyResult(result))}</pre>`;
+    toolEl.querySelector('.msg__tool__body').appendChild(resBox);
+}
+
 function stringifyResult(r) {
     if (r == null) return '—';
     if (typeof r === 'string') return r;
     try { return JSON.stringify(r, null, 2); } catch { return String(r); }
 }
 
+// Построчный diff (LCS) для edit_file / subagent:edit_file.
+// Принимает args (строку-JSON или объект), пытается извлечь old_string/new_string
+// и рисует <div class="msg__tool__diff">. Возвращает null, если diff не применим —
+// тогда карточка откатывается к обычному formatArgs(args).
+function renderEditDiff(args) {
+    let data;
+    try {
+        data = (typeof args === 'string') ? JSON.parse(args) : args;
+    } catch {
+        return null;
+    }
+    if (!data || typeof data !== 'object') return null;
+    const oldRaw = data.old_string;
+    const newRaw = data.new_string;
+    if (typeof oldRaw !== 'string' || typeof newRaw !== 'string') return null;
+
+    const oldLines = (oldRaw.replace(/\r/g, '') || '').split('\n');
+    const newLines = (newRaw.replace(/\r/g, '') || '').split('\n');
+    if (!oldLines.length && !newLines.length) return null;
+
+    // LCS-таблица (dp[i][j] = длина LCS для suffix'ов oldLines[i..], newLines[j..]).
+    const n = oldLines.length, m = newLines.length;
+    const dp = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+            dp[i][j] = oldLines[i] === newLines[j]
+                ? dp[i + 1][j + 1] + 1
+                : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+    }
+
+    // Проход по таблице: собираем ctx / del / add.
+    const rows = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+        if (oldLines[i] === newLines[j]) {
+            rows.push({ type: 'ctx', old: oldLines[i], new: newLines[j] });
+            i++; j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            rows.push({ type: 'del', old: oldLines[i], new: null });
+            i++;
+        } else {
+            rows.push({ type: 'add', old: null, new: newLines[j] });
+            j++;
+        }
+    }
+    while (i < n) { rows.push({ type: 'del', old: oldLines[i], new: null }); i++; }
+    while (j < m) { rows.push({ type: 'add', old: null, new: newLines[j] }); j++; }
+
+    const addCount  = rows.filter(r => r.type === 'add').length;
+    const delCount  = rows.filter(r => r.type === 'del').length;
+    const path      = data.path || data.new_path || 'file';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'msg__tool__diff';
+
+    const head = document.createElement('div');
+    head.className = 'msg__tool__diff-head';
+    head.innerHTML =
+        `<span class="diff-file">${escapeHTML(path)}</span>` +
+        `<span class="diff-counts"><span class="diff-adds">+${addCount}</span>` +
+        `<span class="diff-deletes">-${delCount}</span></span>`;
+    wrap.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'msg__tool__diff-body';
+    for (const row of rows) {
+        const line = document.createElement('div');
+        line.className = `diff-line diff-line--${row.type}`;
+        const prefix = row.type === 'del' ? '-' : row.type === 'add' ? '+' : ' ';
+        const content = escapeHTML(row.old ?? row.new ?? '');
+        line.textContent = prefix + content;
+        body.appendChild(line);
+    }
+    wrap.appendChild(body);
+    return wrap;
+}
+
 // Автоскролл внутри reasoning-блока (у него свой overflow).
 function autoScrollReasoning(el) {
     const body = el.querySelector('.reasoning__body');
     if (body) body.scrollTop = body.scrollHeight;
+}
+
+// HITL — запрос на подтверждение опасного инструмента. Находит карточку тула
+// (в живом ходе — state.streaming.toolEls по callId, иначе создаём её), раскрывает
+// её и рисует в теле плашку с 3 кнопками: Разрешить / Разрешить в этом чате /
+// Отклонить. По клику отправляет решение на сервер (type=tool_approval), убирает
+// плашку и пишет статус.
+export function requestToolApproval({ chatId, callId, name, arguments: args }) {
+    const s = state.streaming;
+    let el = null;
+    if (s && s.toolEls && s.toolEls.has(callId)) {
+        el = s.toolEls.get(callId);
+    }
+    if (!el) {
+        el = addToolCall({ callId, name, arguments: args });
+    }
+
+    // Раскрываем карточку (пока свёрнута в живом ходе).
+    expand(el);
+
+    const body = el.querySelector('.msg__tool__body');
+    const panel = document.createElement('div');
+    panel.className = 'msg__tool__approval';
+    panel.innerHTML = `
+        <div class="msg__tool__approval-label">Нужно разрешение</div>
+        <div class="msg__tool__approval-buttons">
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--allow">Разрешить</button>
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--session">Разрешить в этом чате</button>
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--deny">Отклонить</button>
+        </div>`;
+    body.appendChild(panel);
+
+    const send = decision => {
+        if (!state.ws) return;
+        state.ws.send(JSON.stringify({
+            type: 'tool_approval',
+            payload: { chatId, callId, decision },
+        }));
+        panel.remove();
+        const statusText = decision === 'allow_session' ? 'Разрешено в чате'
+                       : decision === 'allow'     ? 'Разрешено'
+                       : 'Отклонено';
+        const status = document.createElement('div');
+        status.className = 'msg__tool__approval-status';
+        status.textContent = statusText;
+        body.appendChild(status);
+    };
+
+    panel.querySelector('.msg__tool__approval-btn--allow').addEventListener('click', () => send('allow'));
+    panel.querySelector('.msg__tool__approval-btn--session').addEventListener('click', () => send('allow_session'));
+    panel.querySelector('.msg__tool__approval-btn--deny').addEventListener('click', () => send('deny'));
 }

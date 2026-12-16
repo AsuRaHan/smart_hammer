@@ -40,10 +40,10 @@
     --warn-bg:          rgba(240, 182, 87, .15);
 }
 
-#btn-theme.theme-toggle__sun { display: none; }
-[data-theme="light"] .theme-toggle__moon,
-#btn-theme.theme-toggle__moon { display: block; }
-[data-theme="light"] .theme-toggle__sun { display: none; }
+#btn-theme .theme-toggle__moon { display: none; }
+#btn-theme .theme-toggle__sun  { display: block; }
+[data-theme="light"] #btn-theme .theme-toggle__sun  { display: none; }
+[data-theme="light"] #btn-theme .theme-toggle__moon { display: block; }
 
 [data-theme="light"] {
     --bg: #f6f7fa;
@@ -872,6 +872,126 @@ button { font: inherit; color: inherit; cursor: pointer; }
     overflow-y: auto;
 }
 .msg__tool--err .msg__tool__result-code { color: var(--err); }
+
+/* ============ LINE-DIFF (edit_file) ============ */
+.msg__tool__diff {
+    /* diff занимает всё тело карточки (если там diff), результат — отдельным блоком ниже */
+}
+.msg__tool__diff-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px 6px 0 0;
+    border-bottom: 2px solid var(--border-2);
+}
+.diff-file {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.diff-counts {
+    display: flex;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.diff-adds  { color: var(--ok); }
+.diff-deletes { color: var(--err); }
+.msg__tool__diff-body {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px 10px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 0 0 6px 6px;
+    max-height: 420px;
+    overflow-y: auto;
+    overflow-x: auto;
+}
+.diff-line {
+    display: flex;
+    box-sizing: border-box;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre;
+}
+.diff-line--ctx {
+    color: var(--muted);
+    padding-left: 11px;
+}
+.diff-line--del {
+    background: var(--err-bg);
+    color: var(--err);
+    border-left: 3px solid var(--err);
+    padding-left: 8px;
+}
+.diff-line--add {
+    background: var(--ok-bg);
+    color: var(--ok);
+    border-left: 3px solid var(--ok);
+    padding-left: 8px;
+}
+
+/* HITL — плашка с кнопками разрешения внутри тела инструмента */
+.msg__tool__approval {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--warn);
+    border-radius: 6px;
+    background: var(--warn-bg);
+}
+.msg__tool__approval-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    color: var(--warn);
+    margin-bottom: 8px;
+}
+.msg__tool__approval-buttons {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.msg__tool__approval-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-2);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    transition: background .12s ease, border-color .12s ease, transform .08s ease;
+}
+.msg__tool__approval-btn:hover { background: var(--panel-2); border-color: var(--accent); }
+.msg__tool__approval-btn--deny {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err);
+    text-align: center;
+}
+.msg__tool__approval-btn--deny:hover { background: var(--err-bg-hover); }
+.msg__tool__approval-btn--allow:hover { border-color: var(--ok); }
+.msg__tool__approval-btn--session:hover { border-color: var(--accent-2); }
+.msg__tool__approval-btn:active { transform: scale(.96); }
+.msg__tool__approval-status {
+    margin-top: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+.msg__tool__approval-status::before { content: "✓ "; color: var(--ok); }
 
 /* Открытые reasoning/tool в «живом» ходе — с мягкой анимацией появления */
 .msg--assistant.streaming .msg__parts > * { animation: fade .18s ease; }

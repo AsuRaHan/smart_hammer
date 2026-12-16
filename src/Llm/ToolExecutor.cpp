@@ -13,6 +13,7 @@
 #include "Events/ChatEvents.h"
 #include "Tools/ITool.h"
 #include "Systems/McpClient.h"
+#include "ApprovalManager.h"
 
 #include <spdlog/spdlog.h>
 
@@ -47,6 +48,12 @@ std::string ToolExecutor::Execute(const Events::ChatMessage&   input,
     spdlog::debug("[ToolExecutor] ExecuteToolCall name='{}' id='{}' argsEmpty={} argsLen={} first32='{}'",
                   name, resolvedCallId, arguments.empty(), arguments.size(), Preview(arguments));
 
+    // Показываем карточку инструмента в ленте чата ПЕРВОЙ (m_onCall), чтобы пользователь
+    // увидел запрос к действию. Затем — HITL gate: единая точка перед выполнением любого
+    // инструмента. Воркер-поток (AgentSystem::HandleTask -> LlmEngine::Chat) блокируется здесь,
+    // пока пользователь не примет решение. Не размазано по отдельным файлам тулов — централизованно.
+    // Конфиг читается заново в каждый IsApprovedForTool, чтобы изменения в tools.require_approval
+    // применялись сразу.
     if (m_onCall) {
         Events::ChatToolCall evCall;
         evCall.clientId  = input.clientId;
@@ -56,6 +63,20 @@ std::string ToolExecutor::Execute(const Events::ChatMessage&   input,
         evCall.arguments = arguments;
         m_onCall(evCall);
     }
+
+    auto resolved = m_registry.Resolve(name);
+    const auto* tool = resolved && resolved->handle ? static_cast<Systems::ITool*>(resolved->handle) : nullptr;
+    if (tool && !SHam::Approval::ApprovalManager::Get().IsApprovedForTool(input.clientId, input.chatId, resolvedCallId, name, arguments)) {
+        const std::string rejected =
+            "Error: User rejected tool execution. Do not retry this exact action; "
+            "ask the user how to proceed.";
+        step.callId    = resolvedCallId;
+        step.name      = name;
+        step.arguments = arguments;
+        step.result    = rejected;
+        spdlog::info("[ToolExecutor] tool '{}' rejected by user (call={})", name, resolvedCallId);
+        return rejected;
+        }
 
     nlohmann::json argsJson;
     try {

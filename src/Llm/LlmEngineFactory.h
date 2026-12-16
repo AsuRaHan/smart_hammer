@@ -27,7 +27,8 @@ public:
     static std::unique_ptr<LlmEngine> Create(const EngineConfig&                    cfg,
                                              std::vector<std::shared_ptr<class ITool>>&& tools,
                                              std::vector<std::unique_ptr<class McpClient>> mcpClients = {},
-                                             std::stop_token                         stop = std::stop_token());
+                                             std::stop_token                         stop = std::stop_token(),
+                                             std::vector<std::string>                 requireApproval = {});
 };
 
 } // namespace SHam::Llm

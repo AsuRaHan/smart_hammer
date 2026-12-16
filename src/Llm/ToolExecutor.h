@@ -18,6 +18,8 @@
 #include "Systems/ChatStore.h"
 #include "Systems/McpClient.h"
 #include "Tools/ITool.h"
+#include "ApprovalManager.h"
+#include "Core/Config.h"
 
 #include <functional>
 #include <string>
@@ -41,6 +43,9 @@ public:
     static constexpr std::size_t kMaxToolResultBytes = 20 * 1024;
     static constexpr int         kMaxRepeats         = 300;
 
+    // Список инструментов, требующих подтверждения (HITL). Загружается из конфига
+    // "tools.require_approval" один раз в конструкторе. edit_file/write_file/read-only
+    // по умолчанию не входят — работают автономно.
     ToolExecutor(ToolRegistry& registry,
                  ToolCallEvent   onCall,
                  ToolResultEvent onResult);

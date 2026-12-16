@@ -1,6 +1,7 @@
 #include "Systems/AgentSystem.h"
 #include "Core/Config.h"
 #include "Core/SystemManager.h"
+#include "ApprovalManager.h"
 
 #include <spdlog/spdlog.h>
 #include <unordered_set>
@@ -50,6 +51,14 @@ static std::string GenerateServerId(const std::string& url) {
     bool AgentSystem::Init(Core::SystemContext& ctx)
 {
     m_events = &ctx.events;
+    SHam::Approval::ApprovalManager::Get().SetConfig(&ctx.config);
+    SHam::Approval::ApprovalManager::Get().SetNotifier(
+        [this](const std::string& clientId, const std::string& chatId,
+               const std::string& callId, const std::string& name, const std::string& args) {
+            if (m_events) {
+                m_events->Emit(Events::ChatToolApprovalRequest{clientId, chatId, callId, name, args});
+            }
+        });
     m_store  = ctx.systems.Get<ChatStore>();
     if (!m_store) {
         spdlog::error("[AgentSystem] ChatStore not found");
@@ -221,8 +230,10 @@ static std::string GenerateServerId(const std::string& url) {
             return {m_activeClientId, m_activeChatId};
         }));
 
+    auto requireApproval = ctx.config.Get<std::vector<std::string>>(
+        "tools.require_approval", std::vector<std::string>{"run_command", "ssh", "delete_file"});
     m_llmClient = SHam::Llm::LlmEngineFactory::Create(m_llmConfig, std::move(m_localTools),
-                                                      std::move(m_mcpClients), token);
+                                                       std::move(m_mcpClients), token, requireApproval);
 
     // Применяем политику инструментов из config.json: забаненные (tools.disabled)
     // не регистрируем в движке, а tools.default_enabled задаёт стартовый набор.
@@ -302,6 +313,7 @@ void AgentSystem::OnChatStop(const Events::ChatStop& ev)
         return;
     }
     spdlog::info("[AgentSystem] ChatStop client={} chat={} -> прерываю текущую задачу", ev.clientId, ev.chatId);
+    SHam::Approval::ApprovalManager::Get().RequestStop(ev.chatId);
     // Передаём флаг в движок через public API — строка SetAbort там читает именно его.
     if (m_llmClient) m_llmClient->SetAbort(true);
 }

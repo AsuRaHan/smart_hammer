@@ -69,7 +69,8 @@ public:
               std::unique_ptr<LlmBackend>             backend,
               std::vector<std::shared_ptr<ITool>>&&   tools,
               std::vector<std::unique_ptr<McpClient>> mcpClients = {},
-              std::stop_token                         stop = std::stop_token());
+              std::stop_token                         stop = std::stop_token(),
+              std::vector<std::string>                 requireApproval = {});
 
     void SetHandlers(DeltaHandler, ToolCallHandler, ToolResultHandler);
     void SetUsageHandler(UsageHandler handler);
@@ -127,6 +128,7 @@ private:
     std::unique_ptr<LlmBackend>              m_backend;
     ToolRegistry                             m_registry;
     std::unique_ptr<ToolExecutor>            m_executor;
+    std::vector<std::string>                 m_requireApproval;
     ChatStore*                               m_store = nullptr;
 
     DeltaHandler      m_onDelta      = nullptr;

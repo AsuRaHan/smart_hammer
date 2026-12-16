@@ -5,6 +5,7 @@
 #include "Systems/ChatStore.h"
 #include "Systems/ChatJson.h"
 #include "Systems/AgentSystem.h"
+#include "ApprovalManager.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -128,6 +129,20 @@ bool WebSocketServer::Init(Core::SystemContext& ctx)
             Enqueue(ev.clientId, SafeDump(j));
         });
 
+    m_approvalToken = m_events->Subscribe<Events::ChatToolApprovalRequest>(
+        [this](const Events::ChatToolApprovalRequest& ev) {
+            nlohmann::json j = {
+                {"type", "tool_approval_request"},
+                {"payload", {
+                    {"chatId",    ev.chatId},
+                    {"callId",    ev.callId},
+                    {"name",      ev.name},
+                    {"arguments", ev.arguments}
+                }}
+            };
+            Enqueue(ev.clientId, SafeDump(j));
+        });
+
     // --- HTTP-сервер с WebSocket-эндпоинтом ---
     m_server.reset(new httplib::Server());
 
@@ -166,6 +181,7 @@ void WebSocketServer::Shutdown()
         if (m_toolCallToken)   { m_events->Unsubscribe(m_toolCallToken);   m_toolCallToken   = 0; }
         if (m_toolResultToken) { m_events->Unsubscribe(m_toolResultToken); m_toolResultToken = 0; }
         if (m_usageToken)      { m_events->Unsubscribe(m_usageToken);      m_usageToken      = 0; }
+        if (m_approvalToken)   { m_events->Unsubscribe(m_approvalToken);   m_approvalToken   = 0; }
     }
 
     if (m_server) m_server->stop();
@@ -358,6 +374,17 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
             } else if (action == "enable" || action == "disable") {
                 HandleToolToggle(clientId, action, payload);
             }
+        } else if (type == "tool_approval") {
+            // HITL: пользователь принял решение по запросу на подтверждение опасного тула.
+            // decision: "allow" — одобрить; "allow_session" — одобрить на весь чат;
+            // "deny" — отклонить. Передаём решение ApprovalManager для разблокировки воркера.
+            const std::string chatId = payload.value("chatId", std::string{});
+            const std::string callId = payload.value("callId", std::string{});
+            const std::string decision = payload.value("decision", std::string{});
+            spdlog::info("[WS::OnClientMessage] {} tool_approval chat={} call={} -> {}",
+                         clientId, chatId, callId, decision);
+            SHam::Approval::ApprovalManager::Get().Decide(
+                chatId, callId, decision == "allow", decision == "allow_session");
         } else if (type == "ping") {
             nlohmann::json pong = {{"type", "pong"}, {"payload", nlohmann::json::object()}};
             Enqueue(clientId, SafeDump(pong));
