@@ -23,15 +23,10 @@ if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
         set(GIT_TAG "${CMAKE_MATCH_1}")
     endif()
 endif()
-project(${APP_NAME} VERSION ${GIT_TAG} LANGUAGES CXX)
-
-# Если Git не нашёл тег — явно задаём дефолтную версию, чтобы PROJECT_VERSION не была пустой
 if(NOT GIT_TAG)
-    set(PROJECT_VERSION "${DEFAULT_VERSION}")
+    set(GIT_TAG "${DEFAULT_VERSION}")
 endif()
-
-# Чистим пустой тег, если Git не нашёл (остаётся пустой, project() применит дефолтную версию)
-set(PROJECT_VERSION "${GIT_TAG}")
+project(${APP_NAME} VERSION ${GIT_TAG} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

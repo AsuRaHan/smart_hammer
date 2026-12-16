@@ -576,3 +576,54 @@ function autoScrollReasoning(el) {
     const body = el.querySelector('.reasoning__body');
     if (body) body.scrollTop = body.scrollHeight;
 }
+
+// HITL — запрос на подтверждение опасного инструмента. Находит карточку тула
+// (в живом ходе — state.streaming.toolEls по callId, иначе создаём её), раскрывает
+// её и рисует в теле плашку с 3 кнопками: Разрешить / Разрешить в этом чате /
+// Отклонить. По клику отправляет решение на сервер (type=tool_approval), убирает
+// плашку и пишет статус.
+export function requestToolApproval({ chatId, callId, name, arguments: args }) {
+    const s = state.streaming;
+    let el = null;
+    if (s && s.toolEls && s.toolEls.has(callId)) {
+        el = s.toolEls.get(callId);
+    }
+    if (!el) {
+        el = addToolCall({ callId, name, arguments: args });
+    }
+
+    // Раскрываем карточку (пока свёрнута в живом ходе).
+    expand(el);
+
+    const body = el.querySelector('.msg__tool__body');
+    const panel = document.createElement('div');
+    panel.className = 'msg__tool__approval';
+    panel.innerHTML = `
+        <div class="msg__tool__approval-label">Нужно разрешение</div>
+        <div class="msg__tool__approval-buttons">
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--allow">Разрешить</button>
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--session">Разрешить в этом чате</button>
+            <button class="msg__tool__approval-btn msg__tool__approval-btn--deny">Отклонить</button>
+        </div>`;
+    body.appendChild(panel);
+
+    const send = decision => {
+        if (!state.ws) return;
+        state.ws.send(JSON.stringify({
+            type: 'tool_approval',
+            payload: { chatId, callId, decision },
+        }));
+        panel.remove();
+        const statusText = decision === 'allow_session' ? 'Разрешено в чате'
+                       : decision === 'allow'     ? 'Разрешено'
+                       : 'Отклонено';
+        const status = document.createElement('div');
+        status.className = 'msg__tool__approval-status';
+        status.textContent = statusText;
+        body.appendChild(status);
+    };
+
+    panel.querySelector('.msg__tool__approval-btn--allow').addEventListener('click', () => send('allow'));
+    panel.querySelector('.msg__tool__approval-btn--session').addEventListener('click', () => send('allow_session'));
+    panel.querySelector('.msg__tool__approval-btn--deny').addEventListener('click', () => send('deny'));
+}

@@ -11,11 +11,13 @@ LlmEngine::LlmEngine(const EngineConfig&                    cfg,
                      std::unique_ptr<LlmBackend>             backend,
                      std::vector<std::shared_ptr<ITool>>&&   tools,
                      std::vector<std::unique_ptr<McpClient>> mcpClients,
-                     std::stop_token                         stop)
+                     std::stop_token                         stop,
+                     std::vector<std::string>                 requireApproval)
     : m_cfg(cfg),
       m_backend(std::move(backend)),
       m_registry(std::move(tools), std::move(mcpClients)),
       m_executor(std::make_unique<ToolExecutor>(m_registry, nullptr, nullptr)),
+      m_requireApproval(std::move(requireApproval)),
       m_stop(stop)
 {
     spdlog::info("[LlmEngine] engine ready model='{}' backend='{}' n_ctx={}", cfg.model, m_backend ? m_backend->Name() : "none", cfg.nCtx);

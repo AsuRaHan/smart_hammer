@@ -65,6 +65,7 @@ private:
     void OnChatResponse(const Events::ChatResponse& ev);
     void OnChatDelta(const Events::ChatDelta& ev);
     void OnChatListChanged(const Events::ChatListChanged& ev);
+    void OnToolApprovalRequest(const Events::ChatToolApprovalRequest& ev);
 
     void OnClientMessage(const std::string& clientId, const std::string& raw);
     void SendChatList(const std::string& clientId);
@@ -94,6 +95,7 @@ private:
     Core::EventBus::Token m_toolCallToken    = 0;  // ChatToolCall
     Core::EventBus::Token m_toolResultToken  = 0;  // ChatToolResult
     Core::EventBus::Token m_usageToken       = 0;  // ChatUsage
+    Core::EventBus::Token m_approvalToken    = 0;  // ChatToolApprovalRequest
 
     std::unique_ptr<httplib::Server, WebSocketServerDeleter> m_server;
     std::jthread                                             m_thread;

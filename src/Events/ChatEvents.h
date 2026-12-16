@@ -72,4 +72,15 @@ struct ChatStop {
     std::string chatId;
 };
 
+// Запрос HITL на подтверждение опасного инструмента. Эмитится AgentSystem, когда
+// ApprovalManager блокирует воркер-поток (IsApprovedForTool → m_notify). WebSocketServer
+// пробрасывает его в браузер; пользователь решает "разрешить / разрешить в чате / отклонить".
+struct ChatToolApprovalRequest {
+    std::string clientId;
+    std::string chatId;
+    std::string callId;
+    std::string name;
+    std::string arguments;
+};
+
 } // namespace SHam::Events

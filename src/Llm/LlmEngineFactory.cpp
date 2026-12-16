@@ -33,9 +33,11 @@ std::unique_ptr<LlmBackend> LlmEngineFactory::CreateBackend(const EngineConfig& 
 std::unique_ptr<LlmEngine> LlmEngineFactory::Create(const EngineConfig&                    cfg,
                                                     std::vector<std::shared_ptr<class ITool>>&& tools,
                                                     std::vector<std::unique_ptr<class McpClient>> mcpClients,
-                                                    std::stop_token                         stop)
+                                                    std::stop_token                         stop,
+                                                    std::vector<std::string>                 requireApproval)
 {
-    return std::make_unique<LlmEngine>(cfg, CreateBackend(cfg), std::move(tools), std::move(mcpClients), stop);
+    return std::make_unique<LlmEngine>(cfg, CreateBackend(cfg), std::move(tools), std::move(mcpClients), stop,
+                                       std::move(requireApproval));
 }
 
 } // namespace SHam::Llm

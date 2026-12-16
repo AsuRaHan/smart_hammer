@@ -8,7 +8,7 @@ import {
     renderMessages, appendUserMessage, appendError,
     appendReasoningDelta, appendContentDelta,
     addToolCall, completeToolCall, finalizeAssistantTurn,
-    abortAssistantTurn,
+    abortAssistantTurn, requestToolApproval,
 } from './messages.js';
 import { renderUsage } from './messages.js';
 import { updateSendState } from './composer.js';
@@ -96,6 +96,10 @@ function handleServerMessage(raw) {
                 result: payload?.result,
                 isError: payload?.isError ?? false,
             });
+            break;
+
+        case 'tool_approval_request':
+            requestToolApproval(payload);
             break;
 
         case 'usage':
