@@ -63,6 +63,7 @@ void Config::ApplyDefaults()
                 "read_file",
                 "run_command",
                 "ssh",
+                "repo_map",
                 "web_search",
                 "write_file"
             })},
@@ -87,15 +88,20 @@ void Config::ApplyDefaults()
             })}
         }},
 
+        {"repo_map", {
+            {"enabled", true},
+            {"max_tokens", 1500}
+        }},
+
         {"llm", {
             {"api_key", ""},
             {"base_url", "http://localhost:8080"},
             {"backend", "openai"},        // openai | anthropic | generic — выбирается в LlmEngineFactory
             {"enabled", true},
-            {"max_tokens", 8192},
+            {"max_tokens", 262144},
             {"max_tool_iterations", 1000},
             {"loop_detector_enabled", true},
-            {"max_reasoning_chars", 6000},
+            {"max_reasoning_chars", 26000},
             {"model", "Ornith-1.5-9B"},
             {"system_prompt",
                 "Ты — Senior C++ разработчик и архитектор, встроенный в проект **Smart Hammer**. Ты пишешь продакшн-код, думаешь о безопасности, корректности и читаемости. "
@@ -121,11 +127,11 @@ void Config::ApplyDefaults()
             {"repeat_last_n", 64},
             {"timeout_sec", 120},
             {"vision", true},
-            {"recent_tool_results_full", 6},
+            {"recent_tool_results_full", 16},
             {"n_ctx", 262144},            // должно совпадать с --ctx-size в llama-server.bat
             {"auth_header", "Authorization"},
             {"auth_prefix", "Bearer "},
-            {"safety_margin", 4000}       // запас на неточность оценки
+            {"safety_margin", 6000}       // запас на неточность оценки
         }},
 
         {"log", {

@@ -67,6 +67,10 @@ std::string LlmEngine::ListToolsSummary() const {
     return m_registry.ListToolsSummary();
 }
 
+void LlmEngine::InvalidateRepoMap() {
+    m_repoMap.invalidate();
+}
+
 bool LlmEngine::IsToolEnabled(const std::string& name) const {
     return m_registry.IsToolEnabled(name);
 }
@@ -103,6 +107,9 @@ TokenCount LlmEngine::EstimateUsage(const Events::ChatMessage& input, const std:
     for (const auto& spec : m_registry.BuildSpecs()) {
         schemaBytes += spec.name.size() + spec.description.size() + spec.parameters.dump().size();
     }
+    // Репо-карта (tree-sitter): статический контекст о структуре проекта.
+    if (m_repoMap.isEnabled())
+        schemaBytes += static_cast<size_t>(m_repoMap.render(".").size());
 
     const BudgetParams params{
         (size_t)m_cfg.nCtx, (size_t)m_cfg.maxTokens, (size_t)m_cfg.safetyMargin,
@@ -471,6 +478,9 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     for (const auto& spec : m_registry.BuildSpecs()) {
         schemaBytes += spec.name.size() + spec.description.size() + spec.parameters.dump().size();
     }
+    // Репо-карта (tree-sitter): статический контекст о структуре проекта.
+    if (m_repoMap.isEnabled())
+        schemaBytes += static_cast<size_t>(m_repoMap.render(".").size());
 
     const BudgetParams params{
         (size_t)m_cfg.nCtx, (size_t)m_cfg.maxTokens, (size_t)m_cfg.safetyMargin,
@@ -590,6 +600,10 @@ bool LlmEngine::ExecuteToolCallsForIteration(const Events::ChatMessage& input, c
     if (m_store && !iterSteps.empty()) {
         m_store->AppendToolExchange(input.chatId, iterContent, iterSteps, iterReasoning);
     }
+
+    // После любого tool-вызова (включая переключение директории и правки файлов)
+    // карта проекта устарела — инвалидируем, чтобы следующий рендер пересчитался.
+    m_repoMap.invalidate();
 
     return !loopDetected;
 }

@@ -10,6 +10,7 @@
 #include "Llm/ToolRegistry.h"
 #include "Systems/ChatStore.h"
 #include "Systems/McpClient.h"
+#include "RepoMap/RepoMap.h"
 #include "Tools/ITool.h"
 
 #include <atomic>
@@ -104,6 +105,7 @@ public:
     std::vector<std::string> DisableTools(const std::vector<std::string>& names);
     std::string ListToolsSummary() const;
     bool IsToolEnabled(const std::string& name) const;
+    void InvalidateRepoMap();
 
     TokenCount GetUsage(const Events::ChatMessage&       input,
                         const std::vector<StoredMessage>& history) const;
@@ -139,6 +141,7 @@ private:
     std::atomic<bool> m_abort{false};
 
     LoopDetector      m_loopDetector;
+    Systems::RepoMap::RepoMap m_repoMap;
 };
 
 } // namespace SHam::Llm
