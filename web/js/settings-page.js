@@ -21,6 +21,7 @@ const SCHEMA = [
         fields: [
             { key: 'version', label: 'Версия', type: 'readonly' },
             { key: 'name', label: 'Имя приложения', type: 'text' },
+            { key: 'working_directory', label: 'Working directory', type: 'text', title: 'Рабочая директория (относительно папки программы).' },
         ],
     },
     {
@@ -37,6 +38,25 @@ const SCHEMA = [
             { key: 'enabled', label: 'Включить HTTP-сервер', type: 'checkbox', title: 'Включает веб-интерфейс и API.' },
             { key: 'host', label: 'Host', type: 'text', title: 'Адрес, на котором слушать сервер (например 0.0.0.0).' },
             { key: 'port', label: 'Port', type: 'number', min: 1, max: 65535, step: 1, title: 'Портовый номер (1–65535).' },
+            { key: 'root', label: 'Root', type: 'text', title: 'Папка, на которой слушать HTTP-сервер (например web).' },
+        ],
+    },
+    {
+        title: 'SSH',
+        section: 'ssh',
+        fields: [
+            { key: 'enabled', label: 'Включить SSH', type: 'checkbox', title: 'Включает подключение к удалённым серверам.' },
+            { key: 'timeout_sec', label: 'Timeout sec', type: 'number', min: 1, max: 600, step: 1, title: 'Таймаут SSH-сессии в секундах.' },
+            { key: 'default_key', label: 'Default key', type: 'text', title: 'Имя файла SSH-ключа по умолчанию.' },
+            { key: 'servers', label: 'Серверы', type: 'array', title: 'Определение SSH-серверов (id, host, port, user, key и т.п.). Нажмите «Добавить», чтобы вписать новый сервер.' },
+        ],
+    },
+    {
+        title: 'Репо-карта',
+        section: 'repo_map',
+        fields: [
+            { key: 'enabled', label: 'Включить репо-карту', type: 'checkbox', title: 'Включает статическую карту структуры кода.' },
+            { key: 'max_tokens', label: 'Max tokens', type: 'number', min: 1, max: 1000000000, step: 1, title: 'Лимит токенов карты (1…1000000000).' },
         ],
     },
     {
@@ -62,6 +82,7 @@ const SCHEMA = [
             { key: 'repeat_penalty', label: 'Repeat penalty', type: 'number', min: 0, max: 2, step: 0.01, title: 'Насколько не любить повторяться (0…2).' },
             { key: 'safety_margin', label: 'Safety margin', type: 'number', min: 0, max: 1, step: 0.01, title: 'Запас на неточность оценки длины ответа (0…1).' },
             { key: 'seed', label: 'Seed', type: 'number', min: 0, max: 1000000000, step: 1, title: 'Фиксированное число для воспроизводимости (или 0 = случайно).' },
+            { key: 'n_ctx', label: 'N ctx', type: 'number', min: 1, max: 1000000000, step: 1, title: 'Размер контекста модели в токенах (должно совпадать с --ctx-size).' },
             { key: 'system_prompt', label: 'System prompt', type: 'text', title: 'Инструкция для модели о том, кто она и что делать.' },
             { key: 'temperature', label: 'Temperature', type: 'number', min: 0, max: 2, step: 0.01, title: 'Случайность ответа:越低 = тем предсказуемее (0…2).' },
             { key: 'timeout_sec', label: 'Timeout sec', type: 'number', min: 1, max: 3600, step: 1, title: 'Время ожидания ответа модели в секундах.' },
@@ -344,7 +365,8 @@ function renderRow(section, field, values) {
         list.appendChild(removeBtn);
 
         // Применяем сохранённые значения к строкам.
-        const arr = (values?.[section.section]?.[field.key]) || [];
+        const raw = values?.[section.section]?.[field.key];
+        const arr = Array.isArray(raw) ? raw : [];
         arr.forEach((v, i) => {
             const newRow = document.createElement('div');
             newRow.className = 'settings-array-row';
