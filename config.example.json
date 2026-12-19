@@ -198,6 +198,7 @@
             "read_file",
             "run_command",
             "ssh",
+            "repo_map",
             "web_search",
             "write_file"
         ],

@@ -26,6 +26,7 @@
 #include "Tools/MemoryTool.h"
 #include "Tools/DelegateTaskTool.h"
 #include "Tools/SshTool.h"
+#include "Tools/RepoMapTool.h"
 
 namespace SHam::Systems {
 
@@ -97,6 +98,10 @@ static std::string GenerateServerId(const std::string& url) {
     // SSH-клиент на libssh2. Регистрация безусловная — проверка ssh.enabled
     // уже есть внутри SshTool::execute. tools.default_enabled управляет видимостью для LLM.
     m_localTools.push_back(std::make_shared<SshTool>(&ctx.config));
+
+    // Репо-карта (tree-sitter): статический контекст о структуре проекта.
+    // tools.default_enabled управляет видимостью для LLM.
+    m_localTools.push_back(std::make_shared<RepoMapTool>(ctx.workingDirectory, &ctx.config));
 
     // --- Конфиг LLM (в единый struct) ---
     // Лямбда парсит строку base_url в разбитый Endpoint (scheme/host/port/pathPrefix).

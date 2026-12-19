@@ -63,6 +63,7 @@ void Config::ApplyDefaults()
                 "read_file",
                 "run_command",
                 "ssh",
+                "repo_map",
                 "web_search",
                 "write_file"
             })},
@@ -85,6 +86,11 @@ void Config::ApplyDefaults()
                     {"description", "Пример сервера (замените на свои данные)"}
                 }}
             })}
+        }},
+
+        {"repo_map", {
+            {"enabled", true},
+            {"max_tokens", 1500}
         }},
 
         {"llm", {
