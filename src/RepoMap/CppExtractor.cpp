@@ -84,26 +84,6 @@ std::string FirstLineSnippet(const std::string& text, std::string_view nodeType)
     return snippet;
 }
 
-std::string NormalizePathForMatching(const std::string& path) {
-    std::string out;
-    out.reserve(path.size());
-    for (const char c : path) {
-        if (c == '/' || c == '\\') out += '\\';
-        else out += c;
-    }
-    while (!out.empty() && out.back() == '\\') out.pop_back();
-    return out;
-}
-
-bool PathContainsDir(const std::string& filePath, const std::string& dir) {
-    const std::string base = NormalizePathForMatching(dir);
-    const std::string file = NormalizePathForMatching(filePath);
-    if (base.empty()) return true;
-    if (file.size() < base.size()) return false;
-    if (file.compare(0, base.size(), base) != 0) return false;
-    return file.size() == base.size() || file[base.size()] == '\\';
-}
-
 void CollectEntries(TSNode node, const std::string& text, std::vector<Entry>& out) {
     if (ts_node_is_null(node)) return;
 
