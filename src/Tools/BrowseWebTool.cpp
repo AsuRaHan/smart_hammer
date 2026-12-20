@@ -3,7 +3,7 @@
 #include <regex>
 
 // Включаем cpp-httplib (должен быть определен макрос CPPHTTPLIB_OPENSSL_SUPPORT для https)
-// #define CPPHTTPLIB_OPENSSL_SUPPORT
+#define CPPHTTPLIB_OPENSSL_SUPPORT
 #include <httplib.h>
 
 namespace SHam::Systems {
@@ -129,8 +129,8 @@ std::string BrowseWebTool::execute(const nlohmann::json& args) const {
 
         if (!res) {
             auto err = res.error();
-            spdlog::warn("[BrowseWebTool] Connection failed with error: {}", httplib::to_string(err));
-            return "Error: Failed to connect to host. Error: " + httplib::to_string(err);
+            spdlog::warn("[BrowseWebTool] Connection failed with error code: {}", static_cast<int>(err));
+            return "Error: Failed to connect to host. Error code: " + std::to_string(static_cast<int>(err));
         }
 
         if (res->status != 200) {

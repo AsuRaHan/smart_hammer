@@ -107,6 +107,38 @@ set_target_properties(tree_sitter_cpp PROPERTIES
     LINKER_LANGUAGE C
 )
 
+# --- external/tree-sitter-javascript ---
+add_library(tree_sitter_javascript STATIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/scanner.c"
+)
+target_include_directories(tree_sitter_javascript PUBLIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/bindings/c/tree_sitter"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/scanner.c"
+    PROPERTIES LANGUAGE C
+)
+
+# --- external/tree-sitter-php ---
+add_library(tree_sitter_php STATIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/scanner.c"
+)
+target_include_directories(tree_sitter_php PUBLIC
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/bindings/c/tree_sitter"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/parser.c"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/scanner.c"
+    PROPERTIES LANGUAGE C
+)
+
 # --- external/tree-sitter-markdown ---
 add_library(tree_sitter_markdown STATIC
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src/parser.c"
@@ -175,6 +207,12 @@ target_include_directories(${APP_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/tree_sitter"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/c"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/bindings/cpp"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-javascript/bindings/c/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/php/src/tree_sitter"
+    "${CMAKE_SOURCE_DIR}/external/tree-sitter-php/bindings/c/tree_sitter"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-markdown/tree-sitter-markdown/src"
     "${CMAKE_SOURCE_DIR}/external/libssh2/include"
 )
@@ -190,6 +228,8 @@ target_link_libraries(${APP_NAME} PRIVATE
     httplib::httplib
     tree_sitter_core
     tree_sitter_cpp
+    tree_sitter_javascript
+    tree_sitter_php
     tree_sitter_markdown
     hnswlib::hnswlib
     OpenSSL::SSL 

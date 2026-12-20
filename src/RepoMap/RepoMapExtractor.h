@@ -6,6 +6,8 @@
 #include <vector>
 #include <memory>
 #include "CppExtractor.h"
+#include "JsExtractor.h"
+#include "PhpExtractor.h"
 
 namespace SHam::Systems::RepoMap {
 class RepoMapExtractor {
