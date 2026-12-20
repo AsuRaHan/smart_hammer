@@ -83,7 +83,7 @@ const MAX_COUNT = 6;
 // Размер base64-части data-URL (без префикса). Для справки при сжатии по кнопке.
 function dataSizeOf(url) {
     const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(String(url));
-    return m ? Math.byteLength(m[2], 'utf8') : 0;
+    return m ? byteLength(m[2], 'utf8') : 0;
 }
 
 export async function handleFiles(files) {
@@ -132,9 +132,8 @@ export async function compressImageOnAttachment(i) {
 
     try {
         // resizeImage работает прямо из data-URL (надёжно на Windows), без Blob/createImageBitmap.
-        const result = await resizeImage(state.pendingImages[i]);
-        if (result.error) throw result.error;
-        updateAttachment(i, result.dataUrl); // ← обновляем и превью, и пузыри в чате
+        const dataUrl = await resizeImage(state.pendingImages[i]);
+        updateAttachment(i, dataUrl); // ← обновляем и превью, и пузыри в чате
         renderPreviews();                     // ← перерисуем карточку, если это ещё не отправлено
     } catch (err) {
         appendError(`Не удалось сжать «${fname}»: ${err?.message || err}`);
