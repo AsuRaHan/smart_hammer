@@ -218,12 +218,14 @@ src/Llm/LlmEngine.h:
 - Реестр экстракторов регистрируется в AgentSystem::Init (или в отдельном месте инициализации) — CppExtractor на базе tree_sitter_cpp.
 - **Критерий:** `cmake --build build --config Release` компилируется. Unit-тест: `build()` на `src/` рендерит строку с `LlmEngine.h:45`. Unit-тест расширяемости: добавление тестового экстрактора (например, regex-экстрактора для `.txt` с фиктивными символами) не ломает ядро и даёт ожидаемый вывод. Unit-тест regex-fallback: файл с синтаксической ошибкой не ломает сборку карты и отображается как заголовок `broken.cpp:`.
 
-## Фаза 0.1 (опционально, бонус) — JS-экстрактор на tree-sitter-javascript
-- **Заметка на будущее:** `external/tree-sitter-javascript` уже лежит submodule — JS-фронтенд (`web/js/*.js`, `.mjs`, `.cjs`) легко подключить вторым экстрактором за ~20 минут по тем же нодам (`function_declaration`, `class_declaration`, `export_statement`).
-- В `external/tree-sitter-javascript` уже лежит submodule — JS-фронтенд (`web/js/*.js`) можно подключить вторым экстрактором за ~20 минут.
-- Создать `src/RepoMap/JsExtractor.{h,cpp}` (namespace `SHam::RepoMap`, extends `ILanguageExtractor`, extensions `{".js", ".mjs", ".cjs"}`), на базе tree_sitter_javascript.
-- Регистрация через `RegisterExtractor(std::make_shared<JsExtractor>())`.
-- **Критерий:** JS-файлы из `web/js/` попадают в карту как заголовки `web/js/app.js:`.
+## Фаза 0.1 — JS-экстрактор на tree-sitter-javascript (**реализовано**)
+
+- `external/tree-sitter-javascript` лежит в submodule — JS-фронтенд (`web/js/*.js`, `.mjs`, `.cjs`) подключён вторым экстрактором.
+- Созданы `src/RepoMap/JsExtractor.{h,cpp}` (namespace `SHam::RepoMap`, extends `ILanguageExtractor`, extensions `{".js", ".mjs", ".cjs"}`), на базе `tree_sitter_javascript` (C-биндинг `tree-sitter-javascript.h` из `external/tree-sitter-javascript/bindings/c/tree_sitter/`).
+- Регистрация через `RegisterExtractor(std::make_shared<JsExtractor>())` + ветка `.js` в `RepoMapExtractor::WalkDir` (`ext == ".js"` → `JsExtractor`). В `CMakeLists.txt` объявлена статическая цель `tree_sitter_javascript` (parser.c + scanner.c) и добавлена в `target_link_libraries`.
+- Извлекаемые ноды: `class_declaration`, `function_declaration`, `method_definition`, `interface_declaration`, `enum_declaration`, `type_alias_declaration`, `import_statement` (те же helpers, что и у C++-экстрактора: trim, indent, first-line snippet, Aider-style рендер).
+- **Критерий:** `cmake --build build --config Release` компилируется; JS-файлы `web/js/*.js` попадают в карту как заголовки `web/js/app.js:` со списком деклараций.
+- Паттерн «плагинов» документируется в `docs/ToolEcosystem/repo_map.md` (раздел «Как добавить поддержку нового языка») — для будущих языков (PHP, Go, ...): добавить submodule грамматики tree-sitter → собрать static lib → реализовать `<Lang>Extractor` → `RegisterExtractor` + ветка в `WalkDir` → линковать в `SHAM` → собрать.
 
 
 ## Фаза 1 — Интеграция в LlmEngine

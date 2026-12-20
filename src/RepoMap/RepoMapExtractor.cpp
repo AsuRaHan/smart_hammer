@@ -47,6 +47,14 @@ void RepoMapExtractor::WalkDir(const std::string& root, const std::string& /*rel
             auto extractor = std::make_shared<CppExtractor>(path.string());
             extractor->parse();
             m_extractors.push_back(std::move(extractor));
+        } else if (ext == ".js") {
+            auto extractor = std::make_shared<JsExtractor>(path.string());
+            extractor->parse();
+            m_extractors.push_back(std::move(extractor));
+        } else if (ext == ".php") {
+            auto extractor = std::make_shared<PhpExtractor>(path.string());
+            extractor->parse();
+            m_extractors.push_back(std::move(extractor));
         }
     }
 }

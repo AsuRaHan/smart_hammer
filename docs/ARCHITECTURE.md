@@ -196,7 +196,7 @@ stopReason=StopReason::Loop; return false` → обрыв стрима.
 `RagSystem` индексирует **файлы проекта** (код/документация) для семантического поиска.
 Монолитный класс (не связан с `Memory` по коду).
 
-- **Чанкинг:** tree-sitter парсинг по синтаксису (`tree_sitter_cpp()` для `.cpp/.c/.h`,
+- **Чанкинг:** tree-sitter парсинг по синтаксису (`tree_sitter_cpp()` для `.cpp/.c/.h`, `tree_sitter_javascript()` для `.js/.mjs/.cjs`,
   иначе markdown), `chunk_size=1000`, `overlap=150`, `min=80`.
 - **HNSW:** `hnswlib::HierarchicalNSW<float>` с `InnerProductSpace`
   (`M=16`, `ef_construction=200`, `ef_search=64`). L2-норм вектора = косинус.
