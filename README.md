@@ -65,7 +65,7 @@ SHam.exe    # Windows
 
 ## ⚖️ License & Usage Terms
 
-This project is licensed under a custom **Noncommercial & Ethical License** (see the [LICENSE](LICENSE) file for full details).
+This project is licensed under a custom **Noncommercial & Ethical License** (see the [LICENSE](LICENSE.md) file for full details).
 
 - **✅ Free for Individuals:** You are free to use, study, modify, and fork this software for personal, educational, and peaceful noncommercial projects.
 - **⛔ Strictly Prohibited:** Any military, defense, surveillance, or human rights-violating use is strictly forbidden.
