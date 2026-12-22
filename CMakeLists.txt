@@ -32,6 +32,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# macOS: устанавливаем минимальный deployment target, иначе на новых macOS
+# могут не быть доступны системные заголовки OpenSSL/libssh2.
+if(APPLE)
+    if("${CMAKE_SYSTEM_VERSION}" MATCHES "^1[0-9]")
+        set(DEPLOY_TARGET "10.15")
+    else()
+        set(DEPLOY_TARGET "11.0")
+    endif()
+    set(BUILD_MACOSX_DEPLOYMENT_TARGET "${DEPLOY_TARGET}" CACHE STRING "" FORCE)
+endif()
+
 # Проверка архитектуры
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(ARCHITECTURE "x64")
@@ -45,6 +56,14 @@ if(WIN32)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
 endif()
 find_package(OpenSSL REQUIRED)
+
+# libssh2 собирается статически поверх OpenSSL. На Windows он сам находит
+# системный OpenSSL; на Linux/macOS нужно явно привязать к тому же OpenSSL,
+# что уже нашёл find_package(OpenSSL) выше (это не дублирует зависимости и
+# не вызывает конфликтов, т.к. OpenSSL::Crypto — ссылка на системную библиотеку).
+if(NOT WIN32)
+    target_link_libraries(libssh2::libssh2 PUBLIC OpenSSL::Crypto)
+endif()
 
 
 # --- external/spdlog ---
@@ -241,17 +260,26 @@ if(WIN32)
     target_link_libraries(${APP_NAME} PRIVATE ws2_32 crypt32 bcrypt)
 endif()
 
-# Куда сохранять скомпилированный .exe файл
+if(NOT WIN32)
+    # На Linux/macOS сохраняем бинарь в подпапку platform/, чтобы не мешать
+    # исходникам в корне.
+    set(_OUT_DIR "${CMAKE_SOURCE_DIR}/platform")
+else()
+    set(_OUT_DIR "${CMAKE_SOURCE_DIR}")
+endif()
+
 set_target_properties(${APP_NAME} PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY         "${CMAKE_SOURCE_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG   "${CMAKE_SOURCE_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY         "${_OUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG   "${_OUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${_OUT_DIR}"
 )
 
-# Рабочий каталог для отладки в Visual Studio
-set_target_properties(${APP_NAME} PROPERTIES
-    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-)
+# Рабочий каталог для отладки в Visual Studio (только Windows)
+if(WIN32)
+    set_target_properties(${APP_NAME} PROPERTIES
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+endif()
 
 # Установка и упаковка релиза через CPack
 install(TARGETS ${APP_NAME} RUNTIME DESTINATION ".")

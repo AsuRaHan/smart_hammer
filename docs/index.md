@@ -23,14 +23,17 @@
 
 ## 🖥 Требования
 
-- **ОС:** Windows 10/11.
-- **Компилятор:** MSVC (Visual Studio 2022 с рабочим загрузчиком ` workload: C++ desktop development`).
+**ОС:** Windows 10/11, Linux, macOS.
+
+- **Компилятор:** MSVC (Visual Studio 2022 с рабочей нагрузкой `C++ desktop development`) на Windows; gcc-12+/clang-14+ на Linux; Xcode (clang) на macOS.
 - **CMake:** версия 3.16 или новее.
 - **C++20** (включает поддержку `std::jthread`, `std::stop_token`).
 - **Git** (для определения версии из тега).
 
-> Проект собран только для Windows. CMake содержит проверки `if(WIN32)` и линкует
-> `ws2_32 crypt32 bcrypt`.
+> Проект собирается на всех платформах. Различий в коде `src/` нет —
+> платформозависимости вынесены в `Core/Platform.cpp` и `WorkingDirectory.cpp`.
+> CMakeLists.txt адаптирует линковку (OpenSSL для libssh2, Windows-библиотеки)
+> под платформу.
 
 ---
 
@@ -110,24 +113,49 @@ build.bat
 
 Скрипт сам выберет `x64` и тип `Release`.
 
-### Вручную (CMake)
+### Сборка под Linux и macOS
 
-```bat
-:: Выбор архитектуры: x64 или x86
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -A x64
-cmake --build build --config Release --verbose
+Проект собирается одинаково на всех платформах. Скрипты `build_linux.sh`
+и `build_macos.sh` автоматически подбирают компилятор (clang++/g++).
+
+```bash
+# Linux (сборка по умолчанию — Release, x86_64)
+./build_linux.sh
+
+# Отладка / конкретная архитектура
+./build_linux.sh Debug
+./build_linux.sh Release aarch64
+
+# macOS (нужен Xcode для clang и SDK)
+./build_macos.sh
+
+./build_macos.sh Debug
+./build_macos.sh Release arm64
+./build_macos.sh Release x86_64
+```
+
+Или руками:
+
+```bash
+# Linux
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release -j "$(nproc)"
+
+# macOS
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$(xcrun --find-clang++)"
+cmake --build build --config Release -j "$(nproc)"
 ```
 
 > ⚠️ Не используй `--clean-first`, `--fresh`, не удаляй папку `build`
 > и `CMakeCache.txt` — сборку нужно вести инкрементально.
+>
+> Требуется компилятор C++20: gcc-12+ или clang-14+ (рекомендуется clang-16+).
 
 ### Готовый результат
 
-`.exe` появляется **в корне репозитория** (это задано в `CMakeLists.txt`):
-
-```bat
-set_target_properties(${APP_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
-```
+- **Windows:** `.exe` появляется **в корне репозитория**.
+- **Linux/macOS:** бинарь (`SHam`) появляется в `build-linux/` или `build-macos/`
+  (а также в корне при ручной сборке).
 
 ### Установка (опционально)
 
@@ -136,7 +164,7 @@ CMake настроен через CPack:
 - Windows: `NSIS` (установщик) и `ZIP`.
 - Linux/macOS: `TGZ` / `DEB`.
 
-```bat
+```bash
 cmake --install build
 ```
 
