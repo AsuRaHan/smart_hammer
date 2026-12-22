@@ -1,237 +1,73 @@
 # Smart Hammer (SHam)
 
-**Smart Hammer** — это высокопроизводительная платформа для создания интеллектуальных автономных агентов на базе больших языковых моделей (LLM). Написанная на **C++**, система сочетает в себе мощный движок обработки запросов, продвинутую систему долговременной памяти (LTM) и гибкую архитектуру инструментов (tools).
+🌐 **Language:** **English** | [Русский](README_RU.md)
 
-**Автор:** Иван Петрович Колотилкин
+**Smart Hammer (SHam)** is a high-performance framework for building local autonomous AI agents. It combines a streaming LLM inference engine, graph-based Long-Term Memory (LTM), and a modular tool architecture.
 
----
-
-## 🚀 Ключевые возможности
-
-- **LlmEngine**: Ядро системы, поддерживающее потоковую передачу (streaming), сложные цепочки вызовов инструментов и эффективное управление контекстом.
-- **Long-Term Memory (LTM)**: Интеллектуальная память с графовой структурой связей, поддержкой метаданных, автоматической категоризацией и механизмом жизненного цикла записей (архивация, удаление).
-- **Event-Driven Architecture**: Внутренняя шина событий (`EventBus`) обеспечивает слабую связанность между модулями, позволяя подсистемам (ChatStore, Memory, Rag) взаимодействовать асинхронно и безопасно.
-- **Multi-Agent Ready**: Архитектура поддерживает развертывание под-агентов с собственными контекстами, лимитами и наборами инструментов.
-- **RepoMap**: Инструмент для построения статической карты структуры проекта (классы, функции, концепты) с помощью Tree-sitter, позволяя агенту понимать архитектуру кода без чтения всех файлов.
+**Author:** Ivan Petrovich Kolotilkin
 
 ---
 
-## 🏗 Архитектура системы
+## 🚀 Key Features
 
-### Core (Ядро)
-- **Application**: Точка входа, управляющая жизненным циклом процесса, инициализацией систем и основным циклом обработки.
-- **Config**: Гибкая система конфигурации с поддержкой точечных путей, дефолтных значений и автоматической генерации системных промптов.
-- **EventBus**: Потокобезопасная шина событий для распределения сообщений между компонентами.
-
-### Llm Engine
-- **LlmEngine**: Оркестратор взаимодействия с LLM. Управляет очередью задач, лимитами итераций инструментов и обработкой дельт стриминга.
-- **ToolExecutor**: Изолированный компонент для выполнения инструментов, обеспечивающий безопасность и корректность возвращаемых данных.
-- **LoopDetector**: Механизм защиты от бесконечных рекурсивных вызовов инструментов.
-
-### Memory System
-- **MemoryFacade**: Единый интерфейс для работы с памятью.
-- **HnswIndex**: Высокопроизводительный векторный индекс для быстрого поиска по эмбеддингам.
-- **Graph Links**: Возможность связывать записи через зависимости, связанные сущности и ссылки.
-- **RemoteEmbeddingProvider**: Поддержка внешних сервисов для генерации векторных представлений.
-
-### Web & Interface
-- **WebSocket Server**: Обеспечивает двустороннюю связь с веб-интерфейсом в реальном времени.
-- **Vanilla JS Frontend**: Легковесный интерфейс без тяжелых фреймворков, обеспечивающий плавный стриминг ответов и отображение блоков инструментов.
+- **LlmEngine** — Streaming responses, multi-step tool calling chains, and context window management.
+- **Long-Term Memory (LTM)** — Graph-structured memory with metadata, automatic categorization, lifecycle management, and HNSW vector search.
+- **RepoMap** — Static code structure analysis (classes, functions, concepts) powered by Tree-sitter (C++, JavaScript, PHP, Markdown).
+- **Multi-Agent & EventBus** — Loosely coupled event-driven architecture supporting isolated sub-agents with custom contexts and toolsets.
+- **Built-in Tools & Web UI** — Integrated SSH client (`libssh2`), local HTTP/WebSocket server, and a lightweight real-time web interface.
 
 ---
 
-## 📁 Структура проекта
+## 🛠 Tech Stack
 
-- `src/Core` — базовые компоненты приложения.
-- `src/Llm` — движок обработки запросов и логика инструментов.
-- `src/Memory` — система долговременной памяти.
-- `src/Tools` — набор доступных агенту действий.
-- `web/` — веб-интерфейс.
-- `data/` — хранилище логов, чатов и базы памяти.
+- **Core:** C++20 (`std::jthread`, `std::stop_token`, `std::filesystem`)
+- **Networking:** `cpp-httplib` (HTTP/WebSocket), `OpenSSL`, `libssh2`
+- **Parsing & Vector Search:** `tree-sitter`, `hnswlib`
+- **Data & Logging:** `nlohmann/json`, `spdlog`
 
 ---
 
-## 🛠 Стек технологий
+## 🚦 Quick Start
 
-- **Язык**: C++20 (использование `std::jthread`, `std::stop_token`, `std::filesystem`).
-- **JSON**: `nlohmann/json`.
-- **Логирование**: `spdlog`.
-- **Сеть**: `httplib` (HTTP), нативный `WebSocket`.
-- **Векторный поиск**: HNSW (встроенная реализация).
+### 1. Build
+Ensure you have CMake (3.16+), OpenSSL, and a C++20 compiler (MSVC, GCC, or Clang) installed.
 
----
-
-## 🚦 Workflow и правила разработки
-
-### Ветвление (Git Flow)
-1.  **main**: Стабильная ветка (production-ready).
-2.  **feature/***: Новые возможности разрабатываются в отдельных ветках.
-3.  **PR-Process**: Любые изменения в `main` должны проходить через Pull Request и проверку CI.
-
-### Правила работы с кодом
-- **Код**: Не вносить изменения в `main` напрямую.
-- **Память**: Использовать `memory` инструмент агента для фиксации архитектурных решений и TODO.
-- **UTF-8**: Всегда проверять корректность кодировки при работе с внешними данными (особенно в Windows).
-
----
-
-## 🚀 Как запустить и настроить
-
-### Сборка
-
-Проект собирается через CMake. На Windows удобно пользоваться готовым скриптом:
-
-```bat
-build.bat
-```
-
-или вручную:
-
-```bat
+```bash
 cmake -S . -B build
 cmake --build build --config Release
 ```
+*(On Windows, you can also run `build.bat`)*
 
-Исполняемый файл (`SHam.exe`) появится в корне проекта.
+### 2. Configuration & Run
+Copy `config.example.json` to `config.json` (or let the application generate defaults on first launch) and run the binary from the project root:
 
-### Запуск
-
-Запускать нужно сам бинарник `SHam.exe` — он сам инициализирует конфиг, логирование и все системы.
-
-```bat
-SHam.exe
+```bash
+./SHam      # Linux / macOS
+SHam.exe    # Windows
 ```
 
-**Установка рабочей директории через командную строку** (приоритет над конфигом):
-
-```bat
-SHam.exe "D:\work\proj"                 ! positional-папка
-SHam.exe -wd "D:\work\proj"              ! короткая опция
-SHam.exe --working-directory "D:\work\proj"
-SHam.exe --working-directory=D:\work\proj
-```
-
-Рабочая директория процесса переключается на указанную папку, если она доступна. Путь к `config.json`, логам, чатам и веб-интерфейсу всегда берётся относительно папки с `SHam.exe` (не от CWD), чтобы данные не терялись при смене директории агента.
-
-### Интерфейсы
-
-- **HTTP-сервер** (`http.enabled`, порт по умолчанию `8090`) — отдаёт веб-интерфейс. Открыть в браузере: `http://<host>:8090/`.
-- **WebSocket** (`ws.enabled`, порт по умолчанию `8091`, путь `/ws`) — двусторонняя связь с веб-интерфейсом в реальном времени (стриминг чата, управление).
-
-### Настройка через config.json
-
-Настройки хранятся в `config.json` (рядом с `SHam.exe`). Файл редактируется в обычном текстовом редакторе. Отсутствующие ключи подтягиваются к дефолтным значениям, поэтому достаточно править то, что нужно.
-
-| Секция | Ключ | Тип | Что делает по умолчанию | Назначение |
-|---|---|---|---|---|
-| `app` | `name`, `version`, `working_directory` | string | — | Имя/версия приложения, начальная рабочая директория |
-| `core` | `web_search_api_key` | string | `""` | API-ключ для веб-поиска (WebSearchTool) |
-| `http` | `enabled`, `host`, `port`, `root` | bool/str/int | `8090` | HTTP-сервер и веб-интерфейс |
-| `llm` | `base_url`, `model`, `api_key`, `enabled` | str | `http://localhost:8080` | Коннект к LLM-серверу и модель |
-| `llm` | `max_tokens`, `max_tool_iterations` | int | `8192`, `1000` | Лимит токенов и число итераций инструментов |
-| `llm` | `temperature`, `top_k`, `top_p`, `seed` | float/int | `0.7`, `40`, `0.95`, `-1` | Параметры генерации |
-| `llm` | `loop_detector_enabled` | bool | `true` | Защита от бесконечных цепочек инструментов |
-| `llm` | `system_prompt` | string | — | Системный промпт агента |
-| `log` | `file`, `level` | str | `log.txt`, `trace` | Файл лога и уровень (`trace/debug/info/warn/error/critical`) |
-| `memory` | `enabled`, `dir`, `recall_k` | bool/str/int | `true`, `data/ltm`, `5` | Долговременная память |
-| `memory` | `max_memory_bytes`, `compact_min_records`, `compact_ratio` | size_t/… | `4096`, `200`, `2.0` | Лимит и сжатие памяти |
-| `memory` | `embedder` | object | `http://localhost:8080/v1/embeddings` | Внешний сервис эмбеддингов (mode: `remote`) |
-| `memory` | `hnsw` | object | `M=16`, `ef_construction=200`, `ef_search=64` | Параметры векторного индекса |
-| `memory` | `hybrid` | object | `enabled=true`, `keyword_weight=0.3` | Гибрид эмбеддингов + ключевых слов |
-| `rag` | `enabled` | bool | `false` | RAG (поиск по проекту) |
-| `rag` | `index` | object | `data/rag` | Индексация, чанкинг, HNSW |
-| `tools` | `default_enabled` | array | 14 локальных тулов | Тулы, включённые по умолчанию |
-| `tools` | `disabled` | array | `[]` | Жёсткий бан — тулы вообще не регистрируются |
-| `mcp` | `enabled`, `servers` | bool/array | `false`, `[{id,url}]` | Подключение внешних MCP-серверов |
-| `realtime` | `tick_hz`, `max_frame_ms` | int | `60`, `250` | Шаги и лимит кадра |
-| `storage` | `chats_dir` | str | `data/chats` | Папка хранения чатов |
-| `ws` | `enabled`, `host`, `port`, `path` | bool/str/int/str | `8091`, `/ws` | WebSocket-сервер |
-
-### Доступные инструменты (tools)
-
-По умолчанию включены 14 тулов (из `tools.default_enabled`). Остальные регистрируются, но отключены по умолчанию — включите их в `tools.default_enabled`.
-
-Включены по умолчанию: `read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `file_glob_search`, `run_command`, `get_time`, `web_search`, `browse_web`, `github`, `search_text`, `memory`, `delegate_task`, `ssh`.
-
-Тулы, которые есть в коде, но НЕ в списке по умолчанию (регистрация зависит от `tools.default_enabled` / `tools.disabled`): `working_directory`, `grep`, `wait`, `rag`.
-
-Тулы из `tools.disabled` не загружаются вообще. MCP-тулы по умолчанию не включены — добавьте серверы в `mcp.servers` и включите `mcp.enabled`.
-
-### 🔌 SSH-клиент (SSHTool)
-
-Нативный SSH-клиент на библиотеке [libssh2](https://github.com/libssh2/libssh2), statically собранная в проекте поверх OpenSSL. Работает как обычный агентный тул — вызываете его из LLM-промпта, а получаете готовый результат (stdout + stderr, exit code).
-
-**Что умеет:**
-- Подключение по ключу (OpenSSH/PEM, с passphrase) или по паролю.
-- Автоматическая авторизация: пробует publickey → password → keyboard-interactive.
-- Выполнение команд с таймаутом и ограничением объёма вывода (по умолчанию 32 КБ).
-- Поддержка `sudo` (передача пароля sudo через stdin, промпт не показывается).
-- Sanitization вывода (битые/невалидные UTF-8 последовательности заменяются на `?`).
-
-**Конфигурация** — раздел `ssh` в `config.json` (включён по умолчанию, `"ssh": {"enabled": true}`):
-
-```json
-{
-  "ssh": {
-    "enabled": true,
-    "timeout_sec": 30,
-    "default_key": "",
-    "servers": {
-        "example-vps": {
-            "host": "192.168.1.100",
-            "port": 22,
-            "user": "root",
-            "password": "",
-            "key": "",
-            "sudo_password": "",
-            "description": "Пример сервера (замените на свои данные)"
-        }
-    }
-}
-```
-
-| Ключ | Тип | Назначение |
-|---|---|---|
-| `ssh.enabled` | bool | Включить/отключить тул (по умолчанию `true`) |
-| `ssh.timeout_sec` | int | Таймаут подключения и выполнения команды (по умолчанию `30`) |
-| `ssh.default_key` | string | Путь к приватному ключу по умолчанию для всех серверов (по умолчанию `""`) |
-| `ssh.servers.<name>` | object | Профиль сервера |
-
-| Ключ профиля сервера | Тип | Назначение |
-|---|---|---|
-| `host` | string | IP/DNS-имя хоста (обязательно) |
-| `port` | int | Порт SSH (по умолчанию `22`) |
-| `user` | string | Логин (обязательно) |
-| `password` | string | Пароль пользователя (для password/keyboard-interactive auth) |
-| `key` | string | Путь к приватному ключу для этого сервера (если не указан — берётся `ssh.default_key`) |
-| `sudo_password` | string | Пароль sudo (если не пуст — тул автоматически оборачивает команды в `sudo`) |
-| `description` | string | Вспомогательное описание профиля |
-
-**Как использовать:**
-
-Тул автоматически создаёт сессии по `ssh.servers` и индексирует их по имени (`example-vps`). При вызове тул сначала пробует подключиться по ключу (если указан `key` или `ssh.default_key`), затем по паролю, затем через keyboard-interactive.
-
-Пример вызова из промпта:
-
-```
-Подключитесь к серверу "example-vps" и проверьте, работает ли SSH-сервис:
-ssh.example-vps.execute("systemctl status sshd --no-pager")
-```
-
-Пример выполнения команды с sudo (если в профиле сервера задан `sudo_password`):
-
-```
-ssh.example-vps.execute("systemctl restart sshd", useSudo=true)
-```
-
-**Приватные ключи:** кладите их в защищённое место, например `C:\Users\<user>\.ssh\id_ed25519` — достаточно задать путь в поле `key` профиля сервера или в `ssh.default_key`. Парольную фразу ключа (если ключ зашифрован) введите в поле `key_passphrase`.
-
-**Заметки по безопасности:**
-- Сессии кэшируются (пул `std::map<serverId, SshSession>`), поэтому повторные вызовы к одному и тому же серверу быстрее.
-- Вывод команд санитизирован: невалидные UTF-8 последовательности заменяются символом `?`, что защищает JSON-ответы.
-- Если команда превышает лимит вывода (по умолчанию 32 КБ), возвращается флаг `truncated=true`.
+### 3. Interfaces
+- **Web UI (HTTP):** `http://localhost:8090/` (default port `8090`)
+- **Real-time API (WebSocket):** `ws://localhost:8091/ws` (default port `8091`)
 
 ---
 
-## 📝 Лицензия
-Проект является собственностью автора. Контактная информация и условия использования доступны в конфиденциальном разделе.
+## 📁 Project Structure
+
+- `src/Core` — EventBus, configuration, and application lifecycle.
+- `src/Llm` — LLM client, streaming parser, and tool execution engine.
+- `src/Memory` — Graph LTM and HNSW vector storage.
+- `src/Tools` — SSH client, file operations, and Tree-sitter RepoMap tools.
+- `web/` — Frontend static files (HTML/JS/CSS).
+- `external/` — Third-party open-source dependencies.
+
+---
+
+## ⚖️ License & Usage Terms
+
+This project is licensed under a custom **Noncommercial & Ethical License** (see the [LICENSE](LICENSE) file for full details).
+
+- **✅ Free for Individuals:** You are free to use, study, modify, and fork this software for personal, educational, and peaceful noncommercial projects.
+- **⛔ Strictly Prohibited:** Any military, defense, surveillance, or human rights-violating use is strictly forbidden.
+- **💼 Commercial Use:** Use by companies, commercial organizations, or integration into paid products requires a separate Commercial License.
+  - **Contact:** [logic@xaker.ru](mailto:logic@xaker.ru) | Telegram: [@asurahan](https://t.me/asurahan)

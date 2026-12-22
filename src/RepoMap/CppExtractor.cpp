@@ -7,6 +7,7 @@
 #include <fstream>
 #include <regex>
 #include <sstream>
+#include <string_view>
 
 namespace SHam::Systems::RepoMap {
 namespace {
@@ -19,14 +20,25 @@ const char* const kTargetTypes[] = {
     "enum_specifier",
     "function_definition",
     "field_declaration",
+    "declaration",
 };
 
-bool IsTargetType(const char* type) {
-    if (!type) return false;
+bool IsTargetType(std::string_view type) {
     for (const char* t : kTargetTypes) {
-        if (std::string(type) == t) return true;
+        if (type == t) return true;
     }
     return false;
+}
+
+// Узлы-контейнеры, внутрь которых нужно спускаться рекурсивно
+bool ShouldRecurseInto(std::string_view type) {
+    return type == "translation_unit"
+        || type == "namespace_definition"
+        || type == "declaration_list"
+        || type == "field_declaration_list"
+        || type == "linkage_specification"
+        || type == "class_specifier"
+        || type == "struct_specifier";
 }
 
 std::string Trim(const std::string& s) {
@@ -45,22 +57,90 @@ std::string CountLeadingSpaces(const std::string& line) {
     return std::string(n, ' ');
 }
 
-std::string FirstLineSnippet(const std::string& text) {
+std::string FirstLineSnippet(const std::string& text, std::string_view nodeType) {
     const size_t nl = text.find('\n');
-    const std::string first = text.substr(0, nl == std::string::npos ? text.size() : nl);
-    std::string trimmed = Trim(first);
-    if (trimmed.size() > 200) {
-        trimmed.resize(200);
-        trimmed += "...";
+    std::string snippet = Trim(text.substr(0, nl == std::string::npos ? text.size() : nl));
+
+    // Если это template<...>, за которым на следующей строке идёт объявление — склеиваем две строки
+    if (nodeType == "template_declaration" && nl != std::string::npos) {
+        const size_t nextStart = nl + 1;
+        const size_t nextNl = text.find('\n', nextStart);
+        std::string second = Trim(text.substr(nextStart, nextNl == std::string::npos ? text.size() - nextStart : nextNl - nextStart));
+        if (!second.empty()) {
+            snippet += " " + second;
+        }
     }
-    return trimmed;
+
+    // Убираем открывающую фигурную скобку тела в конце сигнатуры для компактности
+    if (!snippet.empty() && snippet.back() == '{') {
+        snippet.pop_back();
+        snippet = Trim(snippet);
+    }
+
+    if (snippet.size() > 200) {
+        snippet.resize(200);
+        snippet += "...";
+    }
+    return snippet;
+}
+
+void CollectEntries(TSNode node, const std::string& text, std::vector<Entry>& out) {
+    if (ts_node_is_null(node)) return;
+
+    const char* rawType = ts_node_type(node);
+    const std::string_view type = rawType ? rawType : "";
+
+    if (ts_node_is_named(node) && IsTargetType(type)) {
+        // Пропускаем предварительные объявления без тела и без полей, если нужно,
+        // или оставляем всё целевое, кроме пустых ';'
+        uint32_t sb = ts_node_start_byte(node);
+        uint32_t eb = ts_node_end_byte(node);
+        if (eb > sb && eb <= text.size()) {
+            const std::string src = text.substr(sb, eb - sb);
+            const std::string snippet = FirstLineSnippet(src, type);
+            if (!snippet.empty() && snippet != ";") {
+                TSPoint sp = ts_node_start_point(node);
+                Entry e;
+                e.snippet = snippet;
+                e.name = snippet;
+                e.line = static_cast<int>(sp.row) + 1;
+                e.column = static_cast<int>(sp.column);
+                e.start_byte = static_cast<int>(sb);
+                e.end_byte = static_cast<int>(eb);
+                e.indent = CountLeadingSpaces(src);
+                e.kind = std::string(type);
+                out.push_back(std::move(e));
+            }
+        }
+    }
+
+    // Не дублируем содержимое template_declaration на следующем шаге, если он уже обработан,
+    // но заходим внутрь классов/структур и пространств имён.
+    if (type == "template_declaration") {
+        uint32_t count = ts_node_child_count(node);
+        for (uint32_t i = 0; i < count; ++i) {
+            TSNode child = ts_node_child(node, i);
+            const char* cType = ts_node_type(child);
+            if (cType && (std::string_view(cType) == "class_specifier" || std::string_view(cType) == "struct_specifier")) {
+                CollectEntries(child, text, out);
+            }
+        }
+        return;
+    }
+
+    if (ShouldRecurseInto(type)) {
+        uint32_t count = ts_node_child_count(node);
+        for (uint32_t i = 0; i < count; ++i) {
+            CollectEntries(ts_node_child(node, i), text, out);
+        }
+    }
 }
 
 } // namespace
 
 CppExtractor::CppExtractor(const std::string& filePath)
     : m_filePath(filePath), m_language(tree_sitter_cpp()), m_parser(ts_parser_new()) {
-    if (!m_language || !m_parser) {
+    if (!m_language || !m_parser || !ts_parser_set_language(m_parser, m_language)) {
         m_valid.store(false);
     }
 }
@@ -72,6 +152,7 @@ CppExtractor::~CppExtractor() {
 }
 
 bool CppExtractor::parse() {
+    m_entries.clear();
     std::string text;
     try {
         std::ifstream in(std::filesystem::path(m_filePath), std::ios::binary);
@@ -86,44 +167,21 @@ bool CppExtractor::parse() {
         ss << in.rdbuf();
         text = ss.str();
 
-        const TSLanguage* lang = tree_sitter_cpp();
-        TSParser* parser = ts_parser_new();
-        ts_parser_set_language(parser, lang);
+        if (!m_parser || !m_language) {
+            m_valid.store(false);
+            return false;
+        }
 
-        TSTree* tree = ts_parser_parse_string(parser, nullptr, text.data(), static_cast<uint32_t>(text.size()));
+        TSTree* tree = ts_parser_parse_string(m_parser, nullptr, text.data(), static_cast<uint32_t>(text.size()));
         if (!tree) {
-            ts_parser_delete(parser);
+            m_valid.store(false);
             return false;
         }
 
         TSNode root = ts_tree_root_node(tree);
-        uint32_t count = ts_node_child_count(root);
-        for (uint32_t i = 0; i < count; ++i) {
-            TSNode node = ts_node_child(root, i);
-            if (ts_node_is_null(node) || !ts_node_is_named(node)) continue;
-            const char* type = ts_node_type(node);
-            if (!IsTargetType(type)) continue;
-
-            uint32_t sb = ts_node_start_byte(node);
-            uint32_t eb = ts_node_end_byte(node);
-            if (eb <= sb || eb > text.size()) continue;
-
-            const std::string src = text.substr(sb, eb - sb);
-            TSPoint sp = ts_node_start_point(node);
-            Entry e;
-            e.snippet = FirstLineSnippet(src);
-            e.name = e.snippet;
-            e.line = static_cast<int>(sp.row) + 1;
-            e.column = static_cast<int>(sp.column);
-            e.start_byte = static_cast<int>(sb);
-            e.end_byte = static_cast<int>(eb);
-            e.indent = CountLeadingSpaces(src);
-            e.kind = type;
-            m_entries.push_back(std::move(e));
-        }
+        CollectEntries(root, text, m_entries);
 
         ts_tree_delete(tree);
-        ts_parser_delete(parser);
         m_valid.store(true);
         return true;
     } catch (const std::exception&) {
@@ -136,7 +194,7 @@ bool CppExtractor::parse() {
             for (std::sregex_iterator it(text.begin(), text.end(), patterns), end; it != end; ++it) {
                 Entry reEntry;
                 reEntry.name = (*it).str();
-                reEntry.snippet = FirstLineSnippet((*it).str());
+                reEntry.snippet = FirstLineSnippet((*it).str(), "regex-fallback");
                 reEntry.kind = "regex-fallback";
                 m_entries.push_back(std::move(reEntry));
             }
@@ -150,7 +208,7 @@ bool CppExtractor::parse() {
 
 std::string CppExtractor::render(const std::string& path, int maxTokens) const {
     if (m_entries.empty()) return "";
-    if (path != "." && m_filePath.find(path) == std::string::npos) return "";
+    if (path != "." && !PathContainsDir(m_filePath, path)) return "";
 
     std::vector<Entry> sorted = m_entries;
     std::stable_sort(sorted.begin(), sorted.end(),

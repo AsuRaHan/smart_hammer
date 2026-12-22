@@ -1,9 +1,19 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <atomic>
 
 namespace SHam::Systems::RepoMap {
+
+/// Нормализует путь: все разделители слэша (/ и \) сводятся к обратному слэшу (\)
+/// и удаляются дублирующиеся завершающие разделители. Это позволяет сравнивать
+/// пути независимо от того, как они были записаны (Windows или Unix-стиль).
+std::string NormalizePathForMatching(const std::string& path);
+
+/// Возвращает true, если путь filePath находится в директории dir (или совпадает с ней).
+/// Оба пути нормализуются к обратным слэшам. Для пустого dir — всегда true.
+bool PathContainsDir(const std::string& filePath, const std::string& dir);
 
 /// Интерфейс экстрактора содержимого одного языкового файла.
 struct ILanguageExtractor {
@@ -25,5 +35,25 @@ struct ILanguageExtractor {
     /// Число собранных записей (Entry).
     virtual size_t entryCount() const = 0;
 };
+
+inline std::string NormalizePathForMatching(const std::string& path) {
+    std::string out;
+    out.reserve(path.size());
+    for (const char c : path) {
+        if (c == '/' || c == '\\') out += '\\';
+        else out += c;
+    }
+    while (!out.empty() && out.back() == '\\') out.pop_back();
+    return out;
+}
+
+inline bool PathContainsDir(const std::string& filePath, const std::string& dir) {
+    const std::string base = NormalizePathForMatching(dir);
+    const std::string file = NormalizePathForMatching(filePath);
+    if (base.empty()) return true;
+    if (file.size() < base.size()) return false;
+    if (file.compare(0, base.size(), base) != 0) return false;
+    return file.size() == base.size() || file[base.size()] == '\\';
+}
 
 }  // namespace SHam::Systems::RepoMap

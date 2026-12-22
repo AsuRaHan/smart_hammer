@@ -135,7 +135,7 @@ bool JsExtractor::parse() {
 
 std::string JsExtractor::render(const std::string& path, int maxTokens) const {
     if (m_entries.empty()) return "";
-    if (path != "." && m_filePath.find(path) == std::string::npos) return "";
+    if (path != "." && !PathContainsDir(m_filePath, path)) return "";
 
     std::vector<Entry> sorted = m_entries;
     std::stable_sort(sorted.begin(), sorted.end(),
