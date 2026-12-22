@@ -1,76 +1,73 @@
 # Smart Hammer (SHam)
 
-**Smart Hammer** — высокопроизводительная платформа для создания интеллектуальных автономных агентов на базе больших языковых моделей (LLM). Написана на **C++**, объединяет движок обработки запросов, систему долговременной памяти (LTM) и гибкую архитектуру инструментов (tools).
+🌐 **Language:** **English** | [Русский](README_RU.md)
 
-**Автор:** Иван Петрович Колотилкин
+**Smart Hammer (SHam)** is a high-performance framework for building local autonomous AI agents. It combines a streaming LLM inference engine, graph-based Long-Term Memory (LTM), and a modular tool architecture.
 
----
-
-## 🚀 Ключевые возможности
-
-- **LlmEngine** — ядро системы: потоковая передача (streaming), цепочки вызовов инструментов, управление контекстом.
-- **Long-Term Memory (LTM)** — память с графовой структурой связей, метаданными, автоматической категоризацией и жизненным циклом записей.
-- **Event-Driven Architecture** — шина событий (`EventBus`) обеспечивает слабую связанность между модулями.
-- **Multi-Agent Ready** — поддержка под-агентов с собственными контекстами, лимитами и наборами инструментов.
-- **RepoMap** — статическая карта структуры проекта (классы, функции, концепты) через Tree-sitter.
+**Author:** Ivan Petrovich Kolotilkin
 
 ---
 
-## 📁 Структура проекта
+## 🚀 Key Features
 
-- `src/Core` — базовые компоненты приложения.
-- `src/Llm` — движок обработки запросов и логика инструментов.
-- `src/Memory` — система долговременной памяти.
-- `src/Tools` — набор доступных агенту действий.
-- `web/` — веб-интерфейс.
-- `data/` — хранилище логов, чатов и базы памяти.
-
----
-
-## 🛠 Стек технологий
-
-- **Язык**: C++20 (`std::jthread`, `std::stop_token`, `std::filesystem`).
-- **JSON**: `nlohmann/json`.
-- **Логирование**: `spdlog`.
-- **Сеть**: `httplib` (HTTP), нативный `WebSocket`.
-- **Векторный поиск**: HNSW (встроенная реализация).
+- **LlmEngine** — Streaming responses, multi-step tool calling chains, and context window management.
+- **Long-Term Memory (LTM)** — Graph-structured memory with metadata, automatic categorization, lifecycle management, and HNSW vector search.
+- **RepoMap** — Static code structure analysis (classes, functions, concepts) powered by Tree-sitter (C++, JavaScript, PHP, Markdown).
+- **Multi-Agent & EventBus** — Loosely coupled event-driven architecture supporting isolated sub-agents with custom contexts and toolsets.
+- **Built-in Tools & Web UI** — Integrated SSH client (`libssh2`), local HTTP/WebSocket server, and a lightweight real-time web interface.
 
 ---
 
-## 🚦 Как запустить
+## 🛠 Tech Stack
 
-### Сборка
+- **Core:** C++20 (`std::jthread`, `std::stop_token`, `std::filesystem`)
+- **Networking:** `cpp-httplib` (HTTP/WebSocket), `OpenSSL`, `libssh2`
+- **Parsing & Vector Search:** `tree-sitter`, `hnswlib`
+- **Data & Logging:** `nlohmann/json`, `spdlog`
 
-Проект собирается через CMake. На Windows удобно пользоваться готовым скриптом:
+---
 
-```bat
-build.bat
-```
+## 🚦 Quick Start
 
-или вручную:
+### 1. Build
+Ensure you have CMake (3.16+), OpenSSL, and a C++20 compiler (MSVC, GCC, or Clang) installed.
 
-```bat
+```bash
 cmake -S . -B build
 cmake --build build --config Release
 ```
+*(On Windows, you can also run `build.bat`)*
 
-Исполняемый файл (`SHam.exe`) появится в корне проекта.
+### 2. Configuration & Run
+Copy `config.example.json` to `config.json` (or let the application generate defaults on first launch) and run the binary from the project root:
 
-### Запуск
-
-Запускать нужно сам бинарник `SHam.exe` — он сам инициализирует конфиг, логирование и все системы.
-
-```bat
-SHam.exe
+```bash
+./SHam      # Linux / macOS
+SHam.exe    # Windows
 ```
 
-### Интерфейсы
-
-- **HTTP-сервер** (`http.enabled`, порт по умолчанию `8090`) — отдаёт веб-интерфейс. Открыть: `http://<host>:8090/`.
-- **WebSocket** (`ws.enabled`, порт по умолчанию `8091`, путь `/ws`) — двусторонняя связь с веб-интерфейсом в реальном времени.
+### 3. Interfaces
+- **Web UI (HTTP):** `http://localhost:8090/` (default port `8090`)
+- **Real-time API (WebSocket):** `ws://localhost:8091/ws` (default port `8091`)
 
 ---
 
-## 📝 Лицензия
+## 📁 Project Structure
 
-Условия использования — в файле `LICENSE`.
+- `src/Core` — EventBus, configuration, and application lifecycle.
+- `src/Llm` — LLM client, streaming parser, and tool execution engine.
+- `src/Memory` — Graph LTM and HNSW vector storage.
+- `src/Tools` — SSH client, file operations, and Tree-sitter RepoMap tools.
+- `web/` — Frontend static files (HTML/JS/CSS).
+- `external/` — Third-party open-source dependencies.
+
+---
+
+## ⚖️ License & Usage Terms
+
+This project is licensed under a custom **Noncommercial & Ethical License** (see the [LICENSE](LICENSE) file for full details).
+
+- **✅ Free for Individuals:** You are free to use, study, modify, and fork this software for personal, educational, and peaceful noncommercial projects.
+- **⛔ Strictly Prohibited:** Any military, defense, surveillance, or human rights-violating use is strictly forbidden.
+- **💼 Commercial Use:** Use by companies, commercial organizations, or integration into paid products requires a separate Commercial License.
+  - **Contact:** [logic@xaker.ru](mailto:logic@xaker.ru) | Telegram: [@asurahan](https://t.me/asurahan)
