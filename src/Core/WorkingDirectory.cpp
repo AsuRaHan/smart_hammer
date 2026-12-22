@@ -1,12 +1,19 @@
 #include "Core/WorkingDirectory.h"
 
 #include <nlohmann/json.hpp>
-
 #include <spdlog/spdlog.h>
 
+#include <filesystem>
 #include <fstream>
 
-#include <filesystem>
+#if defined(_WIN32)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#  include <errhandlingapi.h>
+#else
+#  include <cerrno>
+#  include <unistd.h>
+#endif
 
 namespace Core {
 
@@ -21,9 +28,6 @@ std::string PathToUtf8(const std::filesystem::path& p)
 namespace {
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <errhandlingapi.h>
-
 std::wstring Utf8ToWide(const std::string& s)
 {
     if (s.empty()) return {};
@@ -48,10 +52,6 @@ int CwdError()
     return static_cast<int>(GetLastError());
 }
 #else
-#include <cerrno>
-#include <unistd.h>
-// POSIX: пути std::filesystem уже UTF-8, chdir работает с char*.
-
 bool SetCwd(const std::filesystem::path& path)
 {
     errno = 0;
@@ -63,21 +63,16 @@ int CwdError()
     return errno;
 }
 
-std::wstring Utf8ToWide(const std::string& s)
+std::wstring Utf8ToWide(const std::string&)
 {
-    // На POSIX std::filesystem::path уже несёт UTF-8, поэтому достаточно
-    // вернуть строку как есть — широкие строки здесь не нужны.
     return {};
 }
-
 #endif
 
 } // namespace
 
 bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
 {
-    // Путь к конфиг-файлу всегда относительно «дома» (а не CWD), иначе при
-    // смене рабочей директории конфиг мог бы исчезнуть.
     std::filesystem::path cfg = home / "config.json";
     if (!std::filesystem::exists(cfg)) return false;
 
@@ -91,7 +86,6 @@ bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
                 && j["app"]["working_directory"].is_string()) {
             const std::string wd = j["app"]["working_directory"].get<std::string>();
             if (!wd.empty()) {
-                // Проверяем существование через дом.
                 std::error_code ec;
                 std::filesystem::create_directories((home / wd), ec);
                 if (!ec) return Set(wd, home);
@@ -107,7 +101,6 @@ bool WorkingDirectory::ApplyFromConfig(const std::filesystem::path& home) const
 bool WorkingDirectory::Set(const std::string& target,
                            const std::filesystem::path& home) const
 {
-    // Пустой target = «дом» — сбрасываем CWD в home.
     if (target.empty()) {
         if (!SetCwd(home)) {
             spdlog::error("[WorkingDirectory] Failed to reset CWD to Home: {}", PathToUtf8(home));
@@ -117,11 +110,9 @@ bool WorkingDirectory::Set(const std::string& target,
         return true;
     }
 
-    // 1. Нормализуем путь относительно «дома».
     std::filesystem::path targetPath(target);
     std::filesystem::path abs = (home / targetPath).lexically_normal();
 
-    // 2. Путь должен существовать и быть директорией.
     std::error_code ec;
     std::filesystem::create_directories(abs, ec);
     if (ec) {
@@ -133,7 +124,6 @@ bool WorkingDirectory::Set(const std::string& target,
         return false;
     }
 
-    // 3. Меняем CWD.
     if (!SetCwd(abs)) {
         spdlog::error("[WorkingDirectory] chdir failed ({}): {}",
                       PathToUtf8(abs), std::system_category().message(CwdError()));
@@ -145,7 +135,8 @@ bool WorkingDirectory::Set(const std::string& target,
 }
 
 bool WorkingDirectory::ApplyFromConfigJson(const nlohmann::json& config,
-                                           const std::filesystem::path& home) const {
+                                           const std::filesystem::path& home) const
+{
     if (config.contains("app") && config.at("app").contains("working_directory")
         && config.at("app").at("working_directory").is_string()) {
         return Set(config.at("app").at("working_directory").get<std::string>(), home);

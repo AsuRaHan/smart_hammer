@@ -57,15 +57,6 @@ if(WIN32)
 endif()
 find_package(OpenSSL REQUIRED)
 
-# libssh2 собирается статически поверх OpenSSL. На Windows он сам находит
-# системный OpenSSL; на Linux/macOS нужно явно привязать к тому же OpenSSL,
-# что уже нашёл find_package(OpenSSL) выше (это не дублирует зависимости и
-# не вызывает конфликтов, т.к. OpenSSL::Crypto — ссылка на системную библиотеку).
-if(NOT WIN32)
-    target_link_libraries(libssh2::libssh2 PUBLIC OpenSSL::Crypto)
-endif()
-
-
 # --- external/spdlog ---
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_TESTS   OFF CACHE BOOL "" FORCE)
@@ -86,6 +77,11 @@ set(CRYPTO_BACKEND    OpenSSL CACHE STRING "" FORCE)
 set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/libssh2 EXCLUDE_FROM_ALL)
 
+# Привязываем OpenSSL::Crypto к реальному таргету libssh2 ПОСЛЕ add_subdirectory
+if(NOT WIN32 AND TARGET libssh2)
+    target_link_libraries(libssh2 PUBLIC OpenSSL::Crypto)
+endif()
+
 # --- external/hnswlib (vector index for RAG) ---
 add_library(hnswlib INTERFACE)
 add_library(hnswlib::hnswlib ALIAS hnswlib)
@@ -102,7 +98,6 @@ target_include_directories(tree_sitter_core PUBLIC
     "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/include"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/src"
 )
-# Принудительно устанавливаем язык C и стандарт C11 для ядра
 set_target_properties(tree_sitter_core PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
@@ -173,7 +168,6 @@ set_target_properties(tree_sitter_markdown PROPERTIES
 )
 
 # --- КРИТИЧЕСКИ ВАЖНО: Принудительно указываем язык C для всех .c файлов ---
-# Это нужно, чтобы MSVC не пытался компилировать их как C++
 set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/external/tree-sitter/lib/src/lib.c"
     "${CMAKE_SOURCE_DIR}/external/tree-sitter-cpp/src/parser.c"
