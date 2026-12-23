@@ -27,7 +27,7 @@ namespace Core {
 static Application* g_appInstance = nullptr;
 
 // POSIX-обработчик сигналов (SIGINT/SIGTERM).
-static void OnInterrupt(int signum)
+void OnInterrupt(int signum)
 {
     (void)signum;
     if (g_appInstance) {
@@ -36,7 +36,7 @@ static void OnInterrupt(int signum)
 }
 
 #ifdef _WIN32
-static BOOL WINAPI OnConsoleCtrl(DWORD /*dwCtrlType*/)
+BOOL WINAPI OnConsoleCtrl(DWORD /*dwCtrlType*/)
 {
     if (g_appInstance) {
         g_appInstance->m_running.store(false, std::memory_order_relaxed);
@@ -276,9 +276,7 @@ bool Application::Init()
         return false;
     }
 
-    m_startTime   = std::chrono::steady_clock::now();
     m_running.store(true, std::memory_order_relaxed);
-    m_startTime   = std::chrono::steady_clock::now();
     m_frameCount  = 0;
     m_initialized = true;
 
@@ -348,6 +346,7 @@ void Application::Shutdown()
     if (m_systems) m_systems->ShutdownAll();
     spdlog::info("[Core] Shutdown. Frames: {}", m_frameCount);
     m_running.store(false, std::memory_order_relaxed);
+    g_appInstance = nullptr;
     m_initialized = false;
 }
 
