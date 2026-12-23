@@ -262,8 +262,7 @@ bool Config::Load()
         const std::string backup = m_path.string() + ".broken";
         std::error_code ec;
         std::filesystem::copy_file(m_path, backup,
-            std::filesystem::copy_options::overwrite_existing |
-            std::filesystem::copy_options::skip_existing, ec);
+            std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
             spdlog::warn("[Config] Cannot back up broken config to {}: {}",
                          backup, ec.message());

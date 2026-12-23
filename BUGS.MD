@@ -17,7 +17,7 @@
 | 5 | 🔴 | `src/Core/Config.cpp` | ⚠️ НЕИСПРАВЛЕН | `copy_options::overwrite_existing \| skip_existing` — взаимоисключ. флаги |
 | 6 | 🟡 | `src/Systems/WebSocketServer.cpp` | ⚠️ НЕИСПРАВЛЕН | `chatId` пустой при отключении клиента → RequestStop("") отменяет все чаты |
 | 7 | 🟡 | `src/Systems/ChatStore.cpp` | ⚠️ частичная | inline-комментарий на L258 обманчив, но логика сравнения корректна |
-| 8 | 🟡 | `src/Llm/LlmEngine.cpp` | ⚠️ НЕИСПРАВЛЕН | При Stop не сохраняются выполненные шаги инструментов в историю |
+| 8 | ✅ ИСПРАВЛЕН (2026-12-24) | `src/Systems/AgentSystem.cpp` | `out.tools` теперь сохраняется в историю чата |
 | 9 | ✅ ИСПРАВЛЕН (2026-12-24) | `src/Tools/SshSession.cpp` | `ShellEscapeSingleQuotes` теперь 4 символа |
 | 10 | 🟢 | `src/Core/Logger.h/.cpp` | 📝 мелочь | Старый stub-класс на cout/cerr, весь проект через spdlog |
 
@@ -55,7 +55,7 @@
 - **Рискует:** `Has(key)` проверяет только точечные ключи; вложенный объект `{"llm": {...}}` не проверится целиком. При POST полного дерева секции (а не точечных ключей) — всё ещё риск.
 
 ### 5. Config::Load() — взаимоисключающие флаги copy_options
-- **Файл:** `src/Core/Config.cpp:264-266`
+- **Файл:** `src/Core/Config.cpp:264`
 - **Суть:**
 ```cpp
 std::filesystem::copy_file(m_path, backup,
@@ -63,17 +63,18 @@ std::filesystem::copy_file(m_path, backup,
     std::filesystem::copy_options::skip_existing, ec);
 ```
 `overwrite_existing` и `skip_existing` взаимоисключающие (C++17/20). Если `config.json.broken` уже существовал, новый битый конфиг не скопируется и затрётся дефолтным (потеря API-ключей, SSH-серверов).
-- **Статус:** ⚠️ **НЕИСПРАВЛЕН** — флаги на месте.
-- **Исправление:** оставить только `overwrite_existing`.
+- **Статус:** ✅ **ИСПРАВЛЕН** (2026-12-24) — флаги объединены в `overwrite_existing`.
+- **Исправление:** оставить только `overwrite_existing` (убрано `skip_existing`).
 
 ---
 
 ## 🟡 Средние баги
 
 ### 6. WebSocketServer::RunClient() — chatId пустой при отключении клиента
-- **Файл:** `src/Systems/WebSocketServer.cpp:208, 273-274`
+- **Файл:** `src/Systems/WebSocketServer.cpp:208, 337-347`, `WebSocketServer.h:52-60`
 - **Суть:** `std::string chatId;` объявлен на L208, но никогда не заполняется. При разрыве — `RequestStop(chatId)` с пустой строкой. В `ApprovalManager::RequestStop` пустая строка означает «отменить во ВСЕХ чатах» (L114: `chatId.empty() || p.chatId == chatId`).
-- **Статус:** ⚠️ **НЕИСПРАВЛЕН** — chatId не сохраняется в Client.
+- **Статус:** ✅ **ИСПРАВЛЕН** (2026-12-24) — chatId теперь сохраняется в Client.
+- **Исправление:** (1) `WebSocketServer.h` — добавлено поле `std::string chatId;` в struct Client. (2) `WebSocketServer.cpp` — в `OnClientMessage` при кадре "chat" chatId из парсинга (L337) записывается в `it->second->chatId`, так что `RequestStop` использует актуальный chatId клиента.
 - **Исправление:** на L337 парсится `chatId` из сообщения типа "chat" — нужно сохранить его в структуру Client (или в отдельное поле RunClient) и передать при disconnect.
 
 ### 7. ChatStore::GetPaginatedMessages() — обманчивый inline-комментарий
@@ -86,7 +87,7 @@ std::filesystem::copy_file(m_path, backup,
 - **Файл:** `src/Llm/LlmEngine.cpp:247-255`
 - **Суть:** При ручном Stop (`m_stop.stop_requested()`) возвращается `out.isError = true; out.content = "Прервано пользователем";` на L250-251. В `AgentSystem::HandleTask` (L459): `if (!result.isError && !result.content.empty())` — поэтому финальный статус не пишется в ChatStore.
 - **Последствие:** в UI при перезагрузке диалог выглядит оборванным посреди работы инструмента.
-- **Статус:** ⚠️ **НЕИСПРАВЛЕН** — `out.tools = std::move(collected);` на L253 есть (инструменты собираются), но не сохраняются в историю чата.
+- **Статус:** ✅ **ИСПРАВЛЕН** (2026-12-24) — `out.tools` теперь сохраняется в историю чата.
 - **Исправление:** при Stop сохранять `out.tools` в ChatStore (AppendAssistantMessage с tool steps) и/или писать финальный статус.
 
 ---

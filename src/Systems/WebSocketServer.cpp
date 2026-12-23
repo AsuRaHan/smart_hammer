@@ -341,6 +341,13 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
             bool hasImages = payload.contains("images") && payload["images"].is_array();
             if (chatId.empty() || (text.empty() && !hasImages)) return;
 
+            // Запоминаем chatId клиента, чтобы при отключении отменять только его чат.
+            std::lock_guard lk(m_clientsMtx);
+            auto it = m_clients.find(clientId);
+            if (it != m_clients.end()) {
+                it->second->chatId = chatId;
+            }
+
             Events::ChatMessage ev;
             ev.clientId = clientId;
             ev.chatId   = chatId;

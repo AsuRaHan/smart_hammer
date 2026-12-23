@@ -101,7 +101,8 @@ public:
     // Единый атомарный append (reasoning уже в поле сообщения, без отдельной записи).
     bool AppendAssistantMessage(const std::string& chatId,
                                 const std::string& content,
-                                const std::string& reasoning = "");
+                                const std::string& reasoning = "",
+                                const std::vector<StoredToolStep>& tools = {});
 
     // Один шаг инструмента: вызов модели + результат + reasoning модели (мысли перед этим шагом).
     bool AppendToolExchange(const std::string& chatId,
