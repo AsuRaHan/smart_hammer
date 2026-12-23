@@ -257,7 +257,23 @@ bool Config::Load()
         in >> fileData;
     } catch (const std::exception& e) {
         spdlog::error("[Config] Parse error in {}: {}", m_path.string(), e.what());
-        return false;
+        // Бэкапим битый файл и создаём новый с дефолтами, чтобы приложение
+        // могло стартовать вместо полного отказа.
+        const std::string backup = m_path.string() + ".broken";
+        std::error_code ec;
+        std::filesystem::copy_file(m_path, backup,
+            std::filesystem::copy_options::overwrite_existing |
+            std::filesystem::copy_options::skip_existing, ec);
+        if (ec) {
+            spdlog::warn("[Config] Cannot back up broken config to {}: {}",
+                         backup, ec.message());
+        }
+        spdlog::warn("[Config] Restoring defaults from a fresh config file.");
+        ApplyDefaults();
+        if (!Save()) {
+            spdlog::error("[Config] Failed to write fresh config after parse error");
+        }
+        return true;
     }
 
     // Файл перекрывает дефолты (RFC 7396 Merge Patch):

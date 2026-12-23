@@ -10,9 +10,41 @@
 
 #include <spdlog/spdlog.h>
 
+#include <csignal>
+
+#ifdef _WIN32
+// #define NOMINMAX
+#include <windows.h>
+#endif
+
 #include <thread>
 
 namespace Core {
+
+// Глобальный указатель на текущий экземпляр приложения, устанавливаемый в Init().
+// Позволяет сигнальному обработчику (SIGINT/SIGTERM/Ctrl_C) выключать
+// m_running извне, не дожидаясь выхода из цикла.
+static Application* g_appInstance = nullptr;
+
+// POSIX-обработчик сигналов (SIGINT/SIGTERM).
+static void OnInterrupt(int signum)
+{
+    (void)signum;
+    spdlog::info("[Core] Received interrupt signal, stopping");
+    if (g_appInstance) {
+        g_appInstance->m_running.store(false, std::memory_order_relaxed);
+    }
+}
+
+#ifdef _WIN32
+static BOOL WINAPI OnConsoleCtrl(DWORD /*dwCtrlType*/)
+{
+    if (g_appInstance) {
+        g_appInstance->m_running.store(false, std::memory_order_relaxed);
+    }
+    return TRUE;
+}
+#endif
 
 Application::Application(std::vector<std::string> args)
     : m_args(std::move(args))
@@ -22,40 +54,50 @@ Application::~Application() = default;
 
 bool Application::ParseCommandLine(const std::vector<std::string>& args)
 {
-    std::filesystem::path positional;       // папка из positional-аргумента
-    bool haveOption = false;                // встретили ли мы явную опцию -wd
+    std::filesystem::path positional;
+    bool haveOption = false;
 
     for (size_t i = 0; i < args.size(); ++i) {
         const auto& arg = args[i];
+        if (arg.empty()) continue;
 
-        // Опция в кавычках: -wd "D:\work\proj" или --working-directory "..."
-        if (arg.rfind("-wd", 0) == 0) {
-            positional = arg.substr(3);
+        // Вариант с '=': -wd="D:\work\proj" или --working-directory="D:\work\proj"
+        if (arg.rfind("-wd=", 0) == 0) {
+            positional = arg.substr(4);
             haveOption = true;
-            continue;
+            break;
         }
         if (arg.rfind("--working-directory=", 0) == 0) {
-            positional = arg.substr(20);  // длина "--working-directory=" = 20 символов
+            positional = arg.substr(20);
             haveOption = true;
-            continue;
+            break;
         }
-        // Опция без аргумента: -wd или --working-directory (значение следует далее).
+
+        // Вариант с отдельным следующим аргументом: -wd "D:\work\proj"
         if (arg == "-wd" || arg == "--working-directory") {
-            // Берём следующий непустой аргумент как значение.
-            for (size_t j = i + 1; j < args.size(); ++j) {
-                if (!args[j].empty()) { positional = args[j]; haveOption = true; break; }
+            if (i + 1 < args.size() && !args[i + 1].empty()) {
+                positional = args[i + 1];
+                haveOption = true;
             }
+            break;
+        }
+
+        // Игнорируем любые другие неизвестные флаги, начинающиеся с '-'
+        if (arg.front() == '-') {
             continue;
         }
-        // Positional-аргумент (папка без флага): sh.exe "D:\work\proj"
-        if (!positional.empty()) break;   // уже нашли папку
-        if (!arg.empty()) positional = arg;
+
+        // Позиционный аргумент (папка без флага): SHam.exe "D:\work\proj"
+        positional = arg;
+        break;
     }
 
     if (positional.empty()) return false;
 
-    // Приводим путь к UTF-8 (WorkingDirectory::Set принимает std::string).
-    std::string wd = positional.string();
+    // Приводим путь к UTF-8 (u8string() универсально работает на Windows и POSIX)
+    const auto u8 = positional.u8string();
+    std::string wd(reinterpret_cast<const char*>(u8.data()), u8.size());
+
     if (haveOption) {
         spdlog::info("[Core] CLI working directory: {}", wd);
     } else {
@@ -66,12 +108,26 @@ bool Application::ParseCommandLine(const std::vector<std::string>& args)
     if (m_workingDir.Set(wd, home)) {
         return true;
     }
+
     spdlog::warn("[Core] CLI working directory refused: {}", wd);
     return false;
 }
 
 bool Application::Init()
 {
+    // Устанавливаем глобальный указатель на текущий экземпляр ДО запуска Run(),
+    // чтобы сигнальный обработчик мог выключить m_running извне (Ctrl_C / SIGINT / SIGTERM).
+    g_appInstance = this;
+
+    // Обработка сигналов прерывания (POSIX: Ctrl_C/SIGINT/SIGTERM).
+#ifdef _WIN32
+    // На Windows Ctrl_C генерирует SIGINT, поэтому регистрируем SIGINT.
+    SetConsoleCtrlHandler(OnConsoleCtrl, TRUE);
+#else
+    signal(SIGINT,  OnInterrupt);
+    signal(SIGTERM, OnInterrupt);
+#endif
+
     if (m_initialized) return true;
 
     // --- Командная строка ---
@@ -223,7 +279,6 @@ bool Application::Init()
     m_startTime   = std::chrono::steady_clock::now();
     m_frameCount  = 0;
     m_initialized = true;
-    m_running     = true;
 
     spdlog::info("[Core] Ready. tick_hz={} max_frame_ms={} systems={}",
                  tickHz, maxFrameMs, m_systems->Count());
@@ -242,7 +297,7 @@ int Application::Run()
     auto   prev        = clock::now();
     double accumulator = 0.0;
 
-    while (m_running) {
+    while (m_running.load(std::memory_order_relaxed)) {
         const auto now = clock::now();
         double frameTime = std::chrono::duration<double>(now - prev).count();
         prev = now;
@@ -253,7 +308,7 @@ int Application::Run()
         while (accumulator >= kFixedDt) {
             Tick(kFixedDt);
             accumulator -= kFixedDt;
-            if (!m_running) break;
+            if (!m_running.load(std::memory_order_relaxed)) break;
         }
 
         Render();
@@ -289,7 +344,7 @@ void Application::Shutdown()
     if (!m_initialized) return;
     if (m_systems) m_systems->ShutdownAll();
     spdlog::info("[Core] Shutdown. Frames: {}", m_frameCount);
-    m_running     = false;
+    m_running.store(false, std::memory_order_relaxed);
     m_initialized = false;
 }
 

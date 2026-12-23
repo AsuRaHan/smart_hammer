@@ -67,6 +67,8 @@ bool ApprovalManager::IsApprovedForTool(const std::string& clientId,
             if (std::chrono::steady_clock::now() >= deadline) {
                 spdlog::warn("[Approval] timeout for '{}' call={}", name, callId);
                 m_pending.erase(it);
+                if (m_decided.size() > ApprovalManager::kMaxDecided)
+                    m_decided.erase(m_decided.begin());
                 return false;
             }
             continue;
@@ -74,6 +76,8 @@ bool ApprovalManager::IsApprovedForTool(const std::string& clientId,
 
         const bool ok = it->second.approved;
         m_pending.erase(it);
+        if (m_decided.size() > ApprovalManager::kMaxDecided)
+            m_decided.erase(m_decided.begin());
         m_decided[callId] = ok;
         spdlog::info("[Approval] '{}' call={} -> {}", name, callId, ok ? "allow" : "deny");
         return ok;
@@ -95,6 +99,8 @@ void ApprovalManager::Decide(const std::string& chatId,
             it->second.decided  = true;
             it->second.approved = approved || sessionApproved;
         }
+        if (m_decided.size() > ApprovalManager::kMaxDecided)
+            m_decided.erase(m_decided.begin());
         m_decided[callId] = approved || sessionApproved;
     }
     m_cv.notify_all();

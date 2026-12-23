@@ -1,0 +1,283 @@
+Ок, прошёлся по коду прицельно — ищу именно баги и глюки, не архитектуру. Ниже то, что реально нашёл. Часть вещей может быть намеренным дизайном, но выглядит подозрительно.
+
+---
+
+### 🔴 Критичное
+
+**1. Приложение не умеет корректно завершаться — `Shutdown()` это мёртвый код**
+
+В `Application::Run()`:
+
+```cpp
+while (m_running) { ... }
+Shutdown();
+```
+
+`m_running` становится `false` **только** внутри `Shutdown()`, который вызывается **после** выхода из цикла. Никакая система, никакой обработчик события не может выставить `m_running = false` — поле приватное и доступно только `Application`. То есть цикл `while (m_running)` **бесконечный**, а `Shutdown()` никогда не вызывается в нормальной работе.
+
+Последствия:
+- `m_systems->ShutdownAll()` не вызывается → системы не сбрасывают состояние, не закрывают соединения, не флашат логи.
+- `spdlog::flush_every(2s)` — фоновый поток; при Ctrl+C процесс убивается без `spdlog::shutdown()`, часть логов может потеряться.
+- `Log::Flush()` вообще нигде не вызывается.
+
+Нужен либо signal handler (`SIGINT`/`SIGTERM`), либо событие `ApplicationStop` в `EventBus`, которое выставляет флаг.
+
+**2. `EventBus::Dispatch()` не ловит исключения из хендлеров**
+
+```cpp
+for (auto& sub : snapshot) {
+    sub.fn(ev.payload.get());
+}
+```
+
+Если любой подписчик бросит исключение — оно вылетит из `Dispatch()` → `Tick()` → `Run()`, и приложение упадёт. Для сервера, который должен жить долго, это плохо. Один кривой хендлер (например, в `HttpServer` при парсинге битого JSON от клиента) роняет весь процесс.
+
+Нужен `try/catch` вокруг `sub.fn(...)` с логированием.
+
+**3. `ParseCommandLine` — UTF-8 на Windows работает не так, как написано в комментарии**
+
+```cpp
+std::string wd = positional.string();
+```
+
+Комментарий: *«Приводим путь к UTF-8»*. Но `std::filesystem::path::string()` на Windows возвращает **native narrow encoding** (ANSI code page, обычно CP1251 для русской локали), а не UTF-8. Если пользователь запустит `SHam.exe "D:\Работа\проект"` на русской Windows — путь в `wd` будет в CP1251, а дальше `WorkingDirectory::Set` может ожидать UTF-8 (судя по комментарию). Кириллица в путях на Windows, скорее всего, ломается.
+
+Правильно: `positional.u8string()` + конвертация `std::u8string` → `std::string` (в C++20 это разные типы, нужен reinterpret_cast или `string<char8_t>()`).
+
+**4. `ApprovalManager` — `m_decided` растёт без ограничения**
+
+```cpp
+m_decided[callId] = ok;
+```
+
+Каждый вызов инструмента добавляет запись в `unordered_map<std::string, bool>`, и она **никогда не удаляется**. Для долгоживущего агента с тысячами tool-call'ов это медленная, но неограниченная утечка памяти. `m_session` тоже растёт, но ограничен числом уникальных `chatId|name`.
+
+**5. `ApprovalManager::IsApprovedForTool` блокирует поток до 300 секунд**
+
+`kTimeout = 300` (5 минут). Поток, вызвавший `IsApprovedForTool`, стоит в `wait_for` до 5 минут. Если агент запускает несколько tool-call'ов параллельно (или несколько чатов одновременно), можно выесть весь пул потоков. При обрыве WebSocket-соединения с UI пользователь может вообще не увидеть запрос подтверждения — и поток провисит 5 минут, после чего вернёт `false`. Нужно либо гарантировать `RequestStop(chatId)` при разрыве соединения, либо сократить таймаут, либо сделать ожидание асинхронным.
+
+**6. `Config::Load()` при битом JSON просто возвращает `false` — приложение не стартует**
+
+```cpp
+catch (const std::exception& e) {
+    spdlog::error("[Config] Parse error in {}: {}", m_path.string(), e.what());
+    return false;
+}
+```
+
+А в `Application::Init()`:
+```cpp
+if (!m_config->Load()) {
+    spdlog::critical("[Core] Config load failed");
+    return false;
+}
+```
+
+Если пользователь случайно сломал `config.json` (запятая лишняя, комментарий вставил) — приложение **не запускается**, и нет пути «сбросить к дефолтам». Хорошо бы: бэкапить битый файл (`config.json.bak`), создавать новый с дефолтами, и продолжать работать. Или флаг `--reset-config`.
+
+---
+
+### 🟡 Среднее
+
+**7. `ParseCommandLine` — `-wd` матчится по префиксу**
+
+```cpp
+if (arg.rfind("-wd", 0) == 0) {
+    positional = arg.substr(3);
+```
+
+`arg = "-wdfoo"` → `positional = "foo"`, `haveOption = true`. То есть `-wdfoo` молча интерпретируется как рабочая директория `foo`. Стоит проверять `arg == "-wd"` или `arg.rfind("-wd ", 0)`, а не просто префикс.
+
+**8. `ApprovalManager::Decide` игнорирует параметр `chatId`**
+
+```cpp
+void ApprovalManager::Decide(const std::string& chatId,
+                             const std::string& callId,
+                             bool approved,
+                             bool sessionApproved)
+{
+    ...
+    if (sessionApproved) {
+        m_session.insert(it->second.chatId + "|" + it->second.name);
+    }
+```
+
+Параметр `chatId` не используется — берётся `it->second.chatId` из `Pending`. Если вызывающий код передаёт другой `chatId` (например, из другого чата), он молча игнорируется. Либо параметр лишний, либо это баг.
+
+**9. `EventBus::Dispatch()` копирует вектор подписчиков на каждое событие**
+
+```cpp
+std::vector<Subscription> snapshot;
+{
+    std::lock_guard lock(m_subMutex);
+    auto it = m_subs.find(ev.type);
+    if (it == m_subs.end()) continue;
+    snapshot = it->second;   // копия всего вектора
+}
+```
+
+При большом числе подписчиков и событий это лишние аллокации. Можно хранить `shared_ptr<const vector>` и делать `atomic_load`/`atomic_store` при изменении. Не баг, но заметно на нагрузке.
+
+**10. `Log::Init` открывает файл с `truncate=true`**
+
+```cpp
+auto fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
+    filePath, /*truncate=*/true);
+```
+
+Лог обнуляется при каждом старте. Для dev-инструмента может быть ок, но при разборе инцидента «почему вчера упало» логов не будет. Стоит хотя бы сделать это настраиваемым.
+
+**11. `Config::Get<T>` мутирует конфиг при чтении**
+
+```cpp
+Resolve(key) = defaultValue;
+return defaultValue;
+```
+
+Если ключа нет — он **записывается** в дерево. При следующем `Save()` попадёт в файл. Это задокументировано, но побочный эффект: `Get` на «read-only» пути меняет состояние. Если два потока одновременно читают отсутствующий ключ — оба под `recursive_mutex`, так что безопасно, но семантика «read with side effect» может удивить.
+
+**12. `Config::Resolve` молча затирает не-объекты на промежуточных уровнях**
+
+```cpp
+if (!node->contains(part) || !(*node)[part].is_object()) {
+    (*node)[part] = nlohmann::json::object();
+}
+```
+
+Если в конфиге `"http": "disabled"` (строка), то `Get<int>("http.port", 8090)` перезапишет `"http"` на `{}` и потеряет `"disabled"`. Данные теряются без предупреждения. В норме дефолты — объекты, и `merge_patch` их сохраняет, но если пользователь руками поставил скаляр — потеряется молча.
+
+---
+
+### 🟢 Мелочи / стиль
+
+**13. `Application::Render()` спит 100 мс**
+
+```cpp
+void Application::Render()
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+```
+
+При `tick_hz=60` это даёт ~10 FPS отрисовки (что для сервера ок), но выглядит странно для «60Hz» приложения. И `accumulator` за 100 мс накопит 6 тиков — то есть `Tick` вызывается 6 раз подряд каждые 100 мс, а не равномерно. Для сетевого сервера, скорее всего, не критично, но это не «фиксированный шаг 60Hz», а «пачка из 6 тиков раз в 100 мс».
+
+**14. `kFixedDt` / `kMaxFrameTime` — не константы, а мутабельные поля**
+
+Именование с `k` подразумевает `constexpr`, но это члены класса, которые меняются в `Init()`. Мелочь, но сбивает с толку.
+
+**15. Комментарий в `Config.h` не совпадает с типом**
+
+```cpp
+// std::mutex для потокобезопасности...
+mutable std::recursive_mutex m_mtx;
+```
+
+Комментарий говорит `std::mutex`, а тип — `recursive_mutex`. Не баг, но комментарий устарел.
+
+**16. `config.example.json` — невалидный IP**
+
+```json
+"my-vpn": {
+    "host": "62.217.283.95",
+```
+
+`283 > 255` — это не IP. Пример, но если кто-то скопирует и не заметит — будет непонятная ошибка подключения. В `Config.cpp` дефолт `192.168.1.100` — валидный.
+
+**17. `ApprovalManager::RequestStop` не пишет в `m_decided`**
+
+```cpp
+for (auto& [id, p] : m_pending) {
+    if (chatId.empty() || p.chatId == chatId) {
+        p.decided  = true;
+        p.approved = false;
+    }
+}
+```
+
+Потоки, ждущие в `IsApprovedForTool`, увидят `decided=true, approved=false` и вернут `false`. Но `m_decided[callId]` не выставляется. Если тот же `callId` запросят повторно — он снова попадёт в `m_pending` и заблокируется. Для уникальных `callId` не проблема, но если кто-то переиспользует `callId` после остановки — зависнет.
+
+**18. `IsApprovedForTool` проверяет `m_decided` раньше `m_pending`**
+
+```cpp
+if (auto it = m_decided.find(callId); it != m_decided.end()) {
+    return it->second;
+}
+m_pending[callId] = Pending{...};
+```
+
+Если `callId` уже был отклонён (`m_decided[callId] = false`), повторный вызов с тем же `callId` мгновенно вернёт `false` без нового запроса. Опять же — вопрос уникальности `callId`. Если `callId` — это UUID на каждый вызов, всё ок. Если это что-то вроде `chatId + toolName` — будут ложные отказы.
+
+**19. `ApprovalManager::Decide` пишет `m_decided[callId]` даже если `callId` не в `m_pending`**
+
+```cpp
+m_decided[callId] = approved || sessionApproved;
+```
+
+Если `callId` уже таймаутнул и был удалён из `m_pending`, `Decide` всё равно создаст запись в `m_decided`. Дальше — см. п. 18.
+
+**20. `Config::Get<T>` для `std::size_t`**
+
+```cpp
+memCfg.max_memory_bytes = m_config->Get<std::size_t>("memory.max_memory_bytes", memCfg.max_memory_bytes);
+```
+
+`nlohmann::json::get<std::size_t>()` работает, но если в JSON число отрицательное (например, `-1`), `get<std::size_t>` бросит `type_error`. Поймается `catch (nlohmann::json::exception)`, вернётся дефолт. Ок, но стоит знать.
+
+**21. `ApprovalManager::DefaultRequireApproval()` создаёт вектор на каждый вызов**
+
+Мелочь, но можно сделать `static const std::vector<std::string>`.
+
+**22. `Application::Shutdown` не ловит исключения из `ShutdownAll()`**
+
+Если какая-то система бросит при shutdown — остальные не вызовутся. Мелочь, но для сервера с сетевыми соединениями может быть важно.
+
+---
+
+### Что стоит проверить в невидимых файлах
+
+Я видел только часть кода (вывод обрезан на `Logger.cpp`), поэтому не могу проверить:
+
+- `AgentSystem.cpp` — как он создаёт `RagSystem`-зависимый тул, если `RagSystem` закомментирован в `Application.cpp`. Если `rag_search` в `default_enabled` — будет ли краш/ошибка. В `config.example.json` его нет в `default_enabled`, но в `Config.cpp` дефолты тоже без него — так что, скорее всего, ок.
+- `HttpServer.cpp` / `WebSocketServer.cpp` — обработка битого JSON, разрывов соединения, вызов `RequestStop` при disconnect.
+- `LlmEngine.cpp` — обработка таймаутов, отмены, частичных SSE-кадров.
+- `MemoryFacade.cpp` — потокобезопасность `remember`/`recall`/`forget` при конкурентных вызовах.
+- `WorkingDirectory.cpp` — как именно `Set(string, path)` обрабатывает кодировку (см. п. 3).
+
+---
+
+### Итог
+
+Самые реальные баги, которые я бы чинил в первую очередь:
+
+1. **Бесконечный цикл + мёртвый `Shutdown()`** — нужен signal handler или событие остановки.
+2. **`EventBus::Dispatch()` без `try/catch`** — один кривой хендлер роняет процесс.
+3. **UTF-8 на Windows в `ParseCommandLine`** — кириллические пути, скорее всего, ломаются.
+4. **`ApprovalManager` — утечка `m_decided` + блокировка потока до 5 минут** — для долгоживущего сервера это накопление и риск исчерпания пула.
+5. **`Config::Load()` без восстановления при битом JSON** — пользователь остаётся без запуска и без подсказки, что делать.
+
+Остальное — среднее и мелочи, но их тоже стоит держать в голове. Если хочешь, могу пройтись более детально по конкретному модулю (например, `ApprovalManager` или `Config`) и предложить конкретные патчи.
+
+---------------------------
+
+Это не «поругали» — это качественное бесплатное ревью кода после первого релиза, и большая часть замечаний здесь очень дельная. Для версии v0.3.0 у тебя вполне крепкий и рабочий каркас, а этот список можно превратить в отличный чек-лист для патча v0.3.1.
+
+На что действительно стоит обратить внимание (приоритет для v0.3.1)
+
+Из всех 22 пунктов реальную пользу принесут первые 5 — их исправление займет буквально полчаса:
+1. Корректный выход по Ctrl+C и вызов Shutdown() (п. 1):
+Сейчас при закрытии консоли или нажатии Ctrl+C в терминале Windows/Linux MemorySystem::Shutdown() (где у тебя лежит m_memory->save()) не вызывается, и несохраненная за сессию память может потеряться.
+	• Решение: Добавить std::atomic<bool> m_running{false}; и простой обработчик std::signal(SIGINT, ...) / SIGTERM (или SetConsoleCtrlHandler на Windows), который переводит m_running = false — тогда цикл Run() сам выйдет и штатно вызовет ShutdownAll() и Core::Log::Flush().
+2. Защита от исключений в EventBus::Dispatch() (п. 2):
+Обернуть вызов sub.fn(ev.payload.get()); в try { ... } catch (const std::exception& e) { spdlog::error(...); } — тогда любая случайная ошибка в обработчике события не уронит весь сервер.
+3. Кириллица в путях командной строки на Windows (п. 3):
+В Application::ParseCommandLine заменить positional.string() на конвертацию через positional.u8string() (как ты уже сделал в WorkingDirectory::PathToUtf8), чтобы запуск SHam.exe "D:\Проекты\тест" на русской Windows работал без сбоев кодировки.
+4. Очистка m_decided и обрыв соединения в ApprovalManager (п. 4 и 5):
+	• В WebSocketServer::RunClient после выхода из цикла чтения (когда клиент закрыл вкладку браузера) стоит вызывать ApprovalManager::Get().RequestStop(""), чтобы зависший в ожидании подтверждения инструмент сразу разблокировался, а не ждал 5 минут.
+	• Очищать m_decided (например, ограничивать размер кэша последними 500 записями), чтобы память не росла при длительной работе.
+5. Авто-восстановление при битом config.json (п. 6):
+Если пользователь случайно поставил лишнюю запятую в config.json, вместо падения при старте лучше переименовать битый файл в config.json.broken, создать чистый config.json с дефолтами и записать предупреждение в лог.
+
+Что можно спокойно отложить или проигнорировать
+
+Пункты про «копирование вектора подписчиков» (п. 9), static const для вектора из 3 строк (п. 21) или sleep_for(100ms) в Render() (п. 13) — это микрооптимизации и вкусовщина, которые на реальную скорость работы агента вообще не влияют.
+Хочешь, я соберу готовые патчи для этих 5 ключевых исправлений (Application, EventBus, ApprovalManager, Config, WebSocketServer), чтобы ты мог выпустить быстрый багфикс-релиз v0.3.1?

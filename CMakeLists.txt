@@ -251,6 +251,7 @@ target_link_libraries(${APP_NAME} PRIVATE
 )
 
 if(WIN32)
+    target_compile_definitions(${APP_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(${APP_NAME} PRIVATE ws2_32 crypt32 bcrypt)
 endif()
 

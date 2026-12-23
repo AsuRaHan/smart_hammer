@@ -205,6 +205,7 @@ void WebSocketServer::RunClient(const std::string&  clientId,
                                 const std::string&  remoteAddr,
                                 httplib::ws::WebSocket& ws)
 {
+    std::string chatId;
     auto client = std::make_shared<Client>();
     client->ws  = &ws;
 
@@ -270,6 +271,7 @@ void WebSocketServer::RunClient(const std::string&  clientId,
     }
 
     spdlog::info("[WebSocketServer] {} disconnected", clientId);
+    SHam::Approval::ApprovalManager::Get().RequestStop(chatId);
 
     // --- Cleanup ---
     client->alive.store(false, std::memory_order_relaxed);

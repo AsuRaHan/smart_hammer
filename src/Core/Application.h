@@ -5,6 +5,7 @@
 #include "Core/SystemManager.h"
 #include "Core/WorkingDirectory.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -33,6 +34,15 @@ public:
     SystemManager&  Systems()      { return *m_systems; }
     WorkingDirectory& WorkingDir() { return m_workingDir; }
 
+    // Сигнальный обработчик OnInterrupt (Application.cpp) — друг класса,
+    // поэтому из него можно обращаться к приватному полю m_running.
+    friend void OnInterrupt(int);
+
+#ifdef _WIN32
+    friend int __stdcall OnConsoleCtrl(unsigned long);
+#endif
+
+
 private:
     void Tick(double dt);
     void Render();
@@ -46,7 +56,7 @@ private:
     bool ParseCommandLine(const std::vector<std::string>& args);
 
 private:
-    bool m_running     = false;
+    std::atomic<bool> m_running{false};
     bool m_initialized = false;
 
     double kFixedDt      = 1.0 / 60.0;

@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <spdlog/spdlog.h>
 #include <typeindex>
 #include <unordered_map>
 #include <vector>
@@ -81,8 +82,16 @@ public:
                 if (it == m_subs.end()) continue;
                 snapshot = it->second;
             }
-            for (auto& sub : snapshot) {
-                sub.fn(ev.payload.get());
+            try {
+                for (auto& sub : snapshot) {
+                    sub.fn(ev.payload.get());
+                }
+            } catch (const std::exception& e) {
+                spdlog::error("[EventBus] Handler threw for event {}: {}",
+                              ev.type.name(), e.what());
+            } catch (...) {
+                spdlog::error("[EventBus] Handler threw (non-std::exception) for event {}",
+                              ev.type.name());
             }
         }
     }
