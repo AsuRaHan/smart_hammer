@@ -230,7 +230,6 @@ bool Application::Init()
     //     }
     // }
 
-    m_systems->Add<SHam::Systems::AgentSystem>();
 
     // Память: конфиг из config.json (memory.enabled / memory.dir / memory.embedder...).
     // Регистрируем до AgentSystem — агенту нужен доступ к MemorySystem для тула memory.
@@ -269,6 +268,8 @@ bool Application::Init()
                                                        hybrid.keyword_weight);
         m_systems->Add<SHam::Systems::MemorySystem>(memCfg);
     }
+
+    m_systems->Add<SHam::Systems::AgentSystem>();
 
     if (!m_systems->InitAll()) {
         spdlog::critical("[Core] Systems init failed");

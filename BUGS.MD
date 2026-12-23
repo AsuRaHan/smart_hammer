@@ -12,7 +12,7 @@
 |---|-----------|------|--------|-------|
 | 1 | 🔴 | `src/Memory/MemoryFacade.cpp` | ✅ исправлен | `save()` перезаписывал memory.bin пустым массивом при неиниц. памяти |
 | 2 | 🔴 | `src/Core/Application.cpp` | ✅ исправлен | `m_running=true` в Init + spdlog в обработчике сигналов |
-| 3 | 🔴 | `src/Core/Application.cpp` | ⚠️ НЕИСПРАВЛЕН | Порядок систем: MemorySystem (L270) после AgentSystem (L233) → обратный Shutdown |
+| 3 | 🔴 | `src/Core/Application.cpp` | ✅ исправлен (2026-12-24) | `src/Core/Application.cpp` | перенесено: MemorySystem теперь до AgentSystem (правильный Init + обратный Shutdown) |
 | 4 | 🔴 | `src/Systems/HttpServer.cpp` | ✅ исправлен | `/api/config` POST должен merge_patch, а не Set() |
 | 5 | 🔴 | `src/Core/Config.cpp` | ⚠️ НЕИСПРАВЛЕН | `copy_options::overwrite_existing \| skip_existing` — взаимоисключ. флаги |
 | 6 | 🟡 | `src/Systems/WebSocketServer.cpp` | ⚠️ НЕИСПРАВЛЕН | `chatId` пустой при отключении клиента → RequestStop("") отменяет все чаты |
@@ -45,8 +45,8 @@
   - `m_systems->Add<AgentSystem>()` — на L233
   - `m_systems->Add<MemorySystem>()` — на L270 (внутри блока memory.enabled)
 - **Последствие:** при `ShutdownAll()` (SystemManager.cpp:40) системы закрываются в обратном порядке — сначала MemorySystem (сохраняет память), потом AgentSystem. Если в этот момент фоновый воркер AgentSystem дописывает заметку в MemoryTool, она не попадёт в сохранение.
-- **Статус:** ⚠️ **НЕИСПРАВЛЕН** — порядок не изменён.
-- **Исправление:** перенести `Add<MemorySystem>()` до `Add<AgentSystem>()` (если memory.enabled).
+- **Статус:** ✅ **ИСПРАВЛЕН** (2026-12-24) — порядок исправлен.
+- **Исправление:** перенесено `m_systems->Add<AgentSystem>()` вниз, после блока MemorySystem (теперь L272). Порядок: Init — MemorySystem → AgentSystem; ShutdownAll (обратный) — AgentSystem → MemorySystem.
 
 ### 4. HttpServer (/api/config) — частичное сохранение через Set()
 - **Файл:** `src/Systems/HttpServer.cpp:157-190`
