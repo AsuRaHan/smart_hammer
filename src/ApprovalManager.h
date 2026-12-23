@@ -15,6 +15,7 @@ namespace SHam::Approval {
 class ApprovalManager {
 public:
     static constexpr int kTimeout = 300;
+    static constexpr std::size_t kMaxDecided = 512;
     using NotifyFn = std::function<void(const std::string& clientId,
                                         const std::string& chatId,
                                         const std::string& callId,

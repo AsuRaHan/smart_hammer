@@ -205,6 +205,7 @@ void WebSocketServer::RunClient(const std::string&  clientId,
                                 const std::string&  remoteAddr,
                                 httplib::ws::WebSocket& ws)
 {
+    std::string chatId;
     auto client = std::make_shared<Client>();
     client->ws  = &ws;
 
@@ -270,6 +271,7 @@ void WebSocketServer::RunClient(const std::string&  clientId,
     }
 
     spdlog::info("[WebSocketServer] {} disconnected", clientId);
+    SHam::Approval::ApprovalManager::Get().RequestStop(chatId);
 
     // --- Cleanup ---
     client->alive.store(false, std::memory_order_relaxed);
@@ -338,6 +340,13 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
             // Разрешаем сообщение без текста, если пришёл хотя бы один кадр (только фото).
             bool hasImages = payload.contains("images") && payload["images"].is_array();
             if (chatId.empty() || (text.empty() && !hasImages)) return;
+
+            // Запоминаем chatId клиента, чтобы при отключении отменять только его чат.
+            std::lock_guard lk(m_clientsMtx);
+            auto it = m_clients.find(clientId);
+            if (it != m_clients.end()) {
+                it->second->chatId = chatId;
+            }
 
             Events::ChatMessage ev;
             ev.clientId = clientId;

@@ -67,7 +67,7 @@ static std::string GenerateServerId(const std::string& url) {
     }
     // пока так. планируется создать менежера инструментов
     m_localTools = {
-        // std::make_shared<GetTimeTool>(),
+        std::make_shared<GetTimeTool>(),
         std::make_shared<ReadFileTool>(),
         std::make_shared<EditFileTool>(),
         std::make_shared<ListDirTool>(),
@@ -457,7 +457,7 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     }
 
     if (!result.isError && !result.content.empty()) {
-        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning);
+        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning, result.tools);
     }
 
     Events::ChatResponse resp;

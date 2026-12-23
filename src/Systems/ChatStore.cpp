@@ -351,7 +351,8 @@ bool ChatStore::AppendToolExchange(const std::string& chatId,
 // Финальное assistant-сообщение turn'а: content + опциональный reasoning.
 bool ChatStore::AppendAssistantMessage(const std::string& chatId,
                                        const std::string& content,
-                                       const std::string& reasoning)
+                                       const std::string& reasoning,
+                                       const std::vector<StoredToolStep>& tools)
 {
     std::lock_guard lk(m_mtx);
 
@@ -359,6 +360,7 @@ bool ChatStore::AppendAssistantMessage(const std::string& chatId,
     m.role      = "assistant";
     m.content   = content;
     m.reasoning = reasoning;
+    m.tools     = tools;
     m.ts        = ChatUtils::NowIso();
     return AppendStoredMessageLocked(chatId, std::move(m));
 }

@@ -56,6 +56,8 @@ private:
         std::condition_variable cv;
         std::queue<std::string> outgoing;
         std::atomic<bool>       alive{true};
+
+        std::string             chatId; // chatId из последнего пришедшего кадра "chat" (для точной отмены)
     };
 
     // Soft-cap на очередь исходящих. Если клиент не успевает читать —
