@@ -29,6 +29,13 @@ public:
     // Проверка наличия ключа. Ничего не создаёт.
     bool Has(const std::string& key) const;
 
+    // Рекурсивное слияние JSON-фрагмента (RFC 7386 merge-patch):
+    // вложенные объекты/массивы из patch накладываются поверх существующего
+    // дерева, а скаляры в patch перезаписывают соответствующие значения.
+    // Не переданные в patch узлы остаются нетронутыми — поэтому пустые поля
+    // из UI (api_key, web_search_api_key и т.п.) не стираются из config.json.
+    void MergePatch(const nlohmann::json& patch);
+
     // Прямой доступ к дереву — для нетривиальных случаев.
     nlohmann::json&       Raw()       { return m_data; }
     const nlohmann::json& Raw() const { return m_data; }

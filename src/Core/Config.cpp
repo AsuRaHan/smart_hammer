@@ -318,6 +318,12 @@ bool Config::Has(const std::string& key) const
     return Find(key) != nullptr;
 }
 
+void Config::MergePatch(const nlohmann::json& patch)
+{
+    std::lock_guard lk(m_mtx);
+    m_data.merge_patch(patch);
+}
+
 const nlohmann::json* Config::Find(const std::string& key) const
 {
     const nlohmann::json* node = &m_data;

@@ -170,7 +170,7 @@
             },
             "my-vpn": {
                 "description": "Example VPN server (replace with your data)",
-                "host": "62.217.283.95",
+                "host": "203.0.113.10",
                 "key": "",
                 "password": "",
                 "port": 22,
