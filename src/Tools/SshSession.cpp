@@ -497,12 +497,12 @@ SshExecResult SshSession::Execute(const std::string& command,
 
 std::string SshSession::ShellEscapeSingleQuotes(const std::string& cmd) {
     // В POSIX sh внутри одинарных кавычек '...' единственный спецсимвол — сама кавычка '.
-    // Она экраниется закрытием кавычки, вставкой ' и открытием снова: '''
+    // Она экраниется закрытием кавычки, вставкой '\' и открытием снова: '\''
     std::string out;
     out.reserve(cmd.size() + 16);
     for (char c : cmd) {
         if (c == '\'') {
-            out += "'\''";
+            out += "'\\''";
         } else {
             out.push_back(c);
         }
