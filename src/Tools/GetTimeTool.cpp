@@ -5,15 +5,13 @@
 #include <sstream>
 #include <string>
 
-#include <spdlog/spdlog.h>
-
 namespace SHam::Systems {
 
 std::string GetTimeTool::getName() const { return "get_time"; }
 
 std::string GetTimeTool::getDescription() const {
-    return "Возвращает текущее локальное время и/или дату.\n"
-           "По умолчанию (без аргументов) возвращает только текущее время в формате ЧЧ:ММ:СС.\n"
+    return "Возвращает текущее локальное время и/или дату компьютера.\n"
+           "По умолчанию (без аргументов) возвращает время в формате ЧЧ:ММ:СС.\n"
            "Чтобы получить дату, передай параметр format: \"date\" или \"datetime\".";
 }
 
