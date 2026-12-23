@@ -30,7 +30,6 @@ static Application* g_appInstance = nullptr;
 static void OnInterrupt(int signum)
 {
     (void)signum;
-    spdlog::info("[Core] Received interrupt signal, stopping");
     if (g_appInstance) {
         g_appInstance->m_running.store(false, std::memory_order_relaxed);
     }
@@ -277,8 +276,11 @@ bool Application::Init()
     }
 
     m_startTime   = std::chrono::steady_clock::now();
+    m_running.store(true, std::memory_order_relaxed);
+    m_startTime   = std::chrono::steady_clock::now();
     m_frameCount  = 0;
     m_initialized = true;
+
 
     spdlog::info("[Core] Ready. tick_hz={} max_frame_ms={} systems={}",
                  tickHz, maxFrameMs, m_systems->Count());

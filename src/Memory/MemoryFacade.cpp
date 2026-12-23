@@ -619,6 +619,7 @@ void MemoryFacade::set_config(const MemoryConfig& cfg) {
 
 void MemoryFacade::save() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!loaded_) return;
     storage_->save();
 }
 

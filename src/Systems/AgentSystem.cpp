@@ -67,7 +67,7 @@ static std::string GenerateServerId(const std::string& url) {
     }
     // пока так. планируется создать менежера инструментов
     m_localTools = {
-        // std::make_shared<GetTimeTool>(),
+        std::make_shared<GetTimeTool>(),
         std::make_shared<ReadFileTool>(),
         std::make_shared<EditFileTool>(),
         std::make_shared<ListDirTool>(),
