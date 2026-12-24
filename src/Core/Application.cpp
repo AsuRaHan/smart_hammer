@@ -5,7 +5,6 @@
 #include "Systems/WebSocketServer.h"
 #include "Systems/AgentSystem.h"
 #include "Systems/MemorySystem.h"
-#include "Rag/RagSystem.h"
 #include "Core/Log.h"
 
 #include <spdlog/spdlog.h>

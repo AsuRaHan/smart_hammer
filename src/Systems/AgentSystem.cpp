@@ -21,7 +21,6 @@
 #include "Tools/WebSearchTool.h"
 #include "Tools/BrowseWebTool.h"
 #include "Tools/GrepTool.h"
-#include "Tools/RagTool.h"
 #include "Systems/MemorySystem.h"
 #include "Tools/MemoryTool.h"
 #include "Tools/DelegateTaskTool.h"
