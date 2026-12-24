@@ -452,7 +452,7 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     }
 
     if (!result.isError && !result.content.empty()) {
-        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning, result.tools);
+        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning, {});
     }
 
     Events::ChatResponse resp;

@@ -10,6 +10,7 @@
 
 import { api } from './utils.js';
 import { settingsPageMainEl, settingsPageStatusEl } from './store.js';
+import { syncVisionUI, isVisionEnabled } from './composer.js';
 
 // --- SCHEMA ---------------------------------------------------------------
 // Покрывает все секции config.json. Вложенные секции (memory.embedder, memory.hnsw,
@@ -452,6 +453,11 @@ async function loadConfig() {
     try {
         const data = await api('GET', '/api/config');   // api() уже проверяет r.ok
         if (data && typeof data === 'object') _configValues = data;
+        // Синхронизируем видимость режима картинок с llm.vision.
+        if (data && data.llm && data.llm.vision !== undefined) {
+            state.visionEnabled = Boolean(data.llm.vision);
+        }
+        syncVisionUI();
     } catch (_) {
         // API недоступен при тестировании фронтенда в браузере — показываем дефолты из SCHEMA.
     }
@@ -538,6 +544,15 @@ function closeSettingsPage() {
 // --- Wiring ---------------------------------------------------------------
 loadConfig();
 loadWorkingDir();
+
+// Синхронизация видимости режима картинок с llm.vision.
+// При изменении checkbox 'vision' в настройках — сразу обновляем UI.
+const _visionCheckbox = document.querySelector('input.settings-input.settings-checkbox[data-field="llm.vision"]');
+if (_visionCheckbox) {
+    _visionCheckbox.addEventListener('change', () => {
+        syncVisionUI();
+    });
+}
 
 const saveBtn = document.querySelector('#settings-page-save');
 if (saveBtn) saveBtn.addEventListener('click', saveConfig);

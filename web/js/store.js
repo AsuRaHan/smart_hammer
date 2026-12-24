@@ -54,6 +54,12 @@ export const state = {
     reconnectDelay: 1000,
     reconnectTimer: null,
 
+    // Флаг видимости функции прикрепления картинок в UI.
+    // Источник: llm.vision в config.json (через /api/config).
+    // true  → пользователь может прикреплять картинки.
+    // false → прикрепление картинок заблокировано (UI скрыта/отключена).
+    visionEnabled: true,
+
     // Список инструментов (из broadcast tools_list).
     toolsList: [],
 };
