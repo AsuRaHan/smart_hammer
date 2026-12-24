@@ -39,7 +39,10 @@
         "timeout_sec": 120,
         "top_k": 40,
         "top_p": 0.95,
-        "vision": true
+        "vision": true,
+        "cache_prompt": true,
+        "id_slot": -1,
+        "context_economy": true
     },
     "log": {
         "file": "log.txt",

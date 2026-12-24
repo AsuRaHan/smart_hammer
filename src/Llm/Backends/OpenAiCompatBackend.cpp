@@ -48,6 +48,13 @@ nlohmann::json BuildBody(const Request& req)
             {"include_usage", true}
         }},
     };
+    // Передача параметров KV-кэша llama.cpp (OpenAI-совместимый бэкенд).
+    if (req.cachePrompt) {
+        body["cache_prompt"] = true;
+    }
+    if (req.idSlot >= 0) {
+        body["id_slot"] = req.idSlot;
+    }
     if (!req.tools.empty()) {
         nlohmann::json tools = nlohmann::json::array();
         for (const auto& t : req.tools) {

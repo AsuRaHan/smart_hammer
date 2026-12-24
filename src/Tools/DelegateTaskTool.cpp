@@ -96,6 +96,12 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
         "  2. НЕ коммить и НЕ пушь в git.\n"
         "  3. Когда задача выполнена, сразу выдай лаконичный структурированный отчёт для основного агента.";
 
+    // Если основной чат использует фиксированный слот KV-кэша, субагент работает
+    // в соседнем слоте, чтобы не вытеснять KV-кэш основного чата из VRAM.
+    if (m_baseConfig.idSlot >= 0) {
+        subCfg.idSlot = m_baseConfig.idSlot + 1;
+    }
+
     // 2. Копируем инструменты, исключая сам delegate_task (защита от рекурсии)
     std::vector<std::shared_ptr<ITool>> subTools;
     subTools.reserve(m_sharedTools.size());

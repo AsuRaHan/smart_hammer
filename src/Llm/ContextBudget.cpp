@@ -33,6 +33,8 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
 
     const std::size_t systemAndTools = params.systemPromptBytes + params.toolsSchemaBytes;
 
+    // Расчёт объёма всей истории БЕЗ сжатия (старые tool-результаты считаем целиком).
+    std::size_t rawHistoryTokens = 0;
     auto estimateMsgTokens = [&](const BudgetMessage& m, bool stub) -> std::size_t {
         if (m.role == "tool" && stub) return params.kStubMaxChars / params.kBytesPerToken + 32;
         std::size_t bytes = m.content.size();
@@ -40,8 +42,20 @@ BudgetResult ComputeBudget(const std::vector<BudgetMessage>& history, const Budg
         bytes += 64;
         return bytes / params.kBytesPerToken;
     };
+    for (const auto& m : history) rawHistoryTokens += estimateMsgTokens(m, false);
 
-    auto stubTool = ComputeStubMask(history, params.recentToolResultsFull);
+    // --- Умный порог экономайзера ---
+    // Если экономайзер выключен — старые tool-результаты не сжимаем вообще,
+    // чтобы префикс промпта для KV-кэша оставался 100% неизменным.
+    std::vector<bool> stubTool(history.size(), false);
+    if (params.contextEconomy) {
+        const std::size_t totalWithoutStub = systemAndTools + rawHistoryTokens;
+        // Если общий объём меньше 75% от promptBudget — не сжимаем, чтобы сохранить
+        // 100% совпадение префикса для KV-кэша llama-server между ходами.
+        if (totalWithoutStub >= (promptBudget * 75 / 100)) {
+            stubTool = ComputeStubMask(history, params.recentToolResultsFull);
+        }
+    }
     std::size_t stubbedToolResults = 0;
     for (const bool stub : stubTool) stubbedToolResults += stub;
     std::size_t accumulated = 0;

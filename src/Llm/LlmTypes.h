@@ -72,6 +72,8 @@ struct Request {
     int                   seed        = -1;
     int                   repeatLastN = 64;
     bool                  stream      = true;
+    bool                  cachePrompt = true;   // LLM-совместимый флаг cache_prompt
+    int                   idSlot      = -1;     // слот KV-кэша (-1 = не передавать)
 };
 
 // ── Результат подсчёта токенов ─────────────────────────────────────────────

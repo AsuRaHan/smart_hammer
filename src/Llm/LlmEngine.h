@@ -57,6 +57,9 @@ struct EngineConfig {
     int         nCtx = 262144;
     int         safetyMargin = 4000;
     int         recentToolResultsFull = 6;
+    bool        cachePrompt = true;   // LLM-совместимый флаг cache_prompt
+    int         idSlot = -1;          // слот KV-кэша (-1 = не передавать)
+    bool        contextEconomy = true; // включает экономайзер контекста
 };
 
 class LlmEngine {

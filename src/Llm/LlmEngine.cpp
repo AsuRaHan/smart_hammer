@@ -113,7 +113,8 @@ TokenCount LlmEngine::EstimateUsage(const Events::ChatMessage& input, const std:
 
     const BudgetParams params{
         (size_t)m_cfg.nCtx, (size_t)m_cfg.maxTokens, (size_t)m_cfg.safetyMargin,
-        (size_t)m_cfg.recentToolResultsFull, (size_t)m_cfg.systemPrompt.size(), schemaBytes
+        (size_t)m_cfg.recentToolResultsFull, (size_t)m_cfg.systemPrompt.size(), schemaBytes,
+        m_cfg.contextEconomy
     };
     const BudgetResult budget = ComputeBudget(budgetHistory, params);
 
@@ -484,7 +485,8 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
 
     const BudgetParams params{
         (size_t)m_cfg.nCtx, (size_t)m_cfg.maxTokens, (size_t)m_cfg.safetyMargin,
-        (size_t)m_cfg.recentToolResultsFull, (size_t)m_cfg.systemPrompt.size(), schemaBytes
+        (size_t)m_cfg.recentToolResultsFull, (size_t)m_cfg.systemPrompt.size(), schemaBytes,
+        m_cfg.contextEconomy
     };
     const BudgetResult budget = ComputeBudget(budgetHistory, params);
 
@@ -508,6 +510,8 @@ Request LlmEngine::BuildRequest(const Events::ChatMessage& input, const std::vec
     request.frequencyPenalty = m_cfg.frequencyPenalty;
     request.seed = m_cfg.seed;
     request.repeatLastN = m_cfg.repeatLastN;
+    request.cachePrompt = m_cfg.cachePrompt;
+    request.idSlot     = m_cfg.idSlot;
     // --- ЛОГИРОВАНИЕ ПРОМПТА ДЛЯ ДЕБАГА ---
     // if (spdlog::get_level() <= spdlog::level::debug) {
     //     std::ofstream dump("last_prompt.json");

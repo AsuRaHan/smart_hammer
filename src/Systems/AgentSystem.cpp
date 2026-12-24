@@ -151,6 +151,9 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.vision           = ctx.config.Get<bool>("llm.vision", true);
     m_llmConfig.nCtx             = ctx.config.Get<int>("llm.n_ctx", 262144);
     m_llmConfig.safetyMargin     = ctx.config.Get<int>("llm.safety_margin", 4000);
+    m_llmConfig.cachePrompt      = ctx.config.Get<bool>("llm.cache_prompt", true);
+    m_llmConfig.idSlot           = ctx.config.Get<int>("llm.id_slot", -1);
+    m_llmConfig.contextEconomy   = ctx.config.Get<bool>("llm.context_economy", true);
     // --- Локальные тулы (по одному классу на файл).
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный

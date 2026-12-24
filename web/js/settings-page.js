@@ -89,6 +89,9 @@ const SCHEMA = [
             { key: 'top_k', label: 'Top k', type: 'number', min: 0, max: 100, step: 1, title: 'Сколько кандидатов выбирать для следующего слова (0…100).' },
             { key: 'top_p', label: 'Top p', type: 'number', min: 0, max: 1, step: 0.01, title: 'Верхний порог вероятности для выбора слова (0…1).' },
             { key: 'vision', label: 'Vision', type: 'checkbox', title: 'Разрешить модели видеть картинки.' },
+            { key: 'context_economy', label: 'Экономайзер контекста', type: 'checkbox', title: 'Сжимать старые результаты инструментов при заполнении окна >75%. Выключите для максимального попадания в KV-кэш.' },
+            { key: 'cache_prompt', label: 'Cache prompt (llama.cpp)', type: 'checkbox', title: 'Удерживать KV-кэш промпта на сервере между запросами.' },
+            { key: 'id_slot', label: 'ID слота KV-кэша', type: 'number', min: -1, max: 64, step: 1, title: '-1 = автовыбор сервером; >= 0 = фиксированный слот (субагенты используют id_slot + 1).' },
         ],
     },
     {

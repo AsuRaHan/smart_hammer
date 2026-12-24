@@ -46,6 +46,10 @@ struct BudgetParams {
     std::size_t systemPromptBytes = 0;
     std::size_t toolsSchemaBytes  = 0;   // суммарный размер схем инструментов
 
+    // Экономайзер контекста: true = сжимать старые tool-результаты при необходимости,
+    // false = старые tool-результаты не сжимаются (только отсечение с начала истории).
+    bool contextEconomy = true;
+
     // Константы расчёта бюджета контекста (вынесены из BuildMessages)
     static constexpr std::size_t kStubMaxChars     = 240;
     static constexpr std::size_t kBytesPerToken    = 3;
