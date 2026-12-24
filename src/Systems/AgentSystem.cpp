@@ -81,13 +81,6 @@ static std::string GenerateServerId(const std::string& url) {
         std::make_shared<BrowseWebTool>()
     };
 
-    // RAG-инструмент — только если RagSystem зарегистрирована (rag.enabled).
-    // Вынесен из инициализатора: ternary с std::make_shared ломает
-    // vector(initializer_list) на MSVC 14.44 (VS Build Tools 2022).
-    // if (auto* rag = ctx.systems.Get<SHam::RagSystem>()) {
-    //     m_localTools.push_back(std::make_shared<RagTool>(rag));
-    // }
-
     // Долговременная память — только если MemorySystem зарегистрирована (memory.enabled).
     // LongTermMemory* передаём напрямую (как WebSearchTool — apiKey). nullptr — тул сам это обрабатывает.
     if (auto* memory = ctx.systems.Get<SHam::Systems::MemorySystem>()) {
