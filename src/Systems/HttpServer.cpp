@@ -279,11 +279,13 @@ bool HttpServer::Init(Core::SystemContext& ctx)
 
         auto changed = enable ? engine->EnableTools(names) : engine->DisableTools(names);
 
-        // Синхронизируем актуальный список включённых тулов с config.json
+        // Синхронизируем актуальный список включённых ЛОКАЛЬНЫХ тулов с config.json.
+        // MCP-инструменты не сохраняем сюда: их состояние управляется сервером MCP,
+        // а tools.default_enabled — только для локальных тулов (и только включённых).
         if (m_cfg) {
             nlohmann::json enabledArr = nlohmann::json::array();
             for (const auto& e : engine->AllToolEntries()) {
-                if (e.enabled) enabledArr.push_back(e.name);
+                if (e.enabled && e.kind == "local") enabledArr.push_back(e.name);
             }
             m_cfg->Set("tools.default_enabled", enabledArr);
             m_cfg->Save();

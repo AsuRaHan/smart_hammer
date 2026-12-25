@@ -202,7 +202,7 @@ function readFieldValue(field, inp) {
     if (type === 'readonly') return null;
 
     if (type === 'checkbox') {
-        return inp.checked ? true : '';
+        return inp.checked ? true : false;
     }
 
     if (type === 'array') {

@@ -341,6 +341,7 @@ export function completeToolCall({ callId, result, isError = false }) {
     if (!el) return;
 
     if (isError && !el.classList.contains('msg__tool--err')) el.classList.add('msg__tool--err');
+    else if (!isError && el.classList.contains('msg__tool--err')) el.classList.remove('msg__tool--err');
 
     // Убираем старый результат (если был) и рисуем свежий — вместе с аргументами.
     el.querySelectorAll('.msg__tool__result').forEach(n => n.remove());
@@ -668,7 +669,7 @@ function renderEditDiff(args) {
         const line = document.createElement('div');
         line.className = `diff-line diff-line--${row.type}`;
         const prefix = row.type === 'del' ? '-' : row.type === 'add' ? '+' : ' ';
-        const content = escapeHTML(row.old ?? row.new ?? '');
+        const content = row.old ?? row.new ?? '';
         line.textContent = prefix + content;
         body.appendChild(line);
     }

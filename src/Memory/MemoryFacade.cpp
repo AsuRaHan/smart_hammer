@@ -434,14 +434,72 @@ bool MemoryFacade::link(MemoryId from, MemoryId to, LinkType type) {
     if (!cfg_.enabled) return false;
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
-    return linker_->link(from, to, type);
+    bool ok = linker_->link(from, to, type);
+    if (ok) {
+        // Сохраняем связь в storage_: иначе после рестарта она пропадёт.
+        auto rec_opt = storage_->get(from);
+        if (rec_opt) {
+            Record rec = *rec_opt;
+            bool added = false;
+            switch (type) {
+                case LinkType::kReference:
+                    if (std::find(rec.references.begin(), rec.references.end(), to) == rec.references.end()) {
+                        rec.references.push_back(to);
+                        added = true;
+                    }
+                    break;
+                case LinkType::kDependency:
+                    if (std::find(rec.dependencies.begin(), rec.dependencies.end(), to) == rec.dependencies.end()) {
+                        rec.dependencies.push_back(to);
+                        added = true;
+                    }
+                    break;
+                case LinkType::kRequiredBy:
+                    if (std::find(rec.required_by.begin(), rec.required_by.end(), to) == rec.required_by.end()) {
+                        rec.required_by.push_back(to);
+                        added = true;
+                    }
+                    break;
+            }
+            if (added) {
+                storage_->update(from, rec);
+            }
+        }
+    }
+    return ok;
 }
 
 bool MemoryFacade::unlink(MemoryId from, MemoryId to, LinkType type) {
     if (!cfg_.enabled) return false;
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     ensure_loaded();
-    return linker_->unlink(from, to, type);
+    bool ok = linker_->unlink(from, to, type);
+    if (ok) {
+        // Удаляем связь из storage_: иначе после рестарта она вернётся.
+        auto rec_opt = storage_->get(from);
+        if (rec_opt) {
+            Record rec = *rec_opt;
+            bool removed = false;
+            // Избегаем объявлений после case-меток (недопустимо в C++).
+            std::vector<MemoryId>* target = nullptr;
+            switch (type) {
+                case LinkType::kReference:  target = &rec.references;  break;
+                case LinkType::kDependency: target = &rec.dependencies; break;
+                case LinkType::kRequiredBy: target = &rec.required_by;  break;
+            }
+            if (target) {
+                auto it = std::find(target->begin(), target->end(), to);
+                if (it != target->end()) {
+                    target->erase(it);
+                    removed = true;
+                }
+            }
+            if (removed) {
+                storage_->update(from, rec);
+            }
+        }
+    }
+    return ok;
 }
 
 std::vector<Entry> MemoryFacade::related(MemoryId id, int top_k) const {

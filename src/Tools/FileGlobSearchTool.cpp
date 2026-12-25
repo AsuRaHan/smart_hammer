@@ -12,6 +12,19 @@ namespace fs = std::filesystem;
 
 namespace SHam::Systems {
 
+// Пропускаем тяжёлые и служебные каталоги.
+bool IsSkippedDir(const std::string& name) {
+    static const char* kSkip[] = {
+        ".git", ".svn", ".hg", ".vs", ".vscode", ".idea",
+        "node_modules", "build", "Build", "out", "Out",
+        "bin", "Bin", "obj", "Obj", "Debug", "Release",
+        "x64", "x86", "dist", "target", ".cache",
+        "__pycache__", ".venv", "venv", "data"
+    };
+    for (const char* s : kSkip) if (name == s) return true;
+    return false;
+}
+
 std::string FileGlobSearchTool::getName() const { return "file_glob_search"; }
 
 std::string FileGlobSearchTool::getDescription() const {
@@ -76,22 +89,42 @@ std::string FileGlobSearchTool::execute(const nlohmann::json& args) const {
                     root.string(), regex_body);
 
         std::vector<std::string> found;
-        for (const auto& entry : fs::recursive_directory_iterator(
-                 root, fs::directory_options::skip_permission_denied)) {
-            if (!entry.is_regular_file()) continue;
+        fs::recursive_directory_iterator it(
+            root, fs::directory_options::skip_permission_denied);
+        fs::recursive_directory_iterator end;
+        std::error_code ec;
 
-            std::string rel = fs::path(entry.path())
-                                  .lexically_relative(root)
-                                  .generic_string();
+        while (it != end) {
+            const fs::path p = it->path();
 
-            if (std::regex_match(rel, file_regex)) {
-                found.push_back(std::move(rel));
+            // Пропускаем тяжёлые и служебные каталоги (как в GrepTool).
+            if (IsSkippedDir(p.filename().string())) {
+                it.disable_recursion_pending();
+                it.increment(ec);
+                ec.clear();
+                continue;
             }
+
+            if (it->is_directory(ec)) {
+                it.increment(ec);
+                if (ec) continue;
+                continue;
+            }
+
+            if (it->is_regular_file(ec)) {
+                std::string rel = p.lexically_relative(root).generic_string();
+                if (std::regex_match(rel, file_regex)) {
+                    found.push_back(std::move(rel));
+                }
+            }
+
+            it.increment(ec);
+            ec.clear();
         }
 
         if (found.empty()) {
             nlohmann::json j;
-            j["result"] = "Не найдено файлов по паттерну '" + pattern + "'.";
+            j["result"] = "Не найдено файлов по паттерну '" + pattern + ".";
             return j.dump();
         }
 

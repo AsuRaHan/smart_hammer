@@ -2,6 +2,7 @@
 #include "Llm/LoopDetector.h"
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
+#include <algorithm>
 #include <exception>
 #include <fstream>
 
@@ -206,7 +207,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                         m_onDelta(d);
                     }
                 } else if (c.kind == ChunkKind::Reasoning) {
-                    if (iterReasoning.size() > static_cast<std::size_t>(m_cfg.maxReasoningChars)) {
+                    if (m_cfg.reasoningOverflowEnabled &&
+                        iterReasoning.size() > static_cast<std::size_t>(m_cfg.maxReasoningChars)) {
                         stopped = true;
                         stopReason = StopReason::ReasoningOverflow;
                         return false;
@@ -334,16 +336,16 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
                 //    Работает только если reasoning_overflow_enabled = true.
                 if (m_cfg.reasoningOverflowEnabled && stopReason == StopReason::ReasoningOverflow) {
                     ++overflowCount;
-                    constexpr int kMaxReasoningOverflows = 3;
+                    const int maxOverflows = std::max(1, m_cfg.reasoningOverflowMaxCount);
 
                     spdlog::warn("[LlmEngine] Reasoning overflow ({}/{}, chars={})",
-                                 overflowCount, kMaxReasoningOverflows, iterReasoning.size());
+                                 overflowCount, maxOverflows, iterReasoning.size());
 
                     finalReasoning += iterReasoning;
 
-                    if (overflowCount > kMaxReasoningOverflows) {
+                    if (overflowCount > maxOverflows) {
                         out.isError = true;
-                        out.content = "Лимит размышлений превышен " + std::to_string(kMaxReasoningOverflows) +
+                        out.content = "Лимит размышлений превышен " + std::to_string(maxOverflows) +
                                       " раз подряд — модель не смогла перейти к действию. Упростите запрос или увеличьте max_reasoning_chars.";
                         out.reasoning = finalReasoning;
                         out.tools = std::move(collected);
