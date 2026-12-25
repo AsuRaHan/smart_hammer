@@ -331,7 +331,8 @@ LlmEngine::ThinkResult LlmEngine::Chat(const Events::ChatMessage& input, const s
 
                 // 3. Потолок размышлений — НЕ loop, а слишком длинный Reasoning.
                 //    Модель получает адекватный пинок, а в UI уходит уведомление.
-                if (stopReason == StopReason::ReasoningOverflow) {
+                //    Работает только если reasoning_overflow_enabled = true.
+                if (m_cfg.reasoningOverflowEnabled && stopReason == StopReason::ReasoningOverflow) {
                     ++overflowCount;
                     constexpr int kMaxReasoningOverflows = 3;
 

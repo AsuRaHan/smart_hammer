@@ -52,7 +52,9 @@ struct EngineConfig {
     int         repeatLastN = 64;
     int         maxToolIterations = 1000;
     bool        loopDetectorEnabled = true;
-    int         maxReasoningChars = 6000;
+    int         maxReasoningChars  = 6000;
+    bool        reasoningOverflowEnabled = true;   // включить механизм ограничения размышлений
+    int         reasoningOverflowMaxCount = 3;     // максимальное количество подряд. перенесён в конфиг
     bool        vision = true;
     int         nCtx = 262144;
     int         safetyMargin = 4000;

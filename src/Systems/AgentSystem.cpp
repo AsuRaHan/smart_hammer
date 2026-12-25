@@ -140,6 +140,8 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.maxToolIterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
     m_llmConfig.loopDetectorEnabled = ctx.config.Get<bool>("llm.loop_detector_enabled", true);
     m_llmConfig.maxReasoningChars   = ctx.config.Get<int>("llm.max_reasoning_chars", 6000);
+    m_llmConfig.reasoningOverflowEnabled = ctx.config.Get<bool>("llm.reasoning_overflow_enabled", true);
+    m_llmConfig.reasoningOverflowMaxCount = ctx.config.Get<int>("llm.reasoning_overflow_max_count", 3);
     m_llmConfig.vision           = ctx.config.Get<bool>("llm.vision", true);
     m_llmConfig.nCtx             = ctx.config.Get<int>("llm.n_ctx", 262144);
     m_llmConfig.safetyMargin     = ctx.config.Get<int>("llm.safety_margin", 4000);

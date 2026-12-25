@@ -88,6 +88,8 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
     subCfg.vision            = false;
     subCfg.loopDetectorEnabled = m_baseConfig.loopDetectorEnabled;
     subCfg.maxReasoningChars   = m_baseConfig.maxReasoningChars;
+    subCfg.reasoningOverflowEnabled = m_baseConfig.reasoningOverflowEnabled;
+    subCfg.reasoningOverflowMaxCount = m_baseConfig.reasoningOverflowMaxCount;
     subCfg.systemPrompt =
         "Ты — автономный субагент-исполнитель проекта Smart Hammer.\n"
         "Тебе поручена конкретная подзадача от основного агента. У тебя чистый контекст.\n"
