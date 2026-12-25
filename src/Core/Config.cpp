@@ -30,7 +30,7 @@ void Config::ApplyDefaults()
     m_data = {
         {"app", {
             {"name", "Smart Hammer"},
-            {"version", "0.3.0"},
+            {"version", "0.3.2"},
             {"working_directory", ""}
         }},
 
