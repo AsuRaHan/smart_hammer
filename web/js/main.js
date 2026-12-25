@@ -7,7 +7,7 @@ import {
 } from './store.js';
 import {
     autoResize, updateSendState, submitMessage, sendChat, sendStop,
-    bindImageHandlers, renderPreviews,
+    bindImageHandlers, renderPreviews, syncVisionUI,
 } from './composer.js';
 import { renderMessages, bindAutoScroll } from './messages.js';
 import {
@@ -23,6 +23,18 @@ async function init() {
     updateSendState();
     renderPreviews();
     connectWS();
+
+    // Синхронизируем видимость режима картинок с llm.vision в config.json.
+    // Если vision=false — прикрепление картинок заблокировано.
+    try {
+        const cfgResp = await api('GET', '/api/config');
+        if (cfgResp && cfgResp.llm && cfgResp.llm.vision !== undefined) {
+            state.visionEnabled = Boolean(cfgResp.llm.vision);
+        }
+        syncVisionUI();
+    } catch (_) {
+        // API недоступен при тестировании фронтенда в браузере — оставляем дефолт.
+    }
 
     await loadChatList();
     if (state.chats.length === 0) await createChat();

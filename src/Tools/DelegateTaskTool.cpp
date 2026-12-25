@@ -88,6 +88,8 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
     subCfg.vision            = false;
     subCfg.loopDetectorEnabled = m_baseConfig.loopDetectorEnabled;
     subCfg.maxReasoningChars   = m_baseConfig.maxReasoningChars;
+    subCfg.reasoningOverflowEnabled = m_baseConfig.reasoningOverflowEnabled;
+    subCfg.reasoningOverflowMaxCount = m_baseConfig.reasoningOverflowMaxCount;
     subCfg.systemPrompt =
         "Ты — автономный субагент-исполнитель проекта Smart Hammer.\n"
         "Тебе поручена конкретная подзадача от основного агента. У тебя чистый контекст.\n"
@@ -95,6 +97,12 @@ std::string DelegateTaskTool::execute(const nlohmann::json& args) const {
         "  1. Выполняй ТОЛЬКО то, что указано в блоке ЗАДАЧА, за минимальное число шагов.\n"
         "  2. НЕ коммить и НЕ пушь в git.\n"
         "  3. Когда задача выполнена, сразу выдай лаконичный структурированный отчёт для основного агента.";
+
+    // Если основной чат использует фиксированный слот KV-кэша, субагент работает
+    // в соседнем слоте, чтобы не вытеснять KV-кэш основного чата из VRAM.
+    if (m_baseConfig.idSlot >= 0) {
+        subCfg.idSlot = m_baseConfig.idSlot + 1;
+    }
 
     // 2. Копируем инструменты, исключая сам delegate_task (защита от рекурсии)
     std::vector<std::shared_ptr<ITool>> subTools;

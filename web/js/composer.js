@@ -18,6 +18,59 @@ export function updateSendState() {
         || !state.activeChatId;
 }
 
+// visionEnabled синхронизируется с llm.vision в config.json.
+// Если false — прикрепление картинок заблокировано: UI скрыта, файлы игнорируются.
+export function isVisionEnabled() {
+    return Boolean(state.visionEnabled === undefined ? true : state.visionEnabled);
+}
+
+// Синхронизирует видимость UI-элементов режима картинок с state.visionEnabled.
+// Вызывается при изменении vision в настройках и при загрузке конфига.
+export function syncVisionUI() {
+    const dropzoneEl = document.getElementById('dropzone');
+    const fileInputEl = document.getElementById('file-input');
+    const visible = isVisionEnabled();
+    if (dropzoneEl) dropzoneEl.style.display = visible ? '' : 'none';
+    if (fileInputEl) fileInputEl.style.display = visible ? '' : 'none';
+    // При отключении vision очищаем pendingImages, чтобы не отправлять старые картинки.
+    if (!visible && state.pendingImages.length > 0) {
+        state.pendingImages = [];
+        renderPreviews();
+        updateSendState();
+    }
+}
+
+// --- UI-стATE для карточек прикреплённых файлов ---------------------------
+// (превью и кнопки «Сжать»/«Удалить») — только если виден режим картинок.
+export function renderPreviews() {
+    composerAttachEl.innerHTML = '';
+    if (!isVisionEnabled()) return;
+    state.pendingImages.forEach((url, i) => {
+        const box = document.createElement('div');
+        box.className = 'attachment';
+        const img = document.createElement('img');
+        img.alt = 'картинка';
+        img.loading = 'lazy';
+        img.src = url;
+        // Кнопка «Сжать» — сжимает картинку по требованию пользователя.
+        const squashBtn = document.createElement('button');
+        squashBtn.type = 'button';
+        squashBtn.className = 'attachment__squash';
+        squashBtn.title = 'Сжать (уменьшить размер перед отправкой)';
+        squashBtn.textContent = '⤓';
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'attachment__remove';
+        removeBtn.title = 'Удалить';
+        removeBtn.textContent = '×';
+        squashBtn.addEventListener('click', () => compressImageOnAttachment(i));
+        removeBtn.addEventListener('click', () => removeImage(i));
+        box.append(img, squashBtn, removeBtn);
+        composerAttachEl.appendChild(box);
+    });
+    if (isVisionEnabled()) dropzone.style.display = state.pendingImages.length ? '' : 'none';
+}
+
 export function submitMessage() {
     if (sendBtn.disabled) return;
     sendChat(inputEl.value);
@@ -87,6 +140,8 @@ function dataSizeOf(url) {
 }
 
 export async function handleFiles(files) {
+    // Если vision отключено — прикрепление картинок заблокировано.
+    if (!isVisionEnabled()) return;
     if (!files?.length) return;
     const urls = [];
     for (const f of files) {
@@ -140,34 +195,6 @@ export async function compressImageOnAttachment(i) {
     }
 }
 
-export function renderPreviews() {
-    composerAttachEl.innerHTML = '';
-    state.pendingImages.forEach((url, i) => {
-        const box = document.createElement('div');
-        box.className = 'attachment';
-        const img = document.createElement('img');
-        img.alt = 'картинка';
-        img.loading = 'lazy';
-        img.src = url;
-        // Кнопка «Сжать» — сжимает картинку по требованию пользователя.
-        const squashBtn = document.createElement('button');
-        squashBtn.type = 'button';
-        squashBtn.className = 'attachment__squash';
-        squashBtn.title = 'Сжать (уменьшить размер перед отправкой)';
-        squashBtn.textContent = '⤓';
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'attachment__remove';
-        removeBtn.title = 'Удалить';
-        removeBtn.textContent = '×';
-        squashBtn.addEventListener('click', () => compressImageOnAttachment(i));
-        removeBtn.addEventListener('click', () => removeImage(i));
-        box.append(img, squashBtn, removeBtn);
-        composerAttachEl.appendChild(box);
-    });
-    dropzone.style.display = state.pendingImages.length ? '' : 'none';
-}
-
 export function removeImage(i) {
     if (i < 0 || i >= state.pendingImages.length) return;
     state.pendingImages.splice(i, 1);
@@ -176,6 +203,12 @@ export function removeImage(i) {
 }
 
 export function bindImageHandlers() {
+    // Если vision отключено — прикрепление картинок заблокировано.
+    if (!isVisionEnabled()) {
+        fileInput.style.display = 'none';
+        dropzone.style.display = 'none';
+        return;
+    }
     fileInput.addEventListener('change', () => {
         handleFiles(fileInput.files);
         fileInput.value = '';

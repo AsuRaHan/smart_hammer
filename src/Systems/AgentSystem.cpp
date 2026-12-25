@@ -21,7 +21,6 @@
 #include "Tools/WebSearchTool.h"
 #include "Tools/BrowseWebTool.h"
 #include "Tools/GrepTool.h"
-#include "Tools/RagTool.h"
 #include "Systems/MemorySystem.h"
 #include "Tools/MemoryTool.h"
 #include "Tools/DelegateTaskTool.h"
@@ -82,13 +81,6 @@ static std::string GenerateServerId(const std::string& url) {
         std::make_shared<BrowseWebTool>()
     };
 
-    // RAG-инструмент — только если RagSystem зарегистрирована (rag.enabled).
-    // Вынесен из инициализатора: ternary с std::make_shared ломает
-    // vector(initializer_list) на MSVC 14.44 (VS Build Tools 2022).
-    // if (auto* rag = ctx.systems.Get<SHam::RagSystem>()) {
-    //     m_localTools.push_back(std::make_shared<RagTool>(rag));
-    // }
-
     // Долговременная память — только если MemorySystem зарегистрирована (memory.enabled).
     // LongTermMemory* передаём напрямую (как WebSearchTool — apiKey). nullptr — тул сам это обрабатывает.
     if (auto* memory = ctx.systems.Get<SHam::Systems::MemorySystem>()) {
@@ -148,9 +140,14 @@ static std::string GenerateServerId(const std::string& url) {
     m_llmConfig.maxToolIterations = ctx.config.Get<int>("llm.max_tool_iterations", 1000);
     m_llmConfig.loopDetectorEnabled = ctx.config.Get<bool>("llm.loop_detector_enabled", true);
     m_llmConfig.maxReasoningChars   = ctx.config.Get<int>("llm.max_reasoning_chars", 6000);
+    m_llmConfig.reasoningOverflowEnabled = ctx.config.Get<bool>("llm.reasoning_overflow_enabled", true);
+    m_llmConfig.reasoningOverflowMaxCount = ctx.config.Get<int>("llm.reasoning_overflow_max_count", 3);
     m_llmConfig.vision           = ctx.config.Get<bool>("llm.vision", true);
     m_llmConfig.nCtx             = ctx.config.Get<int>("llm.n_ctx", 262144);
     m_llmConfig.safetyMargin     = ctx.config.Get<int>("llm.safety_margin", 4000);
+    m_llmConfig.cachePrompt      = ctx.config.Get<bool>("llm.cache_prompt", true);
+    m_llmConfig.idSlot           = ctx.config.Get<int>("llm.id_slot", -1);
+    m_llmConfig.contextEconomy   = ctx.config.Get<bool>("llm.context_economy", true);
     // --- Локальные тулы (по одному классу на файл).
     //      member (а не локальный вектор в теле Init): на MSVC 14.44 локальное
     //      "std::vector<std::unique_ptr<ITool>>" ломает сборку через сломанный
@@ -457,7 +454,7 @@ void AgentSystem::HandleTask(const Events::ChatMessage& ev)
     }
 
     if (!result.isError && !result.content.empty()) {
-        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning, result.tools);
+        m_store->AppendAssistantMessage(ev.chatId, result.content, result.reasoning, {});
     }
 
     Events::ChatResponse resp;

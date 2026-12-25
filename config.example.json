@@ -23,6 +23,8 @@
         "frequency_penalty": 0.0,
         "loop_detector_enabled": true,
         "max_reasoning_chars": 6000,
+        "reasoning_overflow_enabled": true,
+        "reasoning_overflow_max_count": 3,
         "max_tokens": 262144,
         "max_tool_iterations": 1000,
         "min_p": 0.05,
@@ -39,7 +41,10 @@
         "timeout_sec": 120,
         "top_k": 40,
         "top_p": 0.95,
-        "vision": true
+        "vision": true,
+        "cache_prompt": true,
+        "id_slot": -1,
+        "context_economy": true
     },
     "log": {
         "file": "log.txt",
@@ -83,64 +88,6 @@
         },
         "max_memory_bytes": 4096,
         "recall_k": 5
-    },
-    "rag": {
-        "embedder": {
-            "api_key": "",
-            "base_url": "http://localhost:8080/v1/embeddings",
-            "batch_size": 16,
-            "mode": "remote",
-            "model": "Ornith-1.5-9B",
-            "timeout_sec": 60
-        },
-        "enabled": false,
-        "index": {
-            "chunking": {
-                "chunk_overlap": 150,
-                "chunk_size": 1000,
-                "min_chunk_size": 80
-            },
-            "dir": "data/rag",
-            "hnsw": {
-                "M": 16,
-                "ef_construction": 200,
-                "ef_search": 64
-            },
-            "hybrid": {
-                "enabled": true,
-                "keyword_weight": 0.15
-            },
-            "incremental": true,
-            "sources": {
-                "exclude_globs": [
-                    "build/**",
-                    "data/**",
-                    "third_party/**",
-                    "**/*.min.*",
-                    "**/.git/**"
-                ],
-                "include_ext": [
-                    ".cpp",
-                    ".h",
-                    ".hpp",
-                    ".c",
-                    ".cc",
-                    ".md",
-                    ".json",
-                    ".bat",
-                    ".ps1"
-                ],
-                "include_globs": [
-                    "src/**",
-                    "*.md",
-                    "*.json",
-                    "*.bat"
-                ],
-                "max_file_bytes": 1048576
-            },
-            "top_k": 4
-        },
-        "threshold": 0.35
     },
     "realtime": {
         "max_frame_ms": 250,

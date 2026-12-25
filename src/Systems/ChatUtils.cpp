@@ -31,7 +31,6 @@ std::optional<DataUrl> ParseDataUrl(std::string_view dataUrl)
     const auto semi = header.find(';');
     if (semi == std::string_view::npos)      return std::nullopt;
     if (header.substr(semi + 1, 6) != "base64") return std::nullopt;
-    if (header[semi + 7] != ',')             return std::nullopt;
 
     out.base64 = std::string(dataUrl.substr(comma + 1));
     if (out.base64.empty()) return std::nullopt;

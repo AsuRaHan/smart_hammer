@@ -539,11 +539,13 @@ void WebSocketServer::HandleToolToggle(const std::string& clientId,
     nlohmann::json result;
     if (action == "enable") {
         auto enabled = engine->EnableTools(toolNames);
-        // Сохраняем в конфиг секцию tools.default_enabled, если она не задана.
-        // Если список уже был включён — это де-факто текущий набор включённых тулов.
+        // Сохраняем в конфиг секцию tools.default_enabled (только локальные тулы).
+        // Если список ещё не зафиксирован — фиксируем текущий набор включённых локальных тулов.
         if (!m_systems->GetConfig().Has("tools.default_enabled")) {
             nlohmann::json def = nlohmann::json::array();
-            for (const auto& n : enabled) def.push_back(n);
+            for (const auto& e : engine->AllToolEntries()) {
+                if (e.enabled && e.kind == "local") def.push_back(e.name);
+            }
             m_systems->GetConfig().Set("tools.default_enabled", def);
             m_systems->GetConfig().Save();
         }
@@ -551,7 +553,14 @@ void WebSocketServer::HandleToolToggle(const std::string& clientId,
             {"payload", {{"success", true}, {"action", "enable"}, {"tools", enabled}}}};
     } else { // action == "disable"
         auto disabled = engine->DisableTools(toolNames);
-        // Забаненные тулы (tools.disabled) выключать нельзя — Registry их не трогает.
+        // Обновляем список tools.default_enabled: пересчитываем все текущие включённые
+        // локальные тулы (MCP-инструменты не храним в tools.default_enabled).
+        nlohmann::json def = nlohmann::json::array();
+        for (const auto& e : engine->AllToolEntries()) {
+            if (e.enabled && e.kind == "local") def.push_back(e.name);
+        }
+        m_systems->GetConfig().Set("tools.default_enabled", def);
+        m_systems->GetConfig().Save();
         result = nlohmann::json{{"type", "tool_result"},
             {"payload", {{"success", true}, {"action", "disable"}, {"tools", disabled}}}};
     }

@@ -836,7 +836,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     color: var(--code-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    max-height: 360px;
+    /* max-height: 360px; */
     overflow-y: auto;
 }
 .msg__tool--err .msg__tool__body { color: var(--err); }

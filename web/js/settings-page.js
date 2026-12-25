@@ -10,6 +10,7 @@
 
 import { api } from './utils.js';
 import { settingsPageMainEl, settingsPageStatusEl } from './store.js';
+import { syncVisionUI, isVisionEnabled } from './composer.js';
 
 // --- SCHEMA ---------------------------------------------------------------
 // Покрывает все секции config.json. Вложенные секции (memory.embedder, memory.hnsw,
@@ -89,6 +90,9 @@ const SCHEMA = [
             { key: 'top_k', label: 'Top k', type: 'number', min: 0, max: 100, step: 1, title: 'Сколько кандидатов выбирать для следующего слова (0…100).' },
             { key: 'top_p', label: 'Top p', type: 'number', min: 0, max: 1, step: 0.01, title: 'Верхний порог вероятности для выбора слова (0…1).' },
             { key: 'vision', label: 'Vision', type: 'checkbox', title: 'Разрешить модели видеть картинки.' },
+            { key: 'context_economy', label: 'Экономайзер контекста', type: 'checkbox', title: 'Сжимать старые результаты инструментов при заполнении окна >75%. Выключите для максимального попадания в KV-кэш.' },
+            { key: 'cache_prompt', label: 'Cache prompt (llama.cpp)', type: 'checkbox', title: 'Удерживать KV-кэш промпта на сервере между запросами.' },
+            { key: 'id_slot', label: 'ID слота KV-кэша', type: 'number', min: -1, max: 64, step: 1, title: '-1 = автовыбор сервером; >= 0 = фиксированный слот (субагенты используют id_slot + 1).' },
         ],
     },
     {
@@ -119,8 +123,6 @@ const SCHEMA = [
             { key: 'max_memory_bytes', label: 'Max memory bytes', type: 'number', min: 0, max: 10000000000, step: 1, title: 'Максимальный размер памяти в байтах.' },
             { key: 'recall_k', label: 'Recall k', type: 'number', min: 0, max: 100, step: 1, title: 'Сколько заметок возвращать при поиске (0…100).' },
             { key: 'dim', label: 'Dim (размер вектора)', type: 'number', min: 1, max: 100000, step: 1, title: 'Размерность векторов эмбеддера (например 1536).' },
-            { key: 'hnsw', label: 'HNSW', type: 'checkbox', title: 'Использовать индекс HNSW для быстрого поиска по памяти.' },
-            { key: 'hybrid', label: 'Hybrid', type: 'checkbox', title: 'Использовать гибридный поиск (вектор + ключевые слова).' },
             {
                 title: 'Embedder',
                 section: 'memory.embedder',
@@ -154,66 +156,7 @@ const SCHEMA = [
             },
         ],
     },
-    {
-        title: 'RAG',
-        section: 'rag',
-        fields: [
-            { key: 'enabled', label: 'Включить RAG', type: 'checkbox', title: 'Включает генерацию ответов из ваших документов.' },
-            { key: 'threshold', label: 'Threshold (порог релевантности)', type: 'number', min: 0, max: 1, step: 0.01, title: 'Порог совпадения: чем выше, тем увереннее модель берёт ответ из документов (0…1).' },
-            {
-                title: 'Index',
-                section: 'rag.index',
-                nested: true,
-                fields: [
-                    { key: 'dir', label: 'Dir', type: 'text', title: 'Папка с документами для RAG (относительно папки программы).' },
-                    { key: 'threshold', label: 'Threshold', type: 'number', min: 0, max: 1, step: 0.01, title: 'Порог релевантности ответа из документов (0…1).' },
-                    { key: 'dim', label: 'Dim (размер вектора)', type: 'number', min: 1, max: 100000, step: 1, title: 'Размерность векторов эмбеддера (должна совпадать с памятью).' },
-                    { key: 'top_k', label: 'Top k', type: 'number', min: 0, max: 100, step: 1, title: 'Сколько фрагментов документов брать в ответ (0…100).' },
-                    { key: 'incremental', label: 'Incremental', type: 'checkbox', title: 'Индексировать документы инкрементально (без перестройки всего).' },
-                    {
-                        title: 'Chunking',
-                        section: 'rag.index.chunking',
-                        nested: true,
-                        fields: [
-                            { key: 'chunk_overlap', label: 'chunk_overlap', type: 'number', min: 0, max: 10000, step: 1, title: 'Насколько фрагменты могут перекрываться (0…10000).' },
-                            { key: 'chunk_size', label: 'chunk_size', type: 'number', min: 100, max: 100000, step: 1, title: 'Размер одного фрагмента документа.' },
-                            { key: 'min_chunk_size', label: 'min_chunk_size', type: 'number', min: 1, max: 100000, step: 1, title: 'Минимальный размер фрагмента.' },
-                        ],
-                    },
-                    {
-                        title: 'HNSW',
-                        section: 'rag.index.hnsw',
-                        nested: true,
-                        fields: [
-                            { key: 'M', label: 'M', type: 'number', min: 1, max: 100, step: 1, title: 'Максимум соседей при построении индекса.' },
-                            { key: 'ef_construction', label: 'ef_construction', type: 'number', min: 1, max: 1000, step: 1, title: 'Размер кучи при построении индекса.' },
-                            { key: 'ef_search', label: 'ef_search', type: 'number', min: 1, max: 1000, step: 1, title: 'Размер кучи при поиске.' },
-                        ],
-                    },
-                    {
-                        title: 'Hybrid',
-                        section: 'rag.index.hybrid',
-                        nested: true,
-                        fields: [
-                            { key: 'enabled', label: 'Включить hybrid', type: 'checkbox', title: 'Включает гибридный поиск в индексе RAG.' },
-                            { key: 'keyword_weight', label: 'Keyword weight', type: 'number', min: 0, max: 1, step: 0.01, title: 'Вес поиска по ключевым словам в гибриде (0…1).' },
-                        ],
-                    },
-                    {
-                        title: 'Sources',
-                        section: 'rag.index.sources',
-                        nested: true,
-                        fields: [
-                            { key: 'exclude_globs', label: 'exclude_globs', type: 'array', title: 'Глобы-исключения (какие файлы не индексировать).' },
-                            { key: 'include_ext', label: 'include_ext', type: 'array', title: 'Расширения файлов, которые индексировать (например .cpp, .md).' },
-                            { key: 'include_globs', label: 'include_globs', type: 'array', title: 'Глобы-включения (какие файлы брать).' },
-                            { key: 'max_file_bytes', label: 'max_file_bytes', type: 'number', min: 0, max: 1000000000, step: 1, title: 'Максимальный размер файла для индексации в байтах.' },
-                        ],
-                    },
-                ],
-            },
-        ],
-    },
+
     {
         title: 'Realtime',
         section: 'realtime',
@@ -259,7 +202,7 @@ function readFieldValue(field, inp) {
     if (type === 'readonly') return null;
 
     if (type === 'checkbox') {
-        return inp.checked ? true : '';
+        return inp.checked ? true : false;
     }
 
     if (type === 'array') {
@@ -310,6 +253,25 @@ function applyValue(field, inp, value) {
     inp.value = value === '' || value == null ? '' : String(value);
 }
 
+// --- Section data accessors (dot-path like 'memory.embedder') -----------------
+function getSectionData(obj, dotPath) {
+    if (!obj || !dotPath) return undefined;
+    return dotPath.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
+}
+
+function setSectionData(obj, dotPath, payload) {
+    if (!obj || !dotPath) return;
+    const keys = dotPath.split('.');
+    let acc = obj;
+    for (let i = 0; i < keys.length - 1; i++) {
+        const k = keys[i];
+        if (acc[k] == null) acc[k] = {};
+        acc = acc[k];
+    }
+    const last = keys[keys.length - 1];
+    Object.assign(acc[last] || (acc[last] = {}), payload);
+}
+
 // --- renderRow ------------------------------------------------------------
 function renderRow(section, field, values) {
     const row = document.createElement('div');
@@ -323,7 +285,7 @@ function renderRow(section, field, values) {
     control.className = 'settings-row__control';
 
     if (field.type === 'readonly') {
-        const val = values?.[section.section]?.[field.key];
+        const val = getSectionData(values, section.section)?.[field.key];
         const span = document.createElement('span');
         span.className = 'settings-readonly';
         span.textContent = val ?? '';
@@ -365,7 +327,7 @@ function renderRow(section, field, values) {
         list.appendChild(removeBtn);
 
         // Применяем сохранённые значения к строкам.
-        const raw = values?.[section.section]?.[field.key];
+        const raw = getSectionData(values, section.section)?.[field.key];
         const arr = Array.isArray(raw) ? raw : [];
         arr.forEach((v, i) => {
             const newRow = document.createElement('div');
@@ -394,7 +356,7 @@ function renderRow(section, field, values) {
         sub.appendChild(subTitle);
 
         for (const subField of field.fields) {
-            sub.appendChild(renderRow(section, subField, values));
+            sub.appendChild(renderRow(field, subField, values));
         }
         control.appendChild(sub);
     } else {
@@ -405,7 +367,7 @@ function renderRow(section, field, values) {
         inp.dataset.section = section.section;
         if (field.placeholder) inp.placeholder = field.placeholder;
         if (field.title) inp.title = field.title;
-        applyValue(field, inp, values?.[section.section]?.[field.key]);
+        applyValue(field, inp, getSectionData(values, section.section)?.[field.key]);
         if (field.type === 'checkbox') {
             inp.className = 'settings-input settings-checkbox';
         }
@@ -449,6 +411,11 @@ async function loadConfig() {
     try {
         const data = await api('GET', '/api/config');   // api() уже проверяет r.ok
         if (data && typeof data === 'object') _configValues = data;
+        // Синхронизируем видимость режима картинок с llm.vision.
+        if (data && data.llm && data.llm.vision !== undefined) {
+            state.visionEnabled = Boolean(data.llm.vision);
+        }
+        syncVisionUI();
     } catch (_) {
         // API недоступен при тестировании фронтенда в браузере — показываем дефолты из SCHEMA.
     }
@@ -467,28 +434,39 @@ async function loadWorkingDir() {
 
 // Собирает «свёрнутый» конфиг: для обычных секций — {section: {key: value}};
 // для array — {section: {key: [строки]}}; readonly не включается.
+// Рекурсивно обходит вложенные секции (nested: true) и собирает их через setSectionData.
 function collectChanges() {
     const changes = {};
-    for (const section of SCHEMA) {
-        if (!section.section) continue;
-        const inputs = mainEl.querySelectorAll(
-            `.settings-input[data-field^="${section.section}."]`);
-        if (inputs.length === 0) continue;
+    function walk(sections) {
+        for (const section of sections) {
+            if (!section.section) continue;
+            const inputs = mainEl.querySelectorAll(
+                `.settings-input[data-section="${section.section}"]`);
 
-        const payload = {};
-        for (const inp of inputs) {
-            const dot = inp.dataset.field.indexOf('.');
-            const fieldKey = dot >= 0 ? inp.dataset.field.slice(dot + 1) : inp.dataset.field;
-            const field = section.fields.find(f => f.key === fieldKey);
-            if (!field) continue;
+            const payload = {};
+            for (const inp of inputs) {
+                const dot = inp.dataset.field.lastIndexOf('.');
+                const fieldKey = dot >= 0 ? inp.dataset.field.slice(dot + 1) : inp.dataset.field;
+                const field = section.fields.find(f => f.key === fieldKey);
+                if (!field) continue;
 
-            const value = readFieldValue(field, inp);
-            if (value !== '' && value !== null && value !== undefined) {
-                payload[fieldKey] = value;
+                const value = readFieldValue(field, inp);
+                if (value !== '' && value !== null && value !== undefined) {
+                    payload[fieldKey] = value;
+                }
+            }
+            if (Object.keys(payload).length > 0) {
+                setSectionData(changes, section.section, payload);
+            }
+
+            for (const sub of section.fields || []) {
+                if (sub.nested && Array.isArray(sub.fields) && sub.section) {
+                    walk([sub]);
+                }
             }
         }
-        if (Object.keys(payload).length > 0) changes[section.section] = payload;
     }
+    walk(SCHEMA);
     return Object.keys(changes).length ? changes : null;
 }
 
@@ -535,6 +513,15 @@ function closeSettingsPage() {
 // --- Wiring ---------------------------------------------------------------
 loadConfig();
 loadWorkingDir();
+
+// Синхронизация видимости режима картинок с llm.vision.
+// При изменении checkbox 'vision' в настройках — сразу обновляем UI.
+const _visionCheckbox = document.querySelector('input.settings-input.settings-checkbox[data-field="llm.vision"]');
+if (_visionCheckbox) {
+    _visionCheckbox.addEventListener('change', () => {
+        syncVisionUI();
+    });
+}
 
 const saveBtn = document.querySelector('#settings-page-save');
 if (saveBtn) saveBtn.addEventListener('click', saveConfig);
