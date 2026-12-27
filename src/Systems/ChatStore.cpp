@@ -75,6 +75,7 @@ nlohmann::json ToJson(const ChatData& c) {
     j["title"]      = c.title;
     j["created_at"] = c.created_at;
     j["updated_at"] = c.updated_at;
+    j["folderId"]   = c.folderId;
     j["messages"]   = nlohmann::json::array();
     for (const auto& m : c.messages) j["messages"].push_back(ToJson(m));
     return j;
@@ -86,6 +87,7 @@ ChatData ChatFromJson(const nlohmann::json& j, const std::string& fallbackId) {
     c.title      = j.value("title", kDefaultTitle);
     c.created_at = j.value("created_at", ChatUtils::NowIso());
     c.updated_at = j.value("updated_at", c.created_at);
+    c.folderId   = j.value("folderId", "");
     if (j.contains("messages") && j["messages"].is_array()) {
         for (const auto& m : j["messages"])
             c.messages.push_back(MessageFromJson(m));
@@ -117,14 +119,30 @@ bool ChatStore::Init(Core::SystemContext& ctx)
     m_dir = (ctx.config.Home() / dirStr).lexically_normal();
 
     std::error_code ec;
-    std::filesystem::create_directories(m_dir, ec);
-    if (ec) {
-        spdlog::error("[ChatStore] Cannot create dir {}: {}", m_dir.string(), ec.message());
-        return false;
+    // create_directories возвращает false, если директория уже существует —
+    // это не ошибка. Создаём только если её нет.
+    if (!std::filesystem::exists(m_dir, ec)) {
+        if (!std::filesystem::create_directories(m_dir, ec)) {
+            spdlog::error("[ChatStore] Cannot create dir {}: {}", m_dir.string(), ec.message());
+            return false;
+        }
+    }
+
+    // Папки хранятся в data/chats/folders/ — создаём при инициализации.
+    m_foldersDir = m_dir / "folders";
+    std::error_code fec;
+    // create_directories возвращает false, если директория уже существует —
+    // это не ошибка. Создаём только если её нет.
+    if (!std::filesystem::exists(m_foldersDir, fec)) {
+        if (!std::filesystem::create_directories(m_foldersDir, fec)) {
+            spdlog::error("[ChatStore] Cannot create folders dir {}: {}", m_foldersDir.string(), fec.message());
+            return false;
+        }
     }
 
     LoadFromDisk();
-    spdlog::info("[ChatStore] Ready. dir='{}' chats={}", m_dir.string(), m_chats.size());
+    spdlog::info("[ChatStore] Ready. dir='{}' chats={} folders={}",
+                 m_dir.string(), m_chats.size(), m_folders.size());
     return true;
 }
 
@@ -137,10 +155,12 @@ void ChatStore::LoadFromDisk()
 {
     std::lock_guard lk(m_mtx);
     m_chats.clear();
+    m_folders.clear();
 
     std::error_code ec;
     if (!std::filesystem::is_directory(m_dir, ec)) return;
 
+    // Чаты: data/chats/<id>.json
     for (const auto& entry : std::filesystem::directory_iterator(m_dir, ec)) {
         if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
 
@@ -155,6 +175,33 @@ void ChatStore::LoadFromDisk()
             m_chats[c.id] = std::move(c);
         } catch (const std::exception& e) {
             spdlog::warn("[ChatStore] Skip bad file '{}': {}",
+                         entry.path().string(), e.what());
+        }
+    }
+
+    // Папки: data/chats/folders/<id>.json
+    std::error_code fec;
+    if (!std::filesystem::is_directory(m_foldersDir, fec)) return;
+
+    for (const auto& entry : std::filesystem::directory_iterator(m_foldersDir, fec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+
+        try {
+            std::ifstream in(entry.path());
+            if (!in.is_open()) continue;
+
+            nlohmann::json j;
+            in >> j;
+
+            Folder f;
+            f.id         = j.value("id", "");
+            f.name       = j.value("name", "");
+            f.parentId   = j.value("parentId", "");
+            f.created_at = j.value("created_at", ChatUtils::NowIso());
+            f.updated_at = j.value("updated_at", f.created_at);
+            m_folders[f.id] = std::move(f);
+        } catch (const std::exception& e) {
+            spdlog::warn("[ChatStore] Skip bad folder file '{}': {}",
                          entry.path().string(), e.what());
         }
     }
@@ -194,7 +241,7 @@ bool ChatStore::SaveChatLocked(const ChatData& c) const
 
 // ─── CRUD ──────────────────────────────────────────────────────────────────
 
-std::string ChatStore::Create(const std::string& title)
+std::string ChatStore::Create(const std::string& title, const std::string& folderId)
 {
     std::lock_guard lk(m_mtx);
 
@@ -203,6 +250,7 @@ std::string ChatStore::Create(const std::string& title)
     c.title      = title.empty() ? kDefaultTitle : title;
     c.created_at = ChatUtils::NowIso();
     c.updated_at = c.created_at;
+    c.folderId   = folderId;
 
     m_chats[c.id] = c;
     SaveChatLocked(c);
@@ -269,7 +317,7 @@ std::vector<ChatSummary> ChatStore::List() const
     std::vector<ChatSummary> out;
     out.reserve(m_chats.size());
     for (const auto& [_, c] : m_chats)
-        out.push_back({ c.id, c.title, c.updated_at, c.messages.size() });
+        out.push_back({ c.id, c.title, c.updated_at, c.folderId, c.messages.size() });
 
     std::sort(out.begin(), out.end(),
               [](const auto& a, const auto& b) { return a.updated_at > b.updated_at; });
@@ -474,6 +522,147 @@ bool ChatStore::AutoTitle(const std::string& chatId, const std::string& firstMes
     if (t.empty()) t = kDefaultTitle;
 
     title = t;
+    it->second.updated_at = ChatUtils::NowIso();
+    SaveChatLocked(it->second);
+    return true;
+}
+
+// ─── Папки (folder tree) ────────────────────────────────────────────────────
+
+std::filesystem::path ChatStore::FolderPath(const std::string& id) const
+{
+    return m_foldersDir / (id + ".json");
+}
+
+bool ChatStore::SaveFolderLocked(const Folder& f) const
+{
+    const auto path = FolderPath(f.id);
+    const auto tmp  = std::filesystem::path(path.string() + ".tmp");
+
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out.is_open()) {
+            spdlog::error("[ChatStore] Cannot write '{}'", tmp.string());
+            return false;
+        }
+        out << nlohmann::json{
+            {"id",         f.id},
+            {"name",       f.name},
+            {"parentId",   f.parentId},
+            {"created_at", f.created_at},
+            {"updated_at", f.updated_at},
+        }.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+        if (!out.good()) {
+            spdlog::error("[ChatStore] Write failed for '{}'", tmp.string());
+            return false;
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        spdlog::error("[ChatStore] Rename '{}' -> '{}' failed: {}",
+                      tmp.string(), path.string(), ec.message());
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+std::string ChatStore::CreateFolder(const std::string& name, const std::string& parentId)
+{
+    std::lock_guard lk(m_mtx);
+
+    // parentId "root" допустим; иначе должно существовать уже созданная папка.
+    if (parentId != "root") {
+        auto p = m_folders.find(parentId);
+        if (p == m_folders.end()) return "";
+    }
+
+    // имя не пустое, уникальное среди сестёр根.
+    const std::string nm = name.empty() ? "Новая папка" : name;
+    for (const auto& [_, f] : m_folders)
+        if (f.parentId == parentId && f.name == nm) return "";
+
+    Folder f;
+    f.id         = ChatUtils::GenerateId("f");
+    f.name       = nm;
+    f.parentId   = parentId;
+    f.created_at = ChatUtils::NowIso();
+    f.updated_at = f.created_at;
+
+    m_folders[f.id] = f;
+    if (!SaveFolderLocked(f)) return "";
+    return f.id;
+}
+
+std::optional<Folder> ChatStore::GetFolder(const std::string& id) const
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_folders.find(id);
+    if (it == m_folders.end()) return std::nullopt;
+    return it->second;
+}
+
+std::vector<Folder> ChatStore::ListFolders(const std::string& parentId) const
+{
+    std::lock_guard lk(m_mtx);
+
+    std::vector<Folder> out;
+    out.reserve(m_folders.size());
+    for (const auto& [_, f] : m_folders)
+        if (f.parentId == parentId) out.push_back(f);
+
+    std::sort(out.begin(), out.end(),
+              [](const auto& a, const auto& b) { return a.updated_at > b.updated_at; });
+    return out;
+}
+
+bool ChatStore::UpdateFolder(const std::string& id, const std::string& name)
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_folders.find(id);
+    if (it == m_folders.end()) return false;
+
+    it->second.name      = name;
+    it->second.updated_at = ChatUtils::NowIso();
+    return SaveFolderLocked(it->second);
+}
+
+bool ChatStore::DeleteFolder(const std::string& id)
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_folders.find(id);
+    if (it == m_folders.end()) return false;
+
+    // Рекурсивное удаление всех папок-на потомках, затем папки.
+    std::vector<std::string> toDelete;
+    std::vector<std::string> stack{ id };
+    while (!stack.empty()) {
+        const std::string cur = stack.back();
+        stack.pop_back();
+        toDelete.push_back(cur);
+        for (const auto& [_, f] : m_folders)
+            if (f.parentId == cur) stack.push_back(f.id);
+    }
+    // Удаляем от самых глубоких к самым внешним.
+    std::sort(toDelete.begin(), toDelete.end(),
+              [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+    for (const auto& delId : toDelete) {
+        m_folders.erase(delId);
+        std::error_code ec;
+        std::filesystem::remove(FolderPath(delId), ec);
+    }
+    return true;
+}
+
+bool ChatStore::MoveChat(const std::string& chatId, const std::string& folderId)
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(chatId);
+    if (it == m_chats.end()) return false;
+
+    it->second.folderId = folderId;
     it->second.updated_at = ChatUtils::NowIso();
     SaveChatLocked(it->second);
     return true;

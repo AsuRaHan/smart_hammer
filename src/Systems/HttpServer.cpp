@@ -4,6 +4,7 @@
 #include "Systems/ChatStore.h"
 #include "Core/SystemManager.h"
 #include "Systems/ChatJson.h"
+#include "Systems/ChatUtils.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -246,6 +247,159 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         res.status = 200;
         res.set_content(nlohmann::json{{"ok", true}, {"success", true}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
+
+    // --- FOLDERS: GET /api/folders ---
+    m_server->Get("/api/folders", [this](const httplib::Request&, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        nlohmann::json arr=nlohmann::json::array();
+        {
+            SHam::Systems::Folder root{"root", "Корень", "", ChatUtils::NowIso(), ChatUtils::NowIso()};
+            arr.push_back({{"id","root"},{"name","Корень"},{"parentId",""}, {"created_at", ""},
+                {"updated_at", ChatUtils::NowIso()}});
+        }
+        for (const auto& f : store->ListFolders("")) {
+            arr.push_back({
+                {"id", f.id}, {"name", f.name},
+                {"parentId",(f.parentId=="root")?"":""+f.parentId},
+                {"created_at", f.created_at}, {"updated_at", f.updated_at}
+            });
+        }
+        res.set_content(nlohmann::json{{"folders", arr}}.dump(-1, ' ', false,
+            nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- POST /api/folders ---
+    m_server->Post("/api/folders", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+            if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+            std::string name="Новая папка";
+            std::string parentId=(req.params.find("parentId")!=req.params.end())? req.params.find("parentId")->second: "";
+            nlohmann::json body = nlohmann::json::object();
+            if (!req.body.empty()) {
+                try { body = nlohmann::json::parse(req.body); }
+                catch (...) {}
+            }
+
+            std::string nm=body.value("name", name);
+            // parentId: "" → root, "root" → root, иначе строка (проверяется в CreateFolder).
+            std::string pid = parentId.empty() ? "root" : parentId;
+
+            std::string id=store->CreateFolder(nm, pid);
+            if (id.empty()) { res.status=400; res.set_content("{\"error\":\"create_failed\"}", "application/json"); return; }
+
+            auto f=store->GetFolder(id);
+            nlohmann::json out;
+            if (f) {
+                out={{"id",(*f).id},{"name",(*f).name},
+                     {"parentId",( (*f).parentId=="root")?"":""+(*f).parentId},
+                     {"created_at",(*f).created_at},{"updated_at",(*f).updated_at}};
+            } else {
+                res.status=404; res.set_content("{\"error\":\"not_found\"}", "application/json"); return;
+            }
+            res.status=201;
+            res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+        }
+        catch (const std::exception& e) {
+            spdlog::error("[HttpServer] POST /api/folders exception: {}", e.what());
+            res.status=500;
+            res.set_content(nlohmann::json{{"error","exception","message",e.what()}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+        }
+        catch (...) {
+            spdlog::error("[HttpServer] POST /api/folders unknown exception");
+            res.status=500;
+            res.set_content("{\"error\":\"unknown_exception\"}", "application/json");
+        }
+    });
+
+    // --- GET /api/folders/:id ---
+    m_server->Get(R"(/api/folders/([^/]+))",
+        [this](const httplib::Request& req, httplib::Response& res)
+    {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        std::string id = req.matches[1];
+        SHam::Systems::Folder rf;
+        bool exists = false;
+        auto fopt=store->GetFolder(id);
+        if (fopt) { rf=*fopt; exists=true; }
+        else if (id=="root") { exists=true; }
+
+        if (!exists) { res.status=404; res.set_content("{\"error\":\"not_found\"}", "application/json"); return; }
+
+        nlohmann::json out;
+        if (id=="root") {
+            out={"id","root","name","Корень","parentId","","created_at","","updated_at",ChatUtils::NowIso()};
+        } else {
+            out={"id",rf.id,"name",rf.name,"parentId",(rf.parentId=="root")?"":""+rf.parentId,"created_at",rf.created_at,"updated_at",rf.updated_at};
+        }
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- DELETE /api/folders/:id ---
+    m_server->Delete(R"(/api/folders/([^/]+))",
+        [this](const httplib::Request& req, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        std::string id = req.matches[1];
+        if (id=="root") { res.status=400; res.set_content("{\"error\":\"cannot_delete_root\"}", "application/json"); return; }
+        bool ok = store->DeleteFolder(id);
+        res.status = ok ? 200 : 404;
+        res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- PATCH /api/folders/:id ---
+    m_server->Patch(R"(/api/folders/([^/]+))",
+        [this](const httplib::Request& req, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        std::string id = req.matches[1];
+        if (id=="root") { res.status=400; res.set_content("{\"error\":\"cannot_rename_root\"}", "application/json"); return; }
+
+        nlohmann::json body = nlohmann::json::object();
+        if (!req.body.empty()) {
+            try { body = nlohmann::json::parse(req.body); }
+            catch (...) {}
+        }
+        if (!body.contains("name")) { res.status=400; res.set_content("{\"error\":\"missing_name\"}", "application/json"); return; }
+
+        std::string newName = body.value("name", "");
+        bool ok = store->UpdateFolder(id, newName);
+        res.status = ok ? 200 : 404;
+        res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- POST /api/folders/:id/moves ---
+    m_server->Post(R"(/api/folders/([^/]+)/moves)",
+        [this](const httplib::Request& req, httplib::Response& res) {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        std::string folderId = req.matches[1];
+        nlohmann::json body = nlohmann::json::object();
+        if (!req.body.empty()) {
+            try { body = nlohmann::json::parse(req.body); }
+            catch (...) {}
+        }
+        if (!body.contains("chatId") || !body.contains("folderId")) {
+            res.status=400; res.set_content("{\"error\":\"missing_chatId_or_folderId\"}", "application/json"); return;
+        }
+
+        std::string chatId = body.value("chatId", "");
+        std::string newFolderId = body.value("folderId", "");
+        if (newFolderId.empty() || newFolderId=="root") newFolderId="root";
+
+        bool ok = store->MoveChat(chatId, newFolderId);
+        res.status = ok ? 200 : 404;
+        res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
     // --- POST /api/tools/enable и /api/tools/disable ---
     // Переключение тулов по именам. Возвращает результат напрямую в HTTP-ответ (не в
     // WS-очередь). После мутации синхронизируем секцию tools.default_enabled с config.json.
@@ -335,12 +489,15 @@ bool HttpServer::Init(Core::SystemContext& ctx)
     });
 
     // --- GET /api/chats ---
-    m_server->Get("/api/chats", [this](const httplib::Request&, httplib::Response& res) {
+    m_server->Get("/api/chats", [this](const httplib::Request& req, httplib::Response& res) {
         auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
         if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}", "application/json"); return; }
 
+        std::string folderId = (req.params.find("folderId") != req.params.end()) ? req.params.find("folderId")->second : "";
+
         nlohmann::json arr = nlohmann::json::array();
         for (auto& c : store->List()) {
+            if (!folderId.empty() && c.folderId != folderId) continue;
             arr.push_back({
                 {"id", c.id}, {"title", c.title},
                 {"updated_at", c.updated_at}, {"message_count", c.message_count}
@@ -355,13 +512,15 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         if (!store) { res.status = 500; return; }
 
         std::string title = "Новый чат";
+        std::string folderId = (req.params.find("folderId") != req.params.end()) ? req.params.find("folderId")->second : "";
         if (!req.body.empty()) {
             try {
                 auto j = nlohmann::json::parse(req.body);
                 title = j.value("title", title);
+                folderId = j.value("folderId", folderId);
             } catch (...) {}
         }
-        std::string id = store->Create(title);
+        std::string id = store->Create(title, folderId.empty() ? "root" : folderId);
         auto chat = store->Get(id);
         nlohmann::json out = {{"id", id}, {"title", chat ? chat->title : title}};
         res.status = 201;

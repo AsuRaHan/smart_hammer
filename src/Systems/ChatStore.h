@@ -58,6 +58,7 @@ struct ChatData {
     std::string title;
     std::string created_at;
     std::string updated_at;
+    std::string folderId;
     std::vector<StoredMessage> messages;
 };
 
@@ -65,7 +66,17 @@ struct ChatSummary {
     std::string id;
     std::string title;
     std::string updated_at;
+    std::string folderId;
     std::size_t message_count = 0;
+};
+
+// Виртуальная папка-корень с id "root". Не хранится на диске — всегда доступна.
+struct Folder {
+    std::string id;          // "root" для корня, иначе UUID
+    std::string name;        // отображаемое имя
+    std::string parentId;    // "" или id родительской папки; "root" для корня
+    std::string created_at;  // ISO8601 UTC
+    std::string updated_at;  // ISO8601 UTC
 };
 
 // Потокобезопасное хранилище чатов. Пишет per-chat JSON в data/chats/.
@@ -77,7 +88,7 @@ public:
     bool Init(Core::SystemContext& ctx) override;
     void Shutdown() override {}
 
-    std::string              Create(const std::string& title = "Новый чат");
+    std::string              Create(const std::string& title, const std::string& folderId = "root");
     bool                     Delete(const std::string& id);
     std::optional<ChatData>  Get(const std::string& id) const;
     std::vector<ChatSummary> List() const;
@@ -124,8 +135,18 @@ public:
     // Ставит заголовок из первого сообщения, если он ещё дефолтный.
     bool AutoTitle(const std::string& chatId, const std::string& firstMessage);
 
+    // ─── Папки (folder tree) ────────────────────────────────────────────────
+    // Папки хранятся в data/chats/folders/<id>.json. Корень — виртуальный id "root".
+    std::string CreateFolder(const std::string& name, const std::string& parentId);
+    std::optional<Folder> GetFolder(const std::string& id) const;
+    std::vector<Folder> ListFolders(const std::string& parentId) const;
+    bool UpdateFolder(const std::string& id, const std::string& name);
+    bool DeleteFolder(const std::string& id);
+    bool MoveChat(const std::string& chatId, const std::string& folderId);
+
 private:
     std::filesystem::path ChatPath(const std::string& id) const;
+    std::filesystem::path FolderPath(const std::string& id) const;
 
     // Общий путь добавления сообщения: проверяет существование чата,
     // пишет в память, ставит updated_at и сохраняет на диск. Вызывается под m_mtx.
@@ -133,10 +154,13 @@ private:
 
     bool SaveChatLocked(const ChatData& c) const;
     void LoadFromDisk();
+    bool SaveFolderLocked(const Folder& f) const;
 
     mutable std::mutex                        m_mtx;
     std::filesystem::path                     m_dir;
+    std::filesystem::path                     m_foldersDir;
     std::unordered_map<std::string, ChatData> m_chats;
+    std::unordered_map<std::string, Folder>   m_folders;
 };
 
 } // namespace SHam::Systems
