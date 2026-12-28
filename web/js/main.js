@@ -15,6 +15,7 @@ import {
 } from './chats.js';
 import { connectWS } from './ws.js';
 import { setWorkingDirUI, showWorkingDir } from './working-dir.js';
+import { initFolders, loadFolders as loadFoldersTree, setSelectedFolderId } from './folders.js';
 
 async function init() {
     bindImageHandlers();
@@ -23,6 +24,13 @@ async function init() {
     updateSendState();
     renderPreviews();
     connectWS();
+
+    // Папки: загружаем корневое дерево, выбираем корень как текущую папку.
+    // console.log('[main] init: starting folder load');
+    setSelectedFolderId('root');
+    await loadFoldersTree();
+    initFolders();
+    // console.log('[main] init: folder load done');
 
     // Синхронизируем видимость режима картинок с llm.vision в config.json.
     // Если vision=false — прикрепление картинок заблокировано.

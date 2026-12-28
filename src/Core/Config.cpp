@@ -45,6 +45,12 @@ void Config::ApplyDefaults()
             {"root", "web"}
         }},
 
+        {"frontend", {
+            {"api_base_url", ""},
+            {"api_key", ""},
+            {"ws_url", ""}
+        }},
+
         {"tools", {
             // default_enabled — тулы, включённые по умолчанию. По умолчанию
             // это все локальные тулы (имена строго совпадают с ITool::getName());

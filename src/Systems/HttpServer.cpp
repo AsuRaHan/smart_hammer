@@ -249,9 +249,13 @@ bool HttpServer::Init(Core::SystemContext& ctx)
     });
 
     // --- FOLDERS: GET /api/folders ---
-    m_server->Get("/api/folders", [this](const httplib::Request&, httplib::Response& res) {
+    m_server->Get("/api/folders", [this](const httplib::Request& req, httplib::Response& res) {
         auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
         if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}","application/json"); return; }
+
+        // parentId: "" / "root" → корень, иначе — конкретная папка. Отсутствует → корень.
+        std::string parentId = req.params.find("parentId") != req.params.end()
+                              ? req.params.find("parentId")->second : "root";
 
         nlohmann::json arr=nlohmann::json::array();
         {
@@ -259,10 +263,10 @@ bool HttpServer::Init(Core::SystemContext& ctx)
             arr.push_back({{"id","root"},{"name","Корень"},{"parentId",""}, {"created_at", ""},
                 {"updated_at", ChatUtils::NowIso()}});
         }
-        for (const auto& f : store->ListFolders("")) {
+        for (const auto& f : store->ListFolders(parentId)) {
             arr.push_back({
                 {"id", f.id}, {"name", f.name},
-                {"parentId",(f.parentId=="root")?"":""+f.parentId},
+                {"parentId", (f.id == "root") ? "" : "root"},
                 {"created_at", f.created_at}, {"updated_at", f.updated_at}
             });
         }
@@ -490,20 +494,25 @@ bool HttpServer::Init(Core::SystemContext& ctx)
 
     // --- GET /api/chats ---
     m_server->Get("/api/chats", [this](const httplib::Request& req, httplib::Response& res) {
-        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        spdlog::debug("[HttpServer] /api/chats handler entered, m_systems={}", m_systems ? "non-null" : "NULL");
+        if (!m_systems) { res.status = 500; res.set_content("{\"error\":\"no_systems\"}", "application/json"); return; }
+        auto* store = m_systems->Get<Systems::ChatStore>();
+        spdlog::debug("[HttpServer] store={}", store ? "found" : "NULL");
         if (!store) { res.status = 500; res.set_content("{\"error\":\"no_store\"}", "application/json"); return; }
 
-        std::string folderId = (req.params.find("folderId") != req.params.end()) ? req.params.find("folderId")->second : "";
-
         nlohmann::json arr = nlohmann::json::array();
-        for (auto& c : store->List()) {
-            if (!folderId.empty() && c.folderId != folderId) continue;
+        for (const auto& s : store->List()) {
             arr.push_back({
-                {"id", c.id}, {"title", c.title},
-                {"updated_at", c.updated_at}, {"message_count", c.message_count}
+                {"id", s.id},
+                {"title", s.title},
+                {"updated_at", s.updated_at},
+                {"folderId", s.folderId},
+                {"message_count", s.message_count}
             });
         }
-        res.set_content(nlohmann::json{{"chats", arr}}.dump(), "application/json");
+        res.set_content(nlohmann::json{{"chats", arr}}.dump(-1, ' ', false,
+            nlohmann::json::error_handler_t::replace), "application/json");
+        spdlog::debug("[HttpServer] /api/chats response chats=", arr.size());
     });
 
     // --- POST /api/chats ---
@@ -595,13 +604,57 @@ bool HttpServer::Init(Core::SystemContext& ctx)
             {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
             {"total", total}, {"limit", limit},
             {"loaded", loaded},
-            {"has_more", loaded < limit},
+            {"has_more", loaded < total},
             {"before", before},
             {"messages", msgArr}
         };
         res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
                      "application/json");
      });
+
+    // --- GET /api/chats/:id/recent?limit= ---
+    // Последние N сообщений чата (быстрый просмотр без тащи полной истории).
+    m_server->Get(R"(/api/chats/([^/]+)/recent)",
+        [this](const httplib::Request& req, httplib::Response& res)
+    {
+        auto* store = m_systems ? m_systems->Get<Systems::ChatStore>() : nullptr;
+        if (!store) { res.status = 500; return; }
+
+        std::string id = req.matches[1];
+        auto chat = store->Get(id);
+        if (!chat) {
+            res.status = 404;
+            res.set_content("{\"error\":\"not_found\"}", "application/json");
+            return;
+        }
+
+        std::size_t limit = 50;
+        for (const auto& kv : req.params) {
+            if (kv.first == "limit") {
+                limit = static_cast<std::size_t>(std::strtoull(kv.second.data(), nullptr, 10));
+            }
+        }
+        if (limit == 0) limit = 50;
+        if (limit > 500) limit = 500;
+
+        auto msgs = store->GetRecentMessages(id, limit);
+        std::size_t total = store->GetChatMessagesCount(id);
+        std::size_t loaded = msgs.size();
+        nlohmann::json msgArr = nlohmann::json::array();
+        for (const auto& m : msgs)
+            msgArr.push_back(MessageToJson(*m, "/uploads/"));
+
+        nlohmann::json out = {
+            {"id", chat->id}, {"title", chat->title},
+            {"created_at", chat->created_at}, {"updated_at", chat->updated_at},
+            {"total", total}, {"limit", limit},
+            {"loaded", loaded},
+            {"has_more", loaded < limit},
+            {"messages", msgArr}
+        };
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                     "application/json");
+    });
 
     // --- DELETE /api/chats/:id ---
     m_server->Delete(R"(/api/chats/([^/]+))",

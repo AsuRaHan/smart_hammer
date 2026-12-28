@@ -463,9 +463,14 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
     auto chat = store->Get(chatId);
     if (!chat) return;
 
-    nlohmann::json msgs = nlohmann::json::array();
-    for (const auto& m : chat->messages)
-        msgs.push_back(MessageToJson(m, "/uploads/"));
+    // Последние 50 сообщений — не тащим всю историю на диалог. Старые грузим
+    // по мере прокрутки вверх через HTTP /api/chats/:id/messages?before=&limit=.
+    constexpr std::size_t kRecentLimit = 50;
+    auto msgs = store->GetRecentMessages(chatId, kRecentLimit);
+
+    nlohmann::json msgsJson = nlohmann::json::array();
+    for (const auto& m : msgs)
+        msgsJson.push_back(MessageToJson(*m, "/uploads/"));
 
     // Стартовая оценка заполнения окна модели (локально, без HTTP): чтобы при открытии
     // чата или перезагрузке страницы полосочка Usage сразу показывала реальное
@@ -485,7 +490,7 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
 
     nlohmann::json j = {
         {"type", "chat_history"},
-        {"payload", {{"chatId", chatId}, {"messages", msgs}}}
+        {"payload", {{"chatId", chatId}, {"messages", msgsJson}}}
     };
     Enqueue(clientId, SafeDump(j));
 }

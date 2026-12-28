@@ -310,6 +310,25 @@ std::vector<std::shared_ptr<const StoredMessage>> ChatStore::GetPaginatedMessage
     return older;
 }
 
+std::vector<std::shared_ptr<const StoredMessage>> ChatStore::GetRecentMessages(
+        const std::string& id, std::size_t limit) const
+{
+    std::lock_guard lk(m_mtx);
+    auto it = m_chats.find(id);
+    if (it == m_chats.end()) return {};
+
+    const auto& messages = it->second.messages;
+    if (messages.empty() || limit == 0) return {};
+    std::size_t take = std::min(limit, messages.size());
+    // Последние `take` сообщений в обратном порядке (самое новое последним).
+    std::vector<std::shared_ptr<const StoredMessage>> recent;
+    recent.reserve(take);
+    for (std::size_t i = messages.size(); i-- > messages.size() - take; ) {
+        recent.push_back(std::make_shared<const StoredMessage>(messages[i]));
+    }
+    return recent;
+}
+
 std::vector<ChatSummary> ChatStore::List() const
 {
     std::lock_guard lk(m_mtx);
@@ -661,6 +680,9 @@ bool ChatStore::MoveChat(const std::string& chatId, const std::string& folderId)
     std::lock_guard lk(m_mtx);
     auto it = m_chats.find(chatId);
     if (it == m_chats.end()) return false;
+
+    // Папка корня всегда допустима; иначе проверяем существование.
+    if (folderId != "root" && m_folders.find(folderId) == m_folders.end()) return false;
 
     it->second.folderId = folderId;
     it->second.updated_at = ChatUtils::NowIso();

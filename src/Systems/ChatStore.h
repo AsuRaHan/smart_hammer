@@ -99,6 +99,11 @@ public:
     // копии сообщений, сделанных под m_mtx — вызывающий читает вне lock,
     // lifetime гарантируется счётчиком ссылок.
     std::size_t GetChatMessagesCount(const std::string& id) const;
+
+    // Последние N сообщений чата (новые в конце). Для быстрого открытия длинной
+    // истории без тащи всего на диск/в браузер. Хронологический порядок (старое -> новое).
+    std::vector<std::shared_ptr<const StoredMessage>> GetRecentMessages(const std::string& id,
+                                                             std::size_t limit) const;
     std::vector<std::shared_ptr<const StoredMessage>> GetPaginatedMessages(const std::string& id,
                                                            const std::string& before,
                                                            std::size_t limit) const;

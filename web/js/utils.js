@@ -55,10 +55,17 @@ export async function api(method, path, body) {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(body);
     }
-    const r = await fetch(path, opts);
-    if (!r.ok) throw new Error(`${method} ${path} → ${r.status}`);
+    const url = path.startsWith('/') ? path : '/' + path;
+    // console.log('[api] →', method, url, body !== undefined ? JSON.stringify(body) : '');
+    const r = await fetch(url, opts);
+    // console.log('[api] ←', method, url, 'status =', r.status, 'content-type =', r.headers.get('content-type'));
+    if (!r.ok) throw new Error(`${method} ${url} → ${r.status}`);
     const ct = r.headers.get('content-type') ?? '';
-    return ct.includes('application/json') ? r.json() : r.text();
+    let json;
+    try { json = ct.includes('application/json') ? await r.json() : await r.text(); }
+    catch (e) { json = { _raw: await r.text().catch(() => ''), _parseError: String(e) }; }
+    // console.log('[api] ← parsed:', JSON.stringify(json).slice(0, 500));
+    return json;
 }
 
 // Чтение файла как data-URL без потери качества (FileReader → base64 «как есть»).

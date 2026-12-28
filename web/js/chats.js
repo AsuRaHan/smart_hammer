@@ -1,5 +1,6 @@
-// chats.js — список чатов: загрузка, создание, удаление, выбор.
+// chats.js — список чатов: загрузка, создание, удаление, выбор, drag&drop.
 import { state, chatListEl, chatSearchEl, chatTitleEl, inputEl } from './store.js';
+import * as folderApi from './folderApi.js';
 import { api, formatSub } from './utils.js';
 import { renderMessages } from './messages.js';
 import { updateSendState } from './composer.js';
@@ -20,6 +21,12 @@ export function renderChatList(filter = '') {
     for (const c of visible) {
         const item = document.createElement('div');
         item.className = 'chat-item' + (c.id === state.activeChatId ? ' active' : '');
+        item.dataset.chatId = c.id;
+        item.setAttribute('draggable', 'true');
+        item.ondragstart = e => onChatDragStart(e, c.id);
+        item.ondragover = e => { e.preventDefault(); item.classList.add('drag-over'); };
+        item.ondragenter = e => { e.preventDefault(); item.classList.add('drag-over'); };
+        item.ondragleave = e => { item.classList.remove('drag-over'); };
         item.innerHTML = `
             <svg class="chat-item__icon" viewBox="0 0 24 24" width="16" height="16"
                  fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -47,9 +54,10 @@ export function renderChatList(filter = '') {
     }
 }
 
-export async function loadChatList() {
+export async function loadChatList(folderId) {
     try {
-        const data = await api('GET', '/api/chats');
+        const url = '/api/chats' + (folderId ? `?folderId=${encodeURIComponent(folderId)}` : '');
+        const data = await api('GET', url);
         state.chats = (data.chats ?? []).map(c => ({ ...c, sub: formatSub(c.updated_at) }));
         renderChatList(chatSearchEl.value);
     } catch (e) { console.error('[chats] loadChatList:', e); }
@@ -77,8 +85,9 @@ export async function selectChat(id) {
 
 export async function createChat() {
     try {
-        const data = await api('POST', '/api/chats', { title: 'Новый чат' });
-        await loadChatList();
+        const folderId = state.selectedFolderId ?? 'root';
+        const data = await api('POST', '/api/chats', { title: 'Новый чат', folderId });
+        await loadChatList(folderId);
         await selectChat(data.id);
         inputEl.focus();
     } catch (e) { console.error('[chats] createChat:', e); }
@@ -101,6 +110,50 @@ export async function deleteChat(id) {
             renderChatList(chatSearchEl.value);
         }
     } catch (e) { console.error('[chats] deleteChat:', e); }
+}
+
+// ---- Drag & drop: чат → папка / чат → чат ----
+
+function onChatDragStart(e, chatId) {
+    state.dragChatId = chatId;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', chatId);
+    e.dataTransfer.setDragImage(e.target, 0, 0);
+    // Снимаем подсветку, пока начинается перетаскивание.
+    document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+}
+
+function resolveTargetFolder(e, chatId) {
+    // Если элементомdrop-цели является чат — перемещаем в папку этого чата.
+    const hit = e.target.closest && e.target.closest('.chat-item');
+    if (hit) {
+        const targetChatId = hit.dataset.chatId;
+        const target = state.chats.find(c => c.id === targetChatId);
+        if (target) return target.folderId || 'root';
+    }
+    // Иначе используем текущую выбранную папку.
+    return state.selectedFolderId ?? 'root';
+}
+
+async function onChatDrop(e, chatId) {
+    e.preventDefault();
+    if (state.dragChatId === null) return;
+    const fromId = state.dragChatId;
+    state.dragChatId = null;
+    if (fromId === chatId) return;
+
+    const targetFolder = resolveTargetFolder(e, chatId);
+    try {
+        await folderApi.moveChat(fromId, targetFolder);
+        await loadChatList(targetFolder);
+        if (state.activeChatId === fromId) {
+            const moved = state.chats.find(c => c.id === fromId);
+            if (moved) await selectChat(moved.id);
+        }
+    } catch (err) {
+        console.error('[chats] moveChatToFolder:', err);
+        alert('Не удалось переместить чат в папку');
+    }
 }
 
 export function exportChat() {
