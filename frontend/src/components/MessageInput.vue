@@ -16,7 +16,7 @@ export default {
     addImage: { type: Function, default: null },
     removeImage: { type: Function, default: null },
   },
-  emits: ['update:modelValue', 'send', 'stop'],
+  emits: ['update:modelValue', 'send', 'stop', 'clicked'],
   setup(props, { emit }) {
     const text = ref(props.modelValue);
 
@@ -33,6 +33,12 @@ export default {
 
     function stop() { emit('stop'); }
 
+    function handleSendClick() {
+      console.log('[MessageInput] send clicked:', { text: text.value, images: props.images ?? [] });
+      emit('clicked', { text: text.value, images: props.images ?? [] });
+      submit();
+    }
+
     function handleKeydown(e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -41,7 +47,7 @@ export default {
       // Shift+Enter — перенос, ничего не делаем
     }
 
-    return { text, hasContent, submit, stop, handleKeydown };
+    return { text, hasContent, submit, stop, handleSendClick, handleKeydown };
   },
 };
 </script>
@@ -58,7 +64,7 @@ export default {
       ></textarea>
       <button
         class="send-btn"
-        @click="submit"
+        @click="handleSendClick"
         :disabled="!hasContent || disabled"
         title="Отправить"
       >

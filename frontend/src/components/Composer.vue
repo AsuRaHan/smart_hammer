@@ -14,7 +14,7 @@ export default {
   props: {
     disabled: { type: Boolean, default: false },
   },
-  emits: ['send', 'stop'],
+  emits: ['send', 'stop', 'clicked'],
   setup(props, { emit }) {
     const text = ref('');
     const images = ref([]);
@@ -36,6 +36,10 @@ export default {
       emit('stop');
     }
 
+    function clicked(payload) {
+      emit('clicked', payload);
+    }
+
     function clear() {
       text.value = '';
       images.value = [];
@@ -45,7 +49,7 @@ export default {
       images.value.splice(i, 1);
     }
 
-    return { text, images, sending, hasContent, submit, stop, clear, removeImage };
+    return { text, images, sending, hasContent, submit, stop, clicked, clear, removeImage };
   },
 };
 </script>

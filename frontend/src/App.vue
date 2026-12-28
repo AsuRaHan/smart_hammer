@@ -53,6 +53,10 @@ export default {
       ws.send({ type: 'stop', payload: { chatId: chatStore.activeChatId } });
     }
 
+    function clicked(payload) {
+      console.log('[App] send clicked:', payload);
+    }
+
     // WebSocket-обработчик: синхронизация с UI.
     function onWsMessage(data) {
       debug('App', 'ws message', data?.type);
@@ -162,7 +166,7 @@ export default {
         </button>
       </header>
       <Messages />
-      <Composer :disabled="sending" @send="sendMessage" @stop="stop" />
+      <Composer :disabled="sending" @send="sendMessage" @stop="stop" @clicked="clicked" />
     </main>
   </div>
 </template>
