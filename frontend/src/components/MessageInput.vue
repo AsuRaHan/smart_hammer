@@ -47,7 +47,7 @@ export default {
 </script>
 
 <template>
-  <div class="composer__box">
+  <div class="message-input">
     <textarea
       v-model="text"
       rows="4"

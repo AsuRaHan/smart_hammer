@@ -52,7 +52,7 @@ export default {
 
 <template>
   <footer class="composer">
-    <div class="composer__box">
+    <div class="message-input">
       <MessageInput
         :disabled="disabled || sending"
         @send="submit"
