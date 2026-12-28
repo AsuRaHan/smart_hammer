@@ -2,12 +2,15 @@
 /**
  * Component: Composer.
  *
- * Поле ввода сообщения, прикрепление картинок, кнопки отправки и стоп.
+ * Сборник: MessageInput (форма), блок прикреплений изображений, кнопки stop/clear.
+ * API сохранён для обратной совместимости с App.vue.
  */
 import { ref, computed } from 'vue';
+import MessageInput from './MessageInput.vue';
 
 export default {
   name: 'Composer',
+  components: { MessageInput },
   props: {
     disabled: { type: Boolean, default: false },
   },
@@ -50,18 +53,11 @@ export default {
 <template>
   <footer class="composer">
     <div class="composer__box">
-      <textarea
-        v-model="text"
-        rows="4"
-        placeholder="Текст или фото… (Enter — отправить, Shift+Enter — перенос)"
+      <MessageInput
         :disabled="disabled || sending"
-      ></textarea>
-      <button class="send-btn" @click="submit" :disabled="!hasContent || sending" title="Отправить">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 2 11 13"/>
-          <path d="M22 2 15 22l-4-9-9-4 20-7z"/>
-        </svg>
-      </button>
+        @send="submit"
+        @stop="stop"
+      />
     </div>
     <div class="composer__attachments">
       <div v-if="images.length" class="composer__attachments-list">
