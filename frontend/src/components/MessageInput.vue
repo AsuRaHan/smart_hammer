@@ -48,23 +48,25 @@ export default {
 
 <template>
   <div class="message-input">
-    <textarea
-      v-model="text"
-      rows="4"
-      placeholder="Текст или фото… (Enter — отправить, Shift+Enter — перенос)"
-      :disabled="disabled"
-      @keydown="handleKeydown"
-    ></textarea>
-    <button
-      class="send-btn"
-      @click="submit"
-      :disabled="!hasContent || disabled"
-      title="Отправить"
-    >
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M22 2 11 13"/>
-        <path d="M22 2 15 22l-4-9-9-4 20-7z"/>
-      </svg>
-    </button>
+    <div class="message-input__wrapper">
+      <textarea
+        v-model="text"
+        rows="4"
+        placeholder="Текст или фото… (Enter — отправить, Shift+Enter — перенос)"
+        :disabled="disabled"
+        @keydown="handleKeydown"
+      ></textarea>
+      <button
+        class="send-btn"
+        @click="submit"
+        :disabled="!hasContent || disabled"
+        title="Отправить"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2 11 13"/>
+          <path d="M22 2 15 22l-4-9-9-4 20-7z"/>
+        </svg>
+      </button>
+    </div>
   </div>
 </template>

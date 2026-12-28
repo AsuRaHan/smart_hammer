@@ -286,30 +286,64 @@ body {
   background: var(--color-surface);
 }
 
-.composer__box { display: flex; gap: 10px; align-items: flex-end; }
-
-.composer__box textarea {
-  flex: 1;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  padding: 10px;
-  font-family: inherit;
-  resize: vertical;
-  min-height: 40px;
+.message-input__wrapper {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
 }
 
+.message-input__wrapper textarea {
+  flex: 1;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 12px 14px 12px 14px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 48px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.message-input__wrapper textarea:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37,99,235,0.15);
+}
+.message-input__wrapper textarea::placeholder { color: var(--color-muted); }
+
 .send-btn {
-  background: var(--color-primary);
-  color: white;
-  border: none;
-  border-radius: var(--radius);
-  padding: 10px 16px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   cursor: pointer;
   display: flex;
   align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-hover));
+  color: white;
+  transition: transform 0.1s, box-shadow 0.2s, background 0.2s;
+  box-shadow: 0 2px 8px rgba(37,99,235,0.25);
 }
-
-.send-btn:disabled { background: var(--color-muted); cursor: not-allowed; }
+.send-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(37,99,235,0.35);
+}
+.send-btn:active { transform: translateY(0); }
+.send-btn svg { width: 18px; height: 18px; }
+.send-btn:disabled {
+  background: var(--color-muted);
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
 
 .composer__attachments { display: flex; gap: 8px; margin-top: 8px; }
 .composer__attachments-list { display: flex; flex-wrap: wrap; gap: 8px; }
