@@ -148,7 +148,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$(xcrun --f
 cmake --build build --config Release -j "$(nproc)"
 ```
 
-> ⚠️ Не использай `--clean-first`, `--fresh`, не удаляй папку `build`
+> ⚠️ Не используй `--clean-first`, `--fresh`, не удаляй папку `build`
 > и `CMakeCache.txt` — сборку нужно вести инкрементально.
 >
 > Требуется компилятор C++20: gcc-12+ или clang-14+ (рекомендуется clang-16+).
