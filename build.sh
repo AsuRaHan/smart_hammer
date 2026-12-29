@@ -73,7 +73,7 @@ else
     exit 1
 fi
 
-# --- 4. Конфигурация и сборка ---
+# --- 4. Конфигурация и сборка C++ бэкенда ---
 echo "=== Smart Hammer ($OS_NAME) ==="
 echo "Build Type / Тип:     $BUILD_TYPE"
 echo "Arch / Архитектура:   ${TARGET_ARCH:-native ($(uname -m))}"
@@ -83,4 +83,22 @@ echo "Threads / Потоки:     $JOBS"
 cmake "${CMAKE_ARGS[@]}"
 cmake --build build --config "$BUILD_TYPE" -j "$JOBS"
 
-echo "=== Done! Binary saved to ./SHam ==="
+# --- 5. Сборка фронтенда (Vue/Vite) и копирование в web/dist/ ---
+echo "=== Frontend build ==="
+cd frontend
+if [ ! -d "node_modules" ]; then
+    echo "Error: frontend/node_modules missing. Run: npm install" >&2
+    exit 1
+fi
+npm run build
+cd ..
+
+if [ -d "frontend/dist" ]; then
+    echo "Copying frontend/dist -> web/dist/"
+    mkdir -p web/dist
+    cp -r frontend/dist/. web/dist/
+else
+    echo "Warning: frontend/dist not found" >&2
+fi
+
+echo "=== Done! Binary in ./platform/, frontend assets in web/dist/ ==="

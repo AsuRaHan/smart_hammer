@@ -30,12 +30,14 @@
 ## 🚦 Быстрый старт
 
 ### 1. Сборка
-Убедитесь, что у вас установлены CMake (3.16+), OpenSSL и компилятор с поддержкой C++20 (MSVC, GCC или Clang).
+Убедитесь, что у вас установлены CMake (3.16+), OpenSSL, компилятор с поддержкой C++20 (MSVC, GCC или Clang) и Node.js (18+).
 
 ```bash
-cmake -S . -B build
-cmake --build build --config Release
+./build.sh                  # Linux/macOS: сборка C++ бэкенда + Vue фронтенд
+build.bat                   # Windows: сборка C++ бэкенда + Vue фронтенд
 ```
+Скрипт собирает C++ бэкенд через CMake, затем `npm run build` в `frontend/` и копирует результат в `web/dist/`.
+
 *(На Windows можно также запустить готовый скрипт `build.bat`)*
 
 ### 2. Настройка и запуск
@@ -49,6 +51,11 @@ SHam.exe    # Windows
 ### 3. Интерфейсы
 - **Веб-интерфейс (HTTP):** `http://localhost:8090/` (порт по умолчанию `8090`)
 - **API реального времени (WebSocket):** `ws://localhost:8091/ws` (порт по умолчанию `8091`)
+
+### 4. Фронтенд
+- Старый фронтенд: `web/index.html` (Vue 3 через CDN).
+- Новый фронтенд: `frontend/` (Vite + Vue 3, `npm run build` → `frontend/dist/`).
+- После сборки фронтенд копируется в `web/dist/`, а точка входа `web/newindex.html` ссылется на `web/dist/assets/...`.
 
 ---
 

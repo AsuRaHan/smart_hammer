@@ -107,6 +107,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .app.sidebar-collapsed { grid-template-columns: 0 1fr; }
 
+/* ============ APP FOOTER (новый интерфейс) ============ */
+.app-footer {
+    display: flex;
+    gap: 12px;
+    margin: 16px 24px 28px;
+    padding-bottom: 8px;
+    border-top: 1px solid var(--border);
+}
+.app-footer a {
+    color: var(--muted);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+}
+.app-footer a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+}
+
 /* ============ SIDEBAR ============ */
 .sidebar {
     background: var(--panel);
@@ -442,6 +461,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .welcome h1 { margin: 0 0 6px; font-size: 22px; }
 .welcome p  { margin: 0 0 24px; color: var(--muted); }
+.welcome__link { margin: 0 0 18px; }
+.welcome__link a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+}
+.welcome__link a:hover { text-decoration: underline; }
 .welcome__chips {
     display: flex; flex-wrap: wrap; gap: 8px;
     justify-content: center;
