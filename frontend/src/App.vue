@@ -4,7 +4,7 @@
  *
  * Собирает sidebar, chat list, messages, composer и WS-слой.
  */
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, computed } from 'vue';
 import { debug } from './debug.js';
 import { useChatStore } from './stores/chats.js';
 import { useToolsStore } from './stores/tools.js';

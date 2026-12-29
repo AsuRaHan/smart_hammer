@@ -35,7 +35,8 @@ function userMessage(e) {
  * @returns {Promise<string[]>}
  */
 export function loadFolders(api, parentId = 'root') {
-  return api.get('/api/folders', { parentId })
+  const params = parentId && parentId !== 'root' ? { parentId } : undefined;
+  return api.get('/api/folders', params)
     .then(res => (Array.isArray(res) ? res : (res?.folders ?? [])))
     .then(folders => { debug('folders.loadFolders', 'ok', folders.length); return folders; })
     .catch(e => { debug('folders.loadFolders', 'error', e); throw e; });

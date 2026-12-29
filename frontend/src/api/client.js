@@ -22,7 +22,7 @@ export class ApiClient {
     this.getToken = getToken;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, params) {
     const url = this.baseUrl + (path.startsWith('/') ? path : '/' + path);
     const headers = { 'Content-Type': 'application/json' };
     if (this.getToken) {
@@ -33,6 +33,24 @@ export class ApiClient {
     const options = { method, headers };
     if (body !== undefined) {
       options.body = JSON.stringify(body);
+    }
+    if (params) {
+      const qs = new URLSearchParams(params).toString();
+      const sep = url.includes('?') ? '&' : '?';
+      const full = url + sep + qs;
+      debug('ApiClient.request', method, full, 'headers=', headers, 'body=', body === undefined ? undefined : body && typeof body === 'object' ? JSON.stringify(body).slice(0, 200) : String(body));
+      const res = await fetch(full, options);
+      debug('ApiClient.response', method, full, 'status=', res.status, 'ok=', res.ok);
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        debug('ApiClient.error', method, full, 'status=', res.status, 'body=', text.slice(0, 500));
+        throw new Error(`API ${method} ${full} -> ${res.status} ${text}`);
+      }
+      const ct = res.headers.get('content-type') ?? '';
+      if (ct.includes('application/json')) {
+        return res.json();
+      }
+      return res.text();
     }
 
     debug('ApiClient.request', method, url, 'headers=', headers, 'body=', body === undefined ? undefined : body && typeof body === 'object' ? JSON.stringify(body).slice(0, 200) : String(body));
@@ -50,8 +68,8 @@ export class ApiClient {
     return res.text();
   }
 
-  get(path)   { return this.request('GET', path); }
-  post(path, body) { return this.request('POST', path, body); }
-  patch(path, body) { return this.request('PATCH', path, body); }
-  del(path)   { return this.request('DELETE', path); }
+  get(path, params)   { return this.request('GET', path, undefined, params); }
+  post(path, body, params) { return this.request('POST', path, body, params); }
+  patch(path, body, params) { return this.request('PATCH', path, body, params); }
+  del(path, params)   { return this.request('DELETE', path, undefined, params); }
 }
