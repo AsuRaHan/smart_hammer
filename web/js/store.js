@@ -60,17 +60,6 @@ export const state = {
     // false → прикрепление картинок заблокировано (UI скрыта/отключена).
     visionEnabled: true,
 
-    // Drag & drop: идентификатор чата, который перетаскивают.
-    // Один источник истины для чата→чата и чата→папку.
-    dragChatId: null,
-
-    // Флаг перемещения чата в папку (для UI feedback).
-    movingChatToFolder: false,
-
     // Список инструментов (из broadcast tools_list).
     toolsList: [],
-
-    // Папки (tree)
-    folders: [],
-    selectedFolderId: null,
 };
