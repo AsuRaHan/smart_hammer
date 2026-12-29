@@ -44,8 +44,8 @@ export function useWebSocket(url, options = {}) {
       currentUrl = url;
       return url;
     }
-    if (wsConfig?.getWsUrl) {
-      currentUrl = wsConfig.getWsUrl();
+    if (wsConfig?.wsUrl?.value) {
+      currentUrl = wsConfig.wsUrl.value;
       return currentUrl;
     }
     currentUrl = `ws://${window.location.hostname}:${DEFAULT_PORT}${DEFAULT_PATH}`;

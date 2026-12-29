@@ -35,7 +35,7 @@ app.mount('#app');
 // Устанавливаем тему до первого рендера (если уже сохранена).
 (function initTheme() {
   try {
-    const t = localStorage.getItem('sham.theme');
+    let t = localStorage.getItem('sham.theme');
     if (t !== 'light' && t !== 'dark') {
       t = window.matchMedia('(prefers-color-scheme: light)').matches
         ? 'light' : 'dark';

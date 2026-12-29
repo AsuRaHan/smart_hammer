@@ -115,6 +115,8 @@ public:
     TokenCount GetUsage(const Events::ChatMessage&       input,
                         const std::vector<StoredMessage>& history) const;
 
+    const EngineConfig& Config() const { return m_cfg; }
+
     TokenCount EstimateUsage(const Events::ChatMessage&       input,
                              const std::vector<StoredMessage>& history) const;
 

@@ -1,56 +1,25 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Smart Hammer — AI Agent</title>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Hammer — Фронтенд</title>
     <script>
-        (function () {
-            try {
-                var t = localStorage.getItem('sham.theme');
-                if (t !== 'light' && t !== 'dark') {
-                    t = window.matchMedia('(prefers-color-scheme: light)').matches
-                        ? 'light' : 'dark';
-                }
-                document.documentElement.dataset.theme = t;
-            } catch (_) {}
-        })();
+      (function () {
+        try {
+          var t = localStorage.getItem('sham.theme');
+          if (t !== 'light' && t !== 'dark') {
+            t = window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light' : 'dark';
+          }
+          document.documentElement.dataset.theme = t;
+        } catch (_) {}
+      })();
     </script>
-    <link rel="stylesheet" href="/dist/assets/index-B0ZyybJI.css">
-</head>
-<body>
-<div class="app">
+    <script type="module" crossorigin src="dist/assets/index-CgKL0N9S.js"></script>
+    <link rel="stylesheet" crossorigin href="dist/assets/index-p_wlgcZC.css">
+  </head>
+  <body>
     <div id="app"></div>
-</div>
-<script>
-    (function () {
-        const loadingMessage = document.querySelector('p');
-        const statusEl = document.getElementById('status');
-        const distPath = '/dist/assets/index-DTkYH9oV.js';
-
-        // Сразу скрываем заглушку и устанавливаем статус инициализации
-        if (loadingMessage) loadingMessage.style.display = 'none';
-        if (statusEl) statusEl.textContent = 'Инициализация Smart Hammer...';
-
-        fetch(distPath, { method: 'HEAD' })
-            .then(resp => {
-                if (resp.ok) {
-                    const script = document.createElement('script');
-                    script.src = distPath;
-                    document.body.appendChild(script);
-                    // Добавляем обработчик ошибки для скрипта
-                    script.onerror = () => {
-                        statusEl.textContent = 'Ошибка загрузки скрипта. Попробуйте позже.';
-                    };
-                } else {
-                    // Редирект на корневую страницу, если бандл не найден
-                    window.location.href = '/';
-                }
-            })
-            .catch(e => {
-                statusEl.textContent = 'Ошибка сети при загрузке. Проверьте конфигурацию сервера.';
-            });
-    })();
-</script>
-</body>
+  </body>
 </html>

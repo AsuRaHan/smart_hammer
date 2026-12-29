@@ -1,6 +1,8 @@
 #include "Systems/HttpServer.h"
 #include "Core/Config.h"
 #include "Systems/AgentSystem.h"
+#include "Systems/MemorySystem.h"
+#include "Memory/IMemory.h"
 #include "Systems/ChatStore.h"
 #include "Core/SystemManager.h"
 #include "Systems/ChatJson.h"
@@ -669,6 +671,121 @@ bool HttpServer::Init(Core::SystemContext& ctx)
         res.set_content(nlohmann::json{{"ok", ok}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
                     "application/json");
     });
+    // --- GET /api/memory ---
+    // Возвращает все записи памяти. Если MemorySystem зарегистрирован — через stats()
+    // и recall(). Если нет — пустой массив.
+    m_server->Get("/api/memory", [this](const httplib::Request&, httplib::Response& res) {
+        auto* memory = m_systems ? m_systems->Get<Systems::MemorySystem>() : nullptr;
+        if (!memory) {
+            res.status = 200;
+            res.set_content(nlohmann::json{{"records", nlohmann::json::array()}, {"total", 0}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+            return;
+        }
+        auto stats = memory->Get()->stats();
+        nlohmann::json recordsArr = nlohmann::json::array();
+        // stats() не возвращает записи напрямую — используем recall с большим top_k,
+        // чтобы получить все записи. Если recall недоступен, вернём пустой список.
+        // Для совместимости используем recall("") с максимальным top_k.
+        auto allRecs = memory->Get()->recall("", 0);
+        for (const auto& e : allRecs) {
+            nlohmann::json rec;
+            rec["id"] = e.id;
+            rec["text"] = e.text;
+            rec["category"] = e.category;
+            rec["status"] = e.status;
+            rec["priority"] = e.priority;
+            rec["source"] = e.source;
+            rec["project"] = e.project;
+            rec["branch"] = e.branch;
+            rec["created_at"] = e.created_at ? std::chrono::system_clock::to_time_t(std::chrono::system_clock::from_time_t(e.created_at)) : 0;
+            rec["updated_at"] = e.updated_at ? std::chrono::system_clock::to_time_t(std::chrono::system_clock::from_time_t(e.updated_at)) : 0;
+            rec["tags"] = nlohmann::json::array();
+            for (const auto& t : e.tags) rec["tags"].push_back(t);
+            rec["references"] = nlohmann::json::array();
+            for (const auto& r : e.references) rec["references"].push_back(static_cast<int64_t>(r));
+            recordsArr.push_back(rec);
+        }
+        res.status = 200;
+        res.set_content(nlohmann::json{{"records", recordsArr}, {"total", static_cast<int64_t>(recordsArr.size())}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- POST /api/memory/search ---
+    // Принимает JSON body: { query, category, top_k }.
+    // Если MemorySystem есть — вызвать memory->recall(query, top_k, category).
+    // Если нет — вернуть { records: [], total: 0 }.
+    m_server->Post("/api/memory/search", [this](const httplib::Request& req, httplib::Response& res) {
+        auto* memory = m_systems ? m_systems->Get<Systems::MemorySystem>() : nullptr;
+        nlohmann::json body;
+        if (!req.body.empty()) {
+            try { body = nlohmann::json::parse(req.body); }
+            catch (...) { res.status = 400; res.set_content("{\"error\":\"invalid_json\"}", "application/json"); return; }
+        }
+        if (!body.is_object()) { res.status = 400; res.set_content("{\"error\":\"expected_object\"}", "application/json"); return; }
+
+        std::string query = body.value("query", "");
+        std::string category = body.value("category", "");
+        int top_k = body.value("top_k", 0);
+        if (top_k < 0) top_k = 0;
+
+        if (!memory) {
+            res.status = 200;
+            res.set_content(nlohmann::json{{"records", nlohmann::json::array()}, {"total", 0}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+            return;
+        }
+
+        auto recs = memory->Get()->recall(query, top_k, category);
+        nlohmann::json recordsArr = nlohmann::json::array();
+        for (const auto& e : recs) {
+            nlohmann::json rec;
+            rec["id"] = e.id;
+            rec["text"] = e.text;
+            rec["category"] = e.category;
+            rec["status"] = e.status;
+            rec["priority"] = e.priority;
+            rec["source"] = e.source;
+            rec["project"] = e.project;
+            rec["branch"] = e.branch;
+            rec["created_at"] = e.created_at ? std::chrono::system_clock::to_time_t(std::chrono::system_clock::from_time_t(e.created_at)) : 0;
+            rec["updated_at"] = e.updated_at ? std::chrono::system_clock::to_time_t(std::chrono::system_clock::from_time_t(e.updated_at)) : 0;
+            rec["tags"] = nlohmann::json::array();
+            for (const auto& t : e.tags) rec["tags"].push_back(t);
+            rec["references"] = nlohmann::json::array();
+            for (const auto& r : e.references) rec["references"].push_back(static_cast<int64_t>(r));
+            recordsArr.push_back(rec);
+        }
+        res.status = 200;
+        res.set_content(nlohmann::json{{"records", recordsArr}, {"total", static_cast<int64_t>(recordsArr.size())}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
+    // --- GET /api/usage ---
+    // Возвращает метрики использования. Если LlmEngine доступен через AgentSystem — получить
+    // TokenCount из конфига (n_ctx, used, pct, ok, model). Если нет — заглушка.
+    m_server->Get("/api/usage", [this](const httplib::Request&, httplib::Response& res) {
+        auto* agent = m_systems ? m_systems->Get<Systems::AgentSystem>() : nullptr;
+        nlohmann::json out;
+        if (agent && agent->Engine()) {
+            auto* engine = agent->Engine();
+            // Используем публичный метод GetUsage с пустым ChatMessage для получения TokenCount.
+            SHam::Events::ChatMessage dummy;
+            SHam::Llm::TokenCount tc = engine->GetUsage(dummy, {});
+            out["n_ctx"] = tc.n_ctx;
+            out["used"] = tc.used;
+            out["pct"] = tc.pct;
+            out["ok"] = tc.ok;
+            out["model"] = engine->Config().model;
+            out["ts"] = SHam::Systems::ChatUtils::NowIso();
+        } else {
+            out["n_ctx"] = 0;
+            out["used"] = 0;
+            out["pct"] = 0;
+            out["ok"] = false;
+            out["model"] = "unknown";
+            out["ts"] = SHam::Systems::ChatUtils::NowIso();
+        }
+        res.status = 200;
+        res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+
     m_server->set_error_handler([](const httplib::Request& req, httplib::Response& res) {
         if (res.status != 404) return;
 

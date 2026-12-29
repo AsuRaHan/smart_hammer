@@ -33,6 +33,11 @@ export default {
 
     function stop() { emit('stop'); }
 
+    function clear() {
+      text.value = '';
+      emit('update:modelValue', '');
+    }
+
     function handleSendClick() {
       console.log('[MessageInput] send clicked:', { text: text.value, images: props.images ?? [] });
       emit('clicked', { text: text.value, images: props.images ?? [] });
@@ -73,6 +78,18 @@ export default {
           <path d="M22 2 15 22l-4-9-9-4 20-7z"/>
         </svg>
       </button>
+      <button
+        class="icon-btn"
+        @click="stop"
+        :disabled="disabled"
+        title="Стоп"
+      >Стоп</button>
+      <button
+        class="icon-btn"
+        @click="clear"
+        :disabled="disabled"
+        title="Очистить"
+      >Очистить</button>
     </div>
   </div>
 </template>

@@ -19,6 +19,6 @@ import { ApiClient } from '../api/client.js';
 
 export function useApiClient(opts = {}) {
   debug('useApiClient', 'opts.baseUrl=', opts.baseUrl, 'hasToken=', Boolean(opts.getToken), 'hasConfig=', !!opts.configStore);
-  const baseUrl = opts.baseUrl ?? (opts.configStore?.getApiBaseUrl?.() ?? '/api');
+  const baseUrl = opts.baseUrl ?? '/api';
   return new ApiClient({ baseUrl, getToken: opts.getToken });
 }

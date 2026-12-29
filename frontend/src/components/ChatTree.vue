@@ -1,37 +1,21 @@
+<script>
 /**
  * Component: ChatTree.
  *
- * Рекурсивное дерево папок чатов с фильтрацией списка чатов по folderId.
- * Читает папки через ApiClient (GET /api/folders[?parentId=]), чаты через store chats.
- * Поддерживает CREATE, DELETE, RENAME папок. Ошибки показываются пользователю.
+ * Дерево папок чатов в sidebar с мышечным перетаскиванием чатов в папки.
+ *
+ * Структура:
+ *   - заголовок: кнопки создания/обновления папок, кнопка refresh;
+ *   - узлы папок: иерархия через parentId (отображаем только корневые);
+ *   - список чатов выбранной папки с перетаскиванием чата в другую папку.
+ *
+ * Логика DnD (mouse events, без HTML5 DnD):
+ *   mousedown на чате -> drag; mousemove -> подсказка целевой папки; mouseup -> moveChatToFolder.
  */
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { debug } from '../debug.js';
 import { useChatStore } from '../stores/chats.js';
 import { useApiClient } from '../composables/useApiClient.js';
-
-/**
- * @typedef {Object} Folder
- * @property {string} id
- * @property {string} name
- * @property {string} [parentId]
- * @property {string} [created_at]
- */
-
-/**
- * @typedef {Object} Chat
- * @property {string} id
- * @property {string} title
- * @property {string} [folderId]
- * @property {string} updated_at
- * @property {number} message_count
- */
-
-/**
- * @typedef {Object} ApiResponse<T>
- * @property {T} data
- * @property {string} status
- */
 
 export default {
   name: 'ChatTree',
@@ -39,119 +23,37 @@ export default {
     api: { type: Object, default: null },
     rootName: { type: String, default: 'Корень' },
   },
-  emits: ['folder-select', 'chat-select'],
+  emits: ['chat-select'],
   setup(props, { emit }) {
-    const api = props.api ?? useApiClient();
     const store = useChatStore();
+    const api = props.api ?? useApiClient();
 
-    const folders = ref([]);
-    const chats = ref([]);
-    const selectedFolderId = ref('root');
-    const creating = ref(false);
-    const deleting = ref(null);
-    const errors = ref([]);
+    const folders = computed(() => store.folders);
+    const selectedFolderId = computed(() => store.selectedFolderId);
+    const loadingFolders = computed(() => store.loadingFolders);
+    const errors = computed(() => store.folderError ? [{ message: store.folderError.message, level: 'error' }] : []);
 
-    const treeNodes = computed(() => buildTree(folders.value, props.rootName));
-
-    const filteredChats = computed(() => {
+    const chats = computed(() => {
       const folderId = selectedFolderId.value;
       if (!folderId) return store.chats;
       return store.chats.filter(c => c.folderId === folderId);
     });
 
-    async function loadFolders(parentId) {
-      debug('ChatTree.loadFolders', 'parentId=', parentId);
-      try {
-        errors.value = [];
-        const query = parentId ? `?parentId=${encodeURIComponent(parentId)}` : '';
-        const data = await api.get('/api/folders' + query);
-        debug('ChatTree.loadFolders', 'raw response=', data);
-        folders.value = Array.isArray(data) ? data : (data?.data ?? []);
-        debug('ChatTree.loadFolders', 'folders count=', folders.value.length);
-      } catch (e) {
-        debug('ChatTree.loadFolders', 'error', e);
-        errors.value.push({ message: e.message, level: 'error' });
-      }
-    }
-
-    async function refreshTree() {
-      debug('ChatTree.refreshTree', 'start');
-      try {
-        errors.value = [];
-        await loadFolders('root');
-        debug('ChatTree.refreshTree', 'ok');
-      } catch (e) {
-        debug('ChatTree.refreshTree', 'error', e);
-        errors.value.push({ message: e.message, level: 'error' });
-      }
-    }
-
-    async function createFolder() {
-      debug('ChatTree.createFolder', 'selected=', selectedFolderId.value);
-      try {
-        errors.value = [];
-        const name = prompt('Название папки:');
-        if (!name || !name.trim()) return;
-        const data = await api.post('/api/folders', { name: name.trim(), parentId: selectedFolderId.value });
-        debug('ChatTree.createFolder', 'created=', data);
-        folders.value = [...folders.value, data];
-        creating.value = false;
-      } catch (e) {
-        debug('ChatTree.createFolder', 'error', e);
-        errors.value.push({ message: e.message, level: 'error' });
-      }
-    }
-
-    async function deleteFolder(id) {
-      debug('ChatTree.deleteFolder', 'id=', id);
-      try {
-        errors.value = [];
-        await api.del(`/api/folders/${id}`);
-        folders.value = folders.value.filter(f => f.id !== id);
-        if (selectedFolderId.value === id) selectedFolderId.value = 'root';
-        debug('ChatTree.deleteFolder', 'ok');
-      } catch (e) {
-        debug('ChatTree.deleteFolder', 'error', e);
-        errors.value.push({ message: e.message, level: 'error' });
-      }
-    }
-
-    function selectFolder(id) {
-      selectedFolderId.value = id;
-      emit('folder-select', id);
-    }
-
-    function selectChat(id) {
-      store.setActiveChatId(id);
-      emit('chat-select', id);
-    }
-
-    function buildTree(list, rootName) {
-      const root = { id: 'root', name: rootName, children: [] };
-      const byId = new Map(list.map(f => [f.id, { ...f, children: [] }]));
-      const roots = [];
-      for (const f of list) {
-        const node = byId.get(f.id);
-        if (!node) continue;
-        const parentId = f.parentId || 'root';
-        const parent = parentId === 'root' ? root : byId.get(parentId);
-        if (parent) parent.children.push(node);
-        else roots.push(node);
-      }
-      return [root, ...roots];
-    }
-
-    function findNode(list, id) {
-      for (const f of list) {
-        if (f.id === id) return f;
-        const found = findNode(f.children || [], id);
-        if (found) return found;
-      }
-      return null;
-    }
+    // --- DnD state ---
+    const draggedChatId = ref(null);
+    const draggedFolderId = ref(null);
+    const dragPreview = ref(null);
+    const dragOffset = ref({ x: 0, y: 0 });
+    const dragHoverFolderId = ref(null);
+    let dragListenerActive = false;
 
     function hasChildren(folder) {
       return Boolean(folder.children && folder.children.length > 0);
+    }
+
+    function initials(title) {
+      const m = (title || '').trim().charAt(0);
+      return m ? m.toUpperCase() : '?';
     }
 
     function formatSub(iso) {
@@ -165,28 +67,165 @@ export default {
       return d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
     }
 
+    // --- CRUD папок ---
+    async function createFolder() {
+      try {
+        const name = prompt('Название папки:');
+        if (!name || !name.trim()) return;
+        await store.createFolderAction(name.trim(), selectedFolderId.value);
+      } catch (e) {
+        debug('ChatTree.createFolder', 'error', e);
+      }
+    }
+
+    async function createChat() {
+      debug('ChatTree.createChat');
+      await store.createChatInFolder();
+      if (store.chats.length) {
+        store.setActiveChatId(store.chats[0].id);
+      }
+    }
+
+    async function deleteFolder(id) {
+      try {
+        await store.deleteFolderAction(id);
+      } catch (e) {
+        debug('ChatTree.deleteFolder', 'error', e);
+      }
+    }
+
+    async function refreshTree() {
+      try {
+        await store.loadFoldersAction();
+      } catch (e) {
+        debug('ChatTree.refreshTree', 'error', e);
+      }
+    }
+
+    function selectFolder(id) {
+      store.selectedFolderId.value = id;
+      store.loadChatsForFolder();
+    }
+
+    function selectChat(id) {
+      store.setActiveChatId(id);
+      emit('chat-select', id);
+    }
+
+    function deleteChat(id) {
+      store.deleteChat(id);
+    }
+
+    // --- DnD handlers ---
+    function isDraggable(c) {
+      return Boolean(c && c.id && c.title);
+    }
+
+    function onChatMouseDown(e, c) {
+      if (!isDraggable(c)) return;
+      e.preventDefault();
+      draggedChatId.value = c.id;
+      draggedFolderId.value = selectedFolderId.value;
+      dragPreview.value = { id: c.id, title: c.title };
+      dragOffset.value = { x: 0, y: 0 };
+      dragHoverFolderId.value = null;
+      dragListenerActive = true;
+      document.addEventListener('mousemove', onDragMove);
+      document.addEventListener('mouseup', onDragEnd);
+      // Фокус + скролл
+      window.scrollTo({ top: Math.max(0, e.clientY - 120), left: 0 });
+    }
+
+    function onDragMove(e) {
+      if (!draggedChatId.value) return;
+      const rect = document.createElement('div');
+      rect.style.cssText = `
+        position: fixed;
+        left: ${e.clientX + 6}px;
+        top: ${e.clientY + 6}px;
+        background: rgba(37,99,235,0.18);
+        border: 1px dashed rgba(37,99,235,0.6);
+        color: #1d4ed8;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 13px;
+        pointer-events: none;
+        z-index: 9999;
+        white-space: nowrap;
+      `;
+      document.body.appendChild(rect);
+      dragPreview.value = { id: draggedChatId.value, title: dragPreview.value.title };
+      dragOffset.value = { x: e.clientX + 6, y: e.clientY + 6 };
+
+      // Целевая папка = узел под курсором (если рядом)
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      let targetFolderId = null;
+      if (el) {
+        let node = el.closest('.tree-folder-node');
+        while (node && node !== document.body) {
+          const fid = node.dataset.folderId;
+          if (fid) { targetFolderId = fid; break; }
+          node = node.parentElement;
+        }
+      }
+      dragHoverFolderId.value = targetFolderId;
+
+      // Подсветка узла папки над курсором
+      const nodes = document.querySelectorAll('.tree-folder-node');
+      nodes.forEach(n => n.classList.remove('dnd-over-folder'));
+      if (targetFolderId) {
+        const n = document.querySelector(`.tree-folder-node[data-folder-id="${targetFolderId}"]`);
+        if (n) n.classList.add('dnd-over-folder');
+      }
+    }
+
+    function onDragEnd(e) {
+      if (!dragListenerActive) return;
+      dragListenerActive = false;
+      document.removeEventListener('mousemove', onDragMove);
+      document.removeEventListener('mouseup', onDragEnd);
+      if (dragPreview.value) {
+        document.body.removeChild(dragPreview.value);
+        dragPreview.value = null;
+      }
+      const targetFolderId = dragHoverFolderId.value;
+      if (targetFolderId && targetFolderId !== draggedFolderId.value) {
+        debug('ChatTree.drop', 'chat=', draggedChatId.value, 'targetFolder=', targetFolderId);
+        store.moveChatToFolder(draggedChatId.value, targetFolderId)
+          .then(() => {
+            selectFolder(targetFolderId);
+          })
+          .catch(err => debug('ChatTree.drop error', err));
+      }
+      draggedChatId.value = null;
+      draggedFolderId.value = null;
+      dragHoverFolderId.value = null;
+    }
+
     onMounted(() => {
       debug('ChatTree.onMounted');
-      loadFolders('root');
     });
 
     return {
       folders,
-      treeNodes,
-      chats: filteredChats,
       selectedFolderId,
-      creating,
-      deleting,
+      loadingFolders,
       errors,
-      loadFolders,
+      chats,
+      rootName,
       createFolder,
+      createChat,
       deleteFolder,
+      refreshTree,
       selectFolder,
       selectChat,
-      refreshTree,
-      formatSub,
+      deleteChat,
       hasChildren,
-      rootName,
+      initials,
+      formatSub,
+      dragPreview,
+      dragHoverFolderId,
+      onChatMouseDown,
     };
   },
 };
@@ -197,7 +236,7 @@ export default {
     <div class="chat-tree__header">
       <span class="chat-tree__title">Папки</span>
       <button class="icon-btn tree-create" @click="createFolder" title="Создать папку">+</button>
-      <button class="icon-btn tree-refresh" @click="refreshTree" title="Обновить дерево чатов">⟳</button>
+      <button class="icon-btn tree-refresh" @click="refreshTree" title="Обновить" :disabled="loadingFolders">⟳</button>
     </div>
 
     <div class="chat-tree__error" v-if="errors.length">
@@ -205,25 +244,26 @@ export default {
     </div>
 
     <div class="chat-tree__nodes">
-      <div v-for="node in treeNodes" :key="node.id" class="tree-node">
-        <div class="tree-item" :class="{ 'tree-item--folder': node.children?.length }" @click="selectFolder(node.id)">
-          <span class="tree-icon" :class="hasChildren(node) ? 'tree-icon--expandable' : 'tree-icon--leaf'">
-            <svg v-if="hasChildren(node)" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <div v-for="node in folders" :key="node.id" class="tree-node">
+        <div
+          class="tree-item"
+          :class="{ 'tree-item--folder': true }"
+          data-folder-id="node.id"
+          @click="selectFolder(node.id)"
+        >
+          <span class="tree-icon">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <polygon points="8 5 19 12 8 19"/>
             </svg>
-            <span v-else class="tree-icon__dot"></span>
           </span>
           <span class="tree-name">{{ node.name }}</span>
           <div class="tree-actions">
-            <button class="icon-btn tree-remove" @click.stop="deleteFolder(node.id)" title="Удалить" :disabled="deleting === node.id">
+            <button class="icon-btn tree-remove" @click.stop="deleteFolder(node.id)" title="Удалить">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
               </svg>
             </button>
           </div>
-        </div>
-        <div class="tree-children" v-if="node.children?.length">
-          <ChatTreeNode :node="node" :depth="depth" :root-name="rootName" />
         </div>
       </div>
     </div>
@@ -231,7 +271,7 @@ export default {
     <div class="chat-list">
       <div class="chat-list__header">
         <span class="chat-list__title">Чаты {{ selectedFolderId === 'root' ? '(все)' : '' }}</span>
-        <button class="icon-btn tree-create" @click="createFolder" title="Создать чат">+</button>
+        <button class="icon-btn tree-create" @click="createChat" title="Новый чат">+</button>
       </div>
       <div class="chat-list__items">
         <div
@@ -241,10 +281,16 @@ export default {
           :class="{ active: store.activeChatId === c.id }"
           @click="selectChat(c.id)"
         >
+          <span class="chat-item__avatar">{{ initials(c.title) }}</span>
           <div class="chat-item__body">
             <div class="chat-item__title">{{ c.title }}</div>
             <div class="chat-item__sub">{{ formatSub(c.updated_at) }}</div>
           </div>
+          <button class="icon-btn chat-item__del" @click.stop="deleteChat(c.id)" title="Удалить">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+          </button>
         </div>
         <div v-if="chats.length === 0" class="chat-list__empty">Ничего не найдено</div>
       </div>

@@ -7,6 +7,7 @@
  */
 import { ref, computed } from 'vue';
 import MessageInput from './MessageInput.vue';
+import { useConfigStore } from '../stores/config.js';
 
 export default {
   name: 'Composer',
@@ -16,11 +17,13 @@ export default {
   },
   emits: ['send', 'stop', 'clicked'],
   setup(props, { emit }) {
+    const configStore = useConfigStore();
     const text = ref('');
     const images = ref([]);
     const sending = ref(false);
 
     const hasContent = computed(() => text.value.trim().length > 0 || images.value.length > 0);
+    const canAttach = computed(() => configStore.vision);
 
     function submit() {
       if (!hasContent.value || sending.value) return;
@@ -49,7 +52,24 @@ export default {
       images.value.splice(i, 1);
     }
 
-    return { text, images, sending, hasContent, submit, stop, clicked, clear, removeImage };
+    async function onFiles(e) {
+      for (const f of e.target.files) {
+        const b64 = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = rej;
+          r.readAsDataURL(f);
+        });
+        images.value.push(b64);
+      }
+      e.target.value = '';
+    }
+
+    function addImage(b64) {
+      images.value.push(b64);
+    }
+
+    return { text, images, sending, hasContent, canAttach, submit, stop, clicked, clear, removeImage, addImage, onFiles };
   },
 };
 </script>
@@ -64,6 +84,10 @@ export default {
       />
     </div>
     <div class="composer__attachments">
+      <label v-if="canAttach" class="icon-btn attachment__btn" title="Прикрепить изображение">
+        <input type="file" accept="image/*" multiple @change="onFiles" hidden />
+        📎
+      </label>
       <div v-if="images.length" class="composer__attachments-list">
         <div v-for="(img, i) in images" :key="i" class="attachment">
           <img :src="img" alt="attachment" />

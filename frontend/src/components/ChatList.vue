@@ -22,6 +22,11 @@ export default {
       return store.chats.filter(c => c.title.toLowerCase().includes(q));
     });
 
+    function initials(title) {
+      const m = (title || '').trim().charAt(0);
+      return m ? m.toUpperCase() : '?';
+    }
+
     function formatSub(iso) {
       if (!iso) return '';
       const d = new Date(iso);
@@ -36,8 +41,9 @@ export default {
     return {
       filtered,
       formatSub,
+      initials,
       selectChat: store.setActiveChatId,
-      createChat: store.createChat,
+      createChat: store.createChatInFolder,
       deleteChat: store.deleteChat,
       store,
     };
@@ -59,12 +65,13 @@ export default {
         :class="{ active: store.activeChatId === c.id }"
         @click="selectChat(c.id)"
       >
+        <span class="chat-item__avatar">{{ initials(c.title) }}</span>
         <div class="chat-item__body">
           <div class="chat-item__title">{{ c.title }}</div>
           <div class="chat-item__sub">{{ formatSub(c.updated_at) }}</div>
         </div>
-        <button class="chat-item__del" title="Удалить" @click.stop="deleteChat(c.id)">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <button class="icon-btn chat-item__del" @click.stop="deleteChat(c.id)" title="Удалить">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
           </svg>
         </button>

@@ -23,7 +23,7 @@ export class ApiClient {
   }
 
   async request(method, path, body) {
-    const url = this.baseUrl + path.startsWith('/') ? path : '/' + path;
+    const url = this.baseUrl + (path.startsWith('/') ? path : '/' + path);
     const headers = { 'Content-Type': 'application/json' };
     if (this.getToken) {
       const token = this.getToken();
