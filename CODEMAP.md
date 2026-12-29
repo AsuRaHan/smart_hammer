@@ -142,11 +142,17 @@ tree-sitter (C-грамматики для C++/JS/PHP/Markdown).
 
 ---
 
-## 8. Веб-интерфейс (`web/`)
+## 8. Веб-интерфейс (`web/`, `frontend/`)
 
-- `tools.html`, `tools-page.js`, `ws.js`, `store.js`, `style.css` — **Tool Manager**:
+- `web/` — интерфейс на чистом HTML/JS/CSS (отдаётся по умолчанию).
+  `tools.html`, `tools-page.js`, `ws.js`, `store.js`, `style.css` — **Tool Manager**:
   веб-страница для просмотра инструментов и переключения тумблеров.
   Использует `GET /api/tools` и `POST /enable`, `/disable`.
+- `frontend/` — интерфейс на Vue 3 + Vite (Pinia, `marked` + `DOMPurify`).
+  `stores/chats.js` держит историю по чатам и маршрутизирует события WS,
+  `utils/chatStream.js` сворачивает `assistant_delta` / `tool_call` / `tool_result` /
+  `tool_approval_request` / `assistant` в ходы диалога. Сборка — `npm run build`
+  в `frontend/dist`, отдача через `http.root`.
 
 ---
 

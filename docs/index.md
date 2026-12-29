@@ -148,7 +148,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$(xcrun --f
 cmake --build build --config Release -j "$(nproc)"
 ```
 
-> ⚠️ Не используй `--clean-first`, `--fresh`, не удаляй папку `build`
+> ⚠️ Не использай `--clean-first`, `--fresh`, не удаляй папку `build`
 > и `CMakeCache.txt` — сборку нужно вести инкрементально.
 >
 > Требуется компилятор C++20: gcc-12+ или clang-14+ (рекомендуется clang-16+).
@@ -215,8 +215,15 @@ cmake --install build
 
 ## 🌐 Веб-интерфейс и API
 
-- **HTTP:** `http://localhost:8090` — веб-приложение (из `web/`).
+- **HTTP:** `http://localhost:8090` — веб-приложение (из `http.root`, по умолчанию `web/`).
 - **WebSocket:** `ws://localhost:8091/ws` — канал для живого взаимодействия.
+
+Два интерфейса:
+
+| Папка | Что это | Как пользоваться |
+|---|---|---|
+| `web/` | лёгкий интерфейс на чистом HTML/JS/CSS | отдаётся по умолчанию (`http.root = "web"`) |
+| `frontend/` | интерфейс на **Vue 3 + Vite**: чат со стримингом, блок «Размышления», шаги инструментов с подтверждением (HITL), метрика контекста, тёмная/светлая тема | `cd frontend && npm install && npm run build`, затем `"http": {"root": "frontend/dist"}` в `config.json` и перезапуск; для разработки — `npm run dev` (прокси на 8090/8091). Подробности — в `frontend/README.md` |
 
 ### Доступные инструменты ассистента
 
