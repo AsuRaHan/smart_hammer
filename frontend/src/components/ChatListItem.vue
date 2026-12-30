@@ -1,10 +1,11 @@
 <script setup>
 /**
  * ChatListItem — строка чата в списке: заголовок, время, число сообщений,
- * индикатор генерации и удаление (с подтверждением на месте).
+ * индикатор генерации, перенос в папку и удаление (с подтверждением на месте).
  */
 import { ref } from 'vue';
 import Icon from './Icon.vue';
+import MoveChatMenu from './MoveChatMenu.vue';
 
 defineProps({
   chat: { type: Object, required: true },
@@ -49,15 +50,18 @@ function onDelete(e) {
         <span v-if="streaming" class="chat-item__live">пишет…</span>
       </span>
     </span>
-    <button
-      class="chat-item__delete"
-      type="button"
-      :class="{ 'chat-item__delete--confirm': confirming }"
-      :title="confirming ? 'Нажмите ещё раз для удаления' : 'Удалить чат'"
-      :aria-label="confirming ? 'Подтвердить удаление' : 'Удалить чат'"
-      @click="onDelete"
-    >
-      <Icon :name="confirming ? 'check' : 'trash'" :size="15" />
-    </button>
+    <span class="chat-item__actions">
+      <MoveChatMenu :chat="chat" />
+      <button
+        class="chat-item__delete"
+        type="button"
+        :class="{ 'chat-item__delete--confirm': confirming }"
+        :title="confirming ? 'Нажмите ещё раз для удаления' : 'Удалить чат'"
+        :aria-label="confirming ? 'Подтвердить удаление' : 'Удалить чат'"
+        @click="onDelete"
+      >
+        <Icon :name="confirming ? 'check' : 'trash'" :size="15" />
+      </button>
+    </span>
   </div>
 </template>
