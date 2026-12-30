@@ -151,7 +151,9 @@ tree-sitter (C-грамматики для C++/JS/PHP/Markdown).
 - `frontend/` — интерфейс на Vue 3 + Vite (Pinia, `marked` + `DOMPurify`).
   `stores/chats.js` держит историю по чатам и маршрутизирует события WS,
   `utils/chatStream.js` сворачивает `assistant_delta` / `tool_call` / `tool_result` /
-  `tool_approval_request` / `assistant` в ходы диалога. Сборка — `npm run build`
+  `tool_approval_request` / `assistant` в ходы диалога; `stores/folders.js` — дерево папок
+  (`/api/folders`), `stores/tools.js` — переключатели инструментов, `stores/settings.js` +
+  `utils/settingsSchema.js` — редактор `config.json` (merge-patch). Сборка — `npm run build`
   в `frontend/dist`, отдача через `http.root`.
 
 ---
