@@ -95,14 +95,15 @@ void HnswIndex::add(MemoryId id, const std::vector<float>& embedding,
         keyword_index_[tok].insert(id);
     }
 
-    // (2) Векторная часть — только если есть валидный эмбеддинг.
-    // spdlog::debug("[HnswIndex::add] id={} keyword-only (empty embedding)", id);
-    // return;
-    // }
-    // if (!ensure_initialized(embedding.size())) {
-    //     // dim mismatch — запись остаётся в keyword_index_, но не в HNSW.
-    //     return;
-    // }
+    // (2) Векторная часть — только если есть валидный эмбеддинг и индекс готов.
+    if (!embedding.empty() && hnsw_ != nullptr) {
+        if (!ensure_initialized(embedding.size())) {
+            // Дим несовпадает или индекс не может быть инициализирован —
+            // точка остаётся в keyword_index_, но не добавляется в HNSW.
+            spdlog::warn("[HnswIndex::add] ensure_initialized failed for dim={}, id={}", embedding.size(), id);
+            return;
+        }
+    }
 
     auto label = next_label_++;
     id_to_label_[id] = label;
