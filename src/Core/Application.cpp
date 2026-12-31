@@ -6,6 +6,7 @@
 #include "Systems/AgentSystem.h"
 #include "Systems/MemorySystem.h"
 #include "Core/Log.h"
+#include "Core/SingleInstance.h"
 
 #include <spdlog/spdlog.h>
 
@@ -167,6 +168,12 @@ bool Application::Init()
     }
 
     // --- Realtime ---
+    // Проверяем одиночный экземпляр: если другой процесс SHam уже запущен,
+    // не продолжаем инициализацию — сообщим пользователю.
+    if (!Core::AcquireSingleInstance()) {
+        spdlog::critical("[Core] Another instance of Smart Hammer is already running. Please close it or use 'request admin to restart'.");
+        return false;
+    }
     const int tickHz = m_config->Get<int>("realtime.tick_hz", 60);
     if (tickHz <= 0) {
         spdlog::error("[TRACE] Application::Init: Invalid realtime.tick_hz: {}", tickHz);
@@ -352,6 +359,10 @@ void Application::Shutdown()
     m_running.store(false, std::memory_order_relaxed);
     g_appInstance = nullptr;
     m_initialized = false;
+
+    // Освобождаем одиночный экземпляр (mutex/lock file).
+    Core::ReleaseSingleInstance();
+
     spdlog::info("[TRACE] Application::Shutdown() exited");
     Core::Log::Flush();
 }
