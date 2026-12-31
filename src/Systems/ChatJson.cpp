@@ -14,6 +14,8 @@ nlohmann::json MessageToJson(const StoredMessage& m, std::string_view uploadsPre
         j["attachments"] = std::move(att);
     }
     if (!m.reasoning.empty())   j["reasoning"] = m.reasoning;
+    if (!m.toolCallId.empty())  j["tool_call_id"] = m.toolCallId;
+    if (!m.toolCalls.empty())   j["tool_calls"] = m.toolCalls;
     if (!m.tools.empty()) {
         nlohmann::json arr = nlohmann::json::array();
         for (const auto& t : m.tools)

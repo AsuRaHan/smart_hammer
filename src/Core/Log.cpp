@@ -41,7 +41,7 @@ void Init(const std::string& filePath, const std::string& level)
         // Уровень.
         auto lvl = spdlog::level::from_str(level);
         logger->set_level(lvl);
-        logger->flush_on(spdlog::level::warn);   // warn и выше — сразу на диск
+        logger->flush_on(spdlog::level::info);   // info и выше — сразу на диск (требуется для диагностики аварий)
         spdlog::flush_every(std::chrono::seconds(2)); // остальное — раз в 2 сек
 
         // Регистрируем как default — все spdlog::info() пойдут сюда.

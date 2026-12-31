@@ -1,7 +1,7 @@
 #include "Core/Application.h"
 
 #include "Systems/ChatStore.h"
-#include "Systems/HttpServer.h"
+#include "Server/HttpServer.h"
 #include "Systems/WebSocketServer.h"
 #include "Systems/AgentSystem.h"
 #include "Systems/MemorySystem.h"
@@ -10,13 +10,13 @@
 #include <spdlog/spdlog.h>
 
 #include <csignal>
+#include <exception>
+#include <thread>
 
 #ifdef _WIN32
 // #define NOMINMAX
 #include <windows.h>
 #endif
-
-#include <thread>
 
 namespace Core {
 
@@ -47,6 +47,7 @@ BOOL WINAPI OnConsoleCtrl(DWORD /*dwCtrlType*/)
 Application::Application(std::vector<std::string> args)
     : m_args(std::move(args))
 {
+    spdlog::trace("[TRACE] Application::Application() entered");
 }
 Application::~Application() = default;
 
@@ -132,7 +133,7 @@ bool Application::Init()
     // Если в argv указана папка (positionally или через -wd/--working-directory),
     // переключаем рабочую директорию процесса на неё. Приоритет над конфигом.
     if (ParseCommandLine(m_args)) {
-        spdlog::info("[Core] Working directory set from CLI = {}", m_workingDir.CurrentDir().string());
+        spdlog::info("[TRACE] Application::Init: working directory set from CLI = {}", m_workingDir.CurrentDir().string());
     }
 
     // --- Config ---
@@ -140,7 +141,7 @@ bool Application::Init()
     // смене рабочей директории агента конфиг мог бы исчезнуть.
     m_config = std::make_unique<Config>(m_workingDir.ExeDir() / "config.json");
     if (!m_config->Load()) {
-        spdlog::critical("[Core] Config load failed");
+        spdlog::critical("[TRACE] Application::Init: Config load failed");
         return false;
     }
     spdlog::info("[Core] Home = {}", m_config->Home().string());
@@ -150,24 +151,25 @@ bool Application::Init()
         const auto level = m_config->Get<std::string>("log.level", "info");
         const auto file  = m_config->Get<std::string>("log.file",  "logs/sham.log");
         Core::Log::Init((m_config->Home() / file).lexically_normal().string(), level);
+        spdlog::info("[TRACE] Application::Init: log level='{}' file='{}'", level, file);
     } catch (const std::exception& e) {
-        spdlog::warn("[Core] Invalid log.level: {}", e.what());
+        spdlog::warn("[TRACE] Application::Init: Invalid log.level: {}", e.what());
     }
 
     // --- Рабочая директория агента ---
     // Читаем уже загруженное дерево конфига (m_config->Raw()), а не открываем
     // config.json второй раз — ApplyFromConfig читает файл с диска.
     if (!m_workingDir.ApplyFromConfigJson(m_config->Raw(), m_config->Home())) {
-        spdlog::info("[Core] Working directory = CWD = {}",
+        spdlog::info("[TRACE] Application::Init: Working directory = CWD = {}",
                      m_workingDir.CurrentDir().string());
     } else {
-        spdlog::info("[Core] Working directory = {}", m_workingDir.CurrentDir().string());
+        spdlog::info("[TRACE] Application::Init: Working directory = {}", m_workingDir.CurrentDir().string());
     }
 
     // --- Realtime ---
     const int tickHz = m_config->Get<int>("realtime.tick_hz", 60);
     if (tickHz <= 0) {
-        spdlog::error("[Core] Invalid realtime.tick_hz: {}", tickHz);
+        spdlog::error("[TRACE] Application::Init: Invalid realtime.tick_hz: {}", tickHz);
         return false;
     }
     kFixedDt = 1.0 / tickHz;
@@ -179,7 +181,7 @@ bool Application::Init()
     m_systems = std::make_unique<SystemManager>(*m_config, m_events, m_workingDir);
 
     m_systems->Add<SHam::Systems::ChatStore>();       // <-- первым
-    m_systems->Add<SHam::Systems::HttpServer>();
+    m_systems->Add<SHam::Server::HttpServer>();
     m_systems->Add<SHam::Systems::WebSocketServer>();
 
 
@@ -242,8 +244,9 @@ bool Application::Init()
 
 int Application::Run()
 {
+    spdlog::info("[TRACE] Application::Run() entered. m_running={}", m_running.load(std::memory_order_relaxed));
     if (!m_initialized) {
-        spdlog::error("[Core] Run() called before Init()");
+        spdlog::error("[TRACE] Application::Run: called before Init()");
         return 1;
     }
 
@@ -251,7 +254,11 @@ int Application::Run()
 
     auto   prev        = clock::now();
     double accumulator = 0.0;
+    const auto startTime = clock::now();
+    spdlog::info("[TRACE] Application::Run: tick_hz={} max_frame_ms={} frame_time={:.3f}s",
+                 static_cast<int>(1.0/kFixedDt), static_cast<int>(kMaxFrameTime*1000), kFixedDt);
 
+    std::uint64_t tick = 0;
     while (m_running.load(std::memory_order_relaxed)) {
         const auto now = clock::now();
         double frameTime = std::chrono::duration<double>(now - prev).count();
@@ -261,6 +268,7 @@ int Application::Run()
         accumulator += frameTime;
 
         while (accumulator >= kFixedDt) {
+            ++tick;
             Tick(kFixedDt);
             accumulator -= kFixedDt;
             if (!m_running.load(std::memory_order_relaxed)) break;
@@ -268,20 +276,43 @@ int Application::Run()
 
         Render();
         ++m_frameCount;
+        // if (tick % 30 == 0) {
+        //     spdlog::info("[TRACE] Application::Run: heartbeat tick={} m_running={} frames={} acc={:.3f}",
+        //                  tick, m_running.load(std::memory_order_relaxed), m_frameCount, accumulator);
+        // }
     }
 
+    spdlog::info("[TRACE] Application::Run: exiting. m_running={}, frames={}, ticks={}",
+                 m_running.load(std::memory_order_relaxed), m_frameCount, tick);
     Shutdown();
     return 0;
 }
 
 void Application::Tick(double dt)
 {
+    // spdlog::info("[TRACE] Application::Tick entered, dt={:.6f}", dt);
+    Core::Log::Flush();
+
     // 1. Сначала разгребаем события — возможно, какое-то из них уже просит
     //    систему выключиться, а мы ещё даже не тикнули.
+    // spdlog::info("[TRACE] Tick: before m_events.Dispatch()");
+    // Core::Log::Flush();
     m_events.Dispatch();
+    // spdlog::info("[TRACE] Tick: after m_events.Dispatch()");
+    // Core::Log::Flush();
 
-    // 2. Тикаем системы с фиксированным шагом.
-    m_systems->TickAll(dt);
+    // spdlog::info("[TRACE] Tick: before m_systems->TickAll()");
+    // Core::Log::Flush();
+    // if (m_systems) {
+    //     m_systems->TickAll(dt);
+    // } else {
+    //     spdlog::critical("[TRACE] Tick: m_systems is null!");
+    // }
+    // spdlog::info("[TRACE] Tick: after m_systems->TickAll()");
+    // Core::Log::Flush();
+
+    // spdlog::info("[TRACE] Application::Tick exited");
+    // Core::Log::Flush();
 }
 
 void Application::Render()
@@ -296,12 +327,33 @@ void Application::Render()
 
 void Application::Shutdown()
 {
-    if (!m_initialized) return;
-    if (m_systems) m_systems->ShutdownAll();
-    spdlog::info("[Core] Shutdown. Frames: {}", m_frameCount);
+    spdlog::info("[TRACE] Application::Shutdown() entered");
+    Core::Log::Flush();
+
+    if (!m_initialized) {
+        spdlog::info("[TRACE] Application::Shutdown: not initialized, skip");
+        m_running.store(false, std::memory_order_relaxed);
+        g_appInstance = nullptr;
+        m_initialized = false;
+        spdlog::info("[TRACE] Application::Shutdown() exited");
+        Core::Log::Flush();
+        return;
+    }
+
+    spdlog::info("[TRACE] Application::Shutdown: freeing m_systems");
+    Core::Log::Flush();
+    if (m_systems) {
+        m_systems->ShutdownAll();
+        spdlog::info("[TRACE] Application::Shutdown: ShutdownAll() done, frames={}", m_frameCount);
+    } else {
+        spdlog::critical("[TRACE] Application::Shutdown: m_systems is null!");
+    }
+
     m_running.store(false, std::memory_order_relaxed);
     g_appInstance = nullptr;
     m_initialized = false;
+    spdlog::info("[TRACE] Application::Shutdown() exited");
+    Core::Log::Flush();
 }
 
 } // namespace Core

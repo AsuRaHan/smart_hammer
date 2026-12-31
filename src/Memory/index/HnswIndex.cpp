@@ -96,14 +96,13 @@ void HnswIndex::add(MemoryId id, const std::vector<float>& embedding,
     }
 
     // (2) Векторная часть — только если есть валидный эмбеддинг.
-    if (embedding.empty()) {
-        spdlog::debug("[HnswIndex::add] id={} keyword-only (empty embedding)", id);
-        return;
-    }
-    if (!ensure_initialized(embedding.size())) {
-        // dim mismatch — запись остаётся в keyword_index_, но не в HNSW.
-        return;
-    }
+    // spdlog::debug("[HnswIndex::add] id={} keyword-only (empty embedding)", id);
+    // return;
+    // }
+    // if (!ensure_initialized(embedding.size())) {
+    //     // dim mismatch — запись остаётся в keyword_index_, но не в HNSW.
+    //     return;
+    // }
 
     auto label = next_label_++;
     id_to_label_[id] = label;

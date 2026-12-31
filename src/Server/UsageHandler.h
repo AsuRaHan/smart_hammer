@@ -1,0 +1,18 @@
+#pragma once
+
+#include "HttpHandler.h"
+
+#include <nlohmann/json.hpp>
+#include <httplib.h>
+
+namespace SHam::Server {
+
+// Обработчик /api/usage — статистика приложения.
+class UsageHandler : public HttpHandler {
+public:
+    explicit UsageHandler(Core::SystemContext& ctx) : HttpHandler(ctx) {}
+
+    void Handle(const std::string& method, const httplib::Request& req, httplib::Response& res) override;
+};
+
+} // namespace SHam::Server

@@ -1,6 +1,7 @@
 #include "Systems/WebSocketServer.h"
 #include "Core/SystemManager.h"
 #include "Core/Config.h"
+#include "Core/Log.h"
 #include "Llm/LlmEngine.h"
 #include "Systems/ChatStore.h"
 #include "Systems/ChatJson.h"
@@ -10,6 +11,7 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
+#include <functional>
 
 namespace {
 
@@ -42,250 +44,297 @@ void WebSocketServerDeleter::operator()(httplib::Server* p) const noexcept
 
 std::string WebSocketServer::MakeClientId()
 {
-    return "c" + std::to_string(g_nextClientId.fetch_add(1, std::memory_order_relaxed));
+    const std::string id = "c" + std::to_string(g_nextClientId.fetch_add(1, std::memory_order_relaxed));
+    // spdlog::info("[TRACE] WebSocketServer::MakeClientId: generated {}", id);
+    return id;
 }
 
 WebSocketServer::~WebSocketServer()
 {
+    spdlog::info("[TRACE] WebSocketServer::~WebSocketServer() entered");
     Shutdown();
 }
 
 bool WebSocketServer::Init(Core::SystemContext& ctx)
 {
-    if (!ctx.config.Get<bool>("ws.enabled", true)) {
-        spdlog::info("[WebSocketServer] Disabled in config");
+    spdlog::info("[TRACE] WebSocketServer::Init() entered");
+    try {
+        if (!ctx.config.Get<bool>("ws.enabled", true)) {
+            spdlog::info("[WebSocketServer] Disabled in config");
+            spdlog::info("[TRACE] WebSocketServer::Init() exited");
+            return true;
+        }
+
+        m_host = ctx.config.Get<std::string>("ws.host", "0.0.0.0");
+        m_port = ctx.config.Get<int>("ws.port", 8081);
+        if (m_port <= 0 || m_port > 65535) {
+            spdlog::error("[WebSocketServer] Invalid ws.port: {}", m_port);
+            spdlog::info("[TRACE] WebSocketServer::Init() exited");
+            return false;
+        }
+
+        m_path = ctx.config.Get<std::string>("ws.path", "/ws");
+        if (m_path.empty() || m_path.front() != '/') {
+            spdlog::error("[WebSocketServer] Invalid ws.path: '{}'", m_path);
+            spdlog::info("[TRACE] WebSocketServer::Init() exited");
+            return false;
+        }
+
+        // --- Сохраняем ссылки на контекст ДО первого использования ---
+        m_systems = &ctx.systems;
+        m_events  = &ctx.events;
+        if (auto* agent = m_systems->Get<SHam::Systems::AgentSystem>())
+            m_llmEngine = agent->Engine();
+
+        // --- Подписки на события ---
+        m_subToken = m_events->Subscribe<Events::ChatResponse>(
+            [this](const Events::ChatResponse& ev) { OnChatResponse(ev); });
+
+        m_deltaToken = m_events->Subscribe<Events::ChatDelta>(
+            [this](const Events::ChatDelta& ev) { OnChatDelta(ev); });
+
+        m_listToken = m_events->Subscribe<Events::ChatListChanged>(
+            [this](const Events::ChatListChanged& ev) { OnChatListChanged(ev); });
+
+        m_toolCallToken = m_events->Subscribe<Events::ChatToolCall>(
+            [this](const Events::ChatToolCall& ev) {
+                nlohmann::json j = {
+                    {"type", "tool_call"},
+                    {"payload", {
+                        {"chatId",    ev.chatId},
+                        {"callId",    ev.callId},
+                        {"name",      ev.name},
+                        {"arguments", ev.arguments}
+                    }}
+                };
+                Enqueue(ev.clientId, SafeDump(j));
+            });
+
+        m_toolResultToken = m_events->Subscribe<Events::ChatToolResult>(
+            [this](const Events::ChatToolResult& ev) {
+                nlohmann::json j = {
+                    {"type", "tool_result"},
+                    {"payload", {
+                        {"chatId", ev.chatId},
+                        {"callId", ev.callId},
+                        {"name",   ev.name},
+                        {"result", ev.result}
+                    }}
+                };
+                Enqueue(ev.clientId, SafeDump(j));
+            });
+
+        m_usageToken = m_events->Subscribe<Events::ChatUsage>(
+            [this](const Events::ChatUsage& ev) {
+                nlohmann::json j = {
+                    {"type", "usage"},
+                    {"payload", {
+                        {"chatId", ev.chatId},
+                        {"n_ctx",  ev.n_ctx},
+                        {"used",   ev.used},
+                        {"pct",    ev.pct},
+                        {"ok",     ev.ok}
+                    }}
+                };
+                Enqueue(ev.clientId, SafeDump(j));
+            });
+
+        m_approvalToken = m_events->Subscribe<Events::ChatToolApprovalRequest>(
+            [this](const Events::ChatToolApprovalRequest& ev) {
+                nlohmann::json j = {
+                    {"type", "tool_approval_request"},
+                    {"payload", {
+                        {"chatId",    ev.chatId},
+                        {"callId",    ev.callId},
+                        {"name",      ev.name},
+                        {"arguments", ev.arguments}
+                    }}
+                };
+                Enqueue(ev.clientId, SafeDump(j));
+            });
+
+        // --- HTTP-сервер с WebSocket-эндпоинтом ---
+        m_server.reset(new httplib::Server());
+
+        m_server->WebSocket(m_path,
+            [this](const httplib::Request& req, httplib::ws::WebSocket& ws)
+            {
+                const std::string id = MakeClientId();
+                RunClient(id, req.remote_addr, ws);
+            });
+
+        if (!m_server->bind_to_port(m_host, m_port)) {
+            spdlog::error("[WebSocketServer] Failed to bind {}:{}", m_host, m_port);
+            m_server.reset();
+            spdlog::info("[TRACE] WebSocketServer::Init() exited");
+            return false;
+        }
+
+        spdlog::info("[TRACE] WebSocketServer::Init: bound ws://{}:{}{}", m_host, m_port, m_path);
+
+        // --- Поток-слушатель ---
+        m_thread = std::jthread([this](std::stop_token) {
+            spdlog::info("[WebSocketServer] Listening on ws://{}:{}{}",
+                         m_host, m_port, m_path);
+            m_server->listen_after_bind();
+            spdlog::info("[WebSocketServer] Listener stopped");
+        });
+
+        spdlog::info("[TRACE] WebSocketServer::Init() exited");
         return true;
-    }
-
-    m_host = ctx.config.Get<std::string>("ws.host", "0.0.0.0");
-    m_port = ctx.config.Get<int>("ws.port", 8081);
-    if (m_port <= 0 || m_port > 65535) {
-        spdlog::error("[WebSocketServer] Invalid ws.port: {}", m_port);
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::Init threw: {}", e.what());
+        Core::Log::Flush();
+        return false;
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::Init threw unknown exception");
+        Core::Log::Flush();
         return false;
     }
-
-    m_path = ctx.config.Get<std::string>("ws.path", "/ws");
-    if (m_path.empty() || m_path.front() != '/') {
-        spdlog::error("[WebSocketServer] Invalid ws.path: '{}'", m_path);
-        return false;
-    }
-
-    // --- Сохраняем ссылки на контекст ДО первого использования ---
-    m_systems = &ctx.systems;
-    m_events  = &ctx.events;
-    if (auto* agent = m_systems->Get<SHam::Systems::AgentSystem>())
-        m_llmEngine = agent->Engine();
-
-    // --- Подписки на события ---
-    m_subToken = m_events->Subscribe<Events::ChatResponse>(
-        [this](const Events::ChatResponse& ev) { OnChatResponse(ev); });
-
-    m_deltaToken = m_events->Subscribe<Events::ChatDelta>(
-        [this](const Events::ChatDelta& ev) { OnChatDelta(ev); });
-
-    m_listToken = m_events->Subscribe<Events::ChatListChanged>(
-        [this](const Events::ChatListChanged& ev) { OnChatListChanged(ev); });
-
-    m_toolCallToken = m_events->Subscribe<Events::ChatToolCall>(
-        [this](const Events::ChatToolCall& ev) {
-            nlohmann::json j = {
-                {"type", "tool_call"},
-                {"payload", {
-                    {"chatId",    ev.chatId},
-                    {"callId",    ev.callId},
-                    {"name",      ev.name},
-                    {"arguments", ev.arguments}
-                }}
-            };
-            Enqueue(ev.clientId, SafeDump(j));
-        });
-
-    m_toolResultToken = m_events->Subscribe<Events::ChatToolResult>(
-        [this](const Events::ChatToolResult& ev) {
-            nlohmann::json j = {
-                {"type", "tool_result"},
-                {"payload", {
-                    {"chatId", ev.chatId},
-                    {"callId", ev.callId},
-                    {"name",   ev.name},
-                    {"result", ev.result}
-                }}
-            };
-            Enqueue(ev.clientId, SafeDump(j));
-        });
-
-    m_usageToken = m_events->Subscribe<Events::ChatUsage>(
-        [this](const Events::ChatUsage& ev) {
-            nlohmann::json j = {
-                {"type", "usage"},
-                {"payload", {
-                    {"chatId", ev.chatId},
-                    {"n_ctx",  ev.n_ctx},
-                    {"used",   ev.used},
-                    {"pct",    ev.pct},
-                    {"ok",     ev.ok}
-                }}
-            };
-            Enqueue(ev.clientId, SafeDump(j));
-        });
-
-    m_approvalToken = m_events->Subscribe<Events::ChatToolApprovalRequest>(
-        [this](const Events::ChatToolApprovalRequest& ev) {
-            nlohmann::json j = {
-                {"type", "tool_approval_request"},
-                {"payload", {
-                    {"chatId",    ev.chatId},
-                    {"callId",    ev.callId},
-                    {"name",      ev.name},
-                    {"arguments", ev.arguments}
-                }}
-            };
-            Enqueue(ev.clientId, SafeDump(j));
-        });
-
-    // --- HTTP-сервер с WebSocket-эндпоинтом ---
-    m_server.reset(new httplib::Server());
-
-    m_server->WebSocket(m_path,
-        [this](const httplib::Request& req, httplib::ws::WebSocket& ws)
-        {
-            const std::string id = MakeClientId();
-            RunClient(id, req.remote_addr, ws);
-        });
-
-    if (!m_server->bind_to_port(m_host, m_port)) {
-        spdlog::error("[WebSocketServer] Failed to bind {}:{}", m_host, m_port);
-        m_server.reset();
-        return false;
-    }
-
-    // --- Поток-слушатель ---
-    m_thread = std::jthread([this](std::stop_token) {
-        spdlog::info("[WebSocketServer] Listening on ws://{}:{}{}",
-                     m_host, m_port, m_path);
-        m_server->listen_after_bind();
-        spdlog::info("[WebSocketServer] Listener stopped");
-    });
-
-    return true;
 }
 
 void WebSocketServer::Shutdown()
 {
-    // Сначала отписываемся от всех событий — чтобы колбэки не дёрнули
-    // нас после разрушения.
-    if (m_events) {
-        if (m_subToken)        { m_events->Unsubscribe(m_subToken);        m_subToken        = 0; }
-        if (m_deltaToken)      { m_events->Unsubscribe(m_deltaToken);      m_deltaToken      = 0; }
-        if (m_listToken)       { m_events->Unsubscribe(m_listToken);       m_listToken       = 0; }
-        if (m_toolCallToken)   { m_events->Unsubscribe(m_toolCallToken);   m_toolCallToken   = 0; }
-        if (m_toolResultToken) { m_events->Unsubscribe(m_toolResultToken); m_toolResultToken = 0; }
-        if (m_usageToken)      { m_events->Unsubscribe(m_usageToken);      m_usageToken      = 0; }
-        if (m_approvalToken)   { m_events->Unsubscribe(m_approvalToken);   m_approvalToken   = 0; }
-    }
-
-    if (m_server) m_server->stop();
-
-    // Разбудить все sender-потоки.
-    {
-        std::lock_guard lk(m_clientsMtx);
-        for (auto& [_, c] : m_clients) {
-            c->alive.store(false, std::memory_order_relaxed);
-            c->cv.notify_all();
+    spdlog::info("[TRACE] WebSocketServer::Shutdown() entered");
+    try {
+        // Сначала отписываемся от всех событий — чтобы колбэки не дёрнули
+        // нас после разрушения.
+        if (m_events) {
+            spdlog::info("[TRACE] WebSocketServer::Shutdown: unsubscribing events");
+            if (m_subToken)        { m_events->Unsubscribe(m_subToken);        m_subToken        = 0; }
+            if (m_deltaToken)      { m_events->Unsubscribe(m_deltaToken);      m_deltaToken      = 0; }
+            if (m_listToken)       { m_events->Unsubscribe(m_listToken);       m_listToken       = 0; }
+            if (m_toolCallToken)   { m_events->Unsubscribe(m_toolCallToken);   m_toolCallToken   = 0; }
+            if (m_toolResultToken) { m_events->Unsubscribe(m_toolResultToken); m_toolResultToken = 0; }
+            if (m_usageToken)      { m_events->Unsubscribe(m_usageToken);      m_usageToken      = 0; }
+            if (m_approvalToken)   { m_events->Unsubscribe(m_approvalToken);   m_approvalToken   = 0; }
         }
-    }
 
-    if (m_thread.joinable()) m_thread.join();
-    m_server.reset();
-    m_events = nullptr;
-    m_systems = nullptr;
+        spdlog::info("[TRACE] WebSocketServer::Shutdown: stopping server");
+        if (m_server) m_server->stop();
+
+        // Разбудить все sender-потоки.
+        spdlog::info("[TRACE] WebSocketServer::Shutdown: joining listener thread");
+        {
+            std::lock_guard lk(m_clientsMtx);
+            for (auto& [_, c] : m_clients) {
+                c->alive.store(false, std::memory_order_relaxed);
+                c->cv.notify_all();
+            }
+        }
+
+        if (m_thread.joinable()) m_thread.join();
+        spdlog::info("[TRACE] WebSocketServer::Shutdown: listener thread joined");
+
+        m_server.reset();
+        m_events = nullptr;
+        m_systems = nullptr;
+
+        spdlog::info("[TRACE] WebSocketServer::Shutdown() exited");
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::Shutdown threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::Shutdown threw unknown exception");
+        Core::Log::Flush();
+    }
 }
 
 void WebSocketServer::RunClient(const std::string&  clientId,
                                 const std::string&  remoteAddr,
                                 httplib::ws::WebSocket& ws)
 {
+    try {
+        spdlog::info("[TRACE] WebSocketServer::RunClient: client {} connected from {}", clientId, remoteAddr);
 
-    auto client = std::make_shared<Client>();
-    client->ws  = &ws;
+        auto client = std::make_shared<Client>();
+        client->ws  = &ws;
 
-    {
-        std::lock_guard lk(m_clientsMtx);
-        m_clients[clientId] = client;
-    }
+        {
+            std::lock_guard lk(m_clientsMtx);
+            m_clients[clientId] = client;
+        }
 
-    // Чаты отправляем уже после регистрации клиента, иначе Enqueue не найдёт его
-    // и список будет отброшен.
-    SendChatList(clientId);
+        // Чаты отправляем уже после регистрации клиента, иначе Enqueue не найдёт его
+        // и список будет отброшен.
+        SendChatList(clientId);
+        spdlog::info("[TRACE] WebSocketServer::RunClient: client {} registered", clientId);
 
-    spdlog::info("[WebSocketServer] {} connected from {}", clientId, remoteAddr);
+        // Приветственный status — попадёт в очередь и уйдёт, как только
+        // sender-поток стартует.
+        {
+            nlohmann::json hello = {
+                {"type", "status"},
+                {"payload", {
+                    {"state",    "ready"},
+                    {"clientId", clientId}
+                }}
+            };
+            std::lock_guard lk(client->mtx);
+            client->outgoing.push(SafeDump(hello));
+        }
 
-    // Приветственный status — попадёт в очередь и уйдёт, как только
-    // sender-поток стартует.
-    {
-        nlohmann::json hello = {
-            {"type", "status"},
-            {"payload", {
-                {"state",    "ready"},
-                {"clientId", clientId}
-            }}
-        };
-        std::lock_guard lk(client->mtx);
-        client->outgoing.push(SafeDump(hello));
-    }
+        // --- Sender thread ---
+        std::thread sender([client]() {
+            while (client->alive.load(std::memory_order_relaxed)) {
+                std::unique_lock lk(client->mtx);
+                client->cv.wait(lk, [&] {
+                    return !client->outgoing.empty()
+                        || !client->alive.load(std::memory_order_relaxed);
+                });
 
-    // --- Sender thread ---
-    std::thread sender([client]() {
-        while (client->alive.load(std::memory_order_relaxed)) {
-            std::unique_lock lk(client->mtx);
-            client->cv.wait(lk, [&] {
-                return !client->outgoing.empty()
-                    || !client->alive.load(std::memory_order_relaxed);
-            });
-
-            while (!client->outgoing.empty()
-                && client->alive.load(std::memory_order_relaxed))
-            {
-                std::string msg = std::move(client->outgoing.front());
-                client->outgoing.pop();
-                lk.unlock();
-                try {
-                    client->ws->send(msg);
-                } catch (const std::exception& e) {
-                    spdlog::warn("[WebSocketServer] send failed: {}", e.what());
+                while (!client->outgoing.empty()
+                    && client->alive.load(std::memory_order_relaxed))
+                {
+                    std::string msg = std::move(client->outgoing.front());
+                    client->outgoing.pop();
+                    lk.unlock();
+                    try {
+                        client->ws->send(msg);
+                    } catch (const std::exception& e) {
+                        spdlog::warn("[WebSocketServer] send failed: {}", e.what());
+                    }
+                    lk.lock();
                 }
-                lk.lock();
             }
+        });
+
+        // --- Read loop (в этом же потоке) ---
+        std::string msg;
+        while (client->alive.load(std::memory_order_relaxed)) {
+            auto res = ws.read(msg);
+            if (res == httplib::ws::ReadResult::Fail) break;
+            if (res == httplib::ws::ReadResult::Text) {
+                OnClientMessage(clientId, msg);
+            }
+            // Binary игнорируем.
         }
-    });
 
-    // --- Read loop (в этом же потоке) ---
-    std::string msg;
-    while (client->alive.load(std::memory_order_relaxed)) {
-        auto res = ws.read(msg);
-        if (res == httplib::ws::ReadResult::Fail) break;
-        if (res == httplib::ws::ReadResult::Text) {
-            OnClientMessage(clientId, msg);
+        spdlog::info("[TRACE] WebSocketServer::RunClient: {} disconnected", clientId);
+        std::string lastChatId;
+        {
+            std::lock_guard lk(m_clientsMtx);
+            lastChatId = client->chatId;
         }
-        // Binary игнорируем.
-    }
+        SHam::Approval::ApprovalManager::Get().RequestStop(lastChatId);
 
-    spdlog::info("[WebSocketServer] {} disconnected", clientId);
-    std::string lastChatId;
-    {
-        std::lock_guard lk(m_clientsMtx);
-        lastChatId = client->chatId;
-    }
-    SHam::Approval::ApprovalManager::Get().RequestStop(lastChatId);
+        // --- Cleanup ---
+        client->alive.store(false, std::memory_order_relaxed);
+        client->cv.notify_all();
+        if (sender.joinable()) sender.join();
 
-    // --- Cleanup ---
-    client->alive.store(false, std::memory_order_relaxed);
-    client->cv.notify_all();
-    if (sender.joinable()) sender.join();
+        {
+            std::lock_guard lk(m_clientsMtx);
+            m_clients.erase(clientId);
+        }
 
-    {
-        std::lock_guard lk(m_clientsMtx);
-        m_clients.erase(clientId);
+        spdlog::info("[TRACE] WebSocketServer::RunClient: client {} cleanup", clientId);
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::RunClient threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::RunClient threw unknown exception");
+        Core::Log::Flush();
     }
 }
 
@@ -337,6 +386,14 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
 
         auto type    = j.value("type", std::string{});
         auto payload = j.value("payload", nlohmann::json::object());
+
+        // payload_keys — ключи payload-а (не полный JSON).
+        std::string payload_keys;
+        for (auto it = payload.begin(); it != payload.end(); ++it) {
+            if (it != payload.begin()) payload_keys += ", ";
+            payload_keys += it.key();
+        }
+        spdlog::info("[TRACE] WebSocketServer::RunClient: {} received type='{}' payload_keys={}", clientId, type, payload_keys);
 
         if (type == "chat") {
             std::string chatId = payload.value("chatId", std::string{});
@@ -412,56 +469,88 @@ void WebSocketServer::OnClientMessage(const std::string& clientId, const std::st
 
 void WebSocketServer::OnChatDelta(const Events::ChatDelta& ev)
 {
-    nlohmann::json j = {
-        {"type", "assistant_delta"},
-        {"payload", {
-            {"chatId", ev.chatId},
-            {"text",   ev.text},
-            {"kind",   ev.kind == Events::DeltaKind::Reasoning ? "reasoning" : "content"}
-        }}
-    };
-    Enqueue(ev.clientId, SafeDump(j));
+    // spdlog::info("[TRACE] WebSocketServer::OnChatDelta: entered");
+    try {
+        nlohmann::json j = {
+            {"type", "assistant_delta"},
+            {"payload", {
+                {"chatId", ev.chatId},
+                {"text",   ev.text},
+                {"kind",   ev.kind == Events::DeltaKind::Reasoning ? "reasoning" : "content"}
+            }}
+        };
+        Enqueue(ev.clientId, SafeDump(j));
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::OnChatDelta threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::OnChatDelta threw unknown exception");
+        Core::Log::Flush();
+    }
+    // spdlog::info("[TRACE] WebSocketServer::OnChatDelta: exited");
 }
 
 void WebSocketServer::OnChatResponse(const Events::ChatResponse& ev)
 {
-    nlohmann::json j = {
-        {"type", ev.isError ? "error" : "assistant"},
-        {"payload", {
-            {"chatId",    ev.chatId},
-            {"text",      ev.text},
-            {"reasoning", ev.reasoning}
-        }}
-    };
-    Enqueue(ev.clientId, SafeDump(j));
+    spdlog::info("[TRACE] WebSocketServer::OnChatResponse: entered");
+    try {
+        nlohmann::json j = {
+            {"type", ev.isError ? "error" : "assistant"},
+            {"payload", {
+                {"chatId",    ev.chatId},
+                {"text",      ev.text},
+                {"reasoning", ev.reasoning}
+            }}
+        };
+        Enqueue(ev.clientId, SafeDump(j));
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::OnChatResponse threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::OnChatResponse threw unknown exception");
+        Core::Log::Flush();
+    }
+    spdlog::info("[TRACE] WebSocketServer::OnChatResponse: exited");
 }
 
 void WebSocketServer::SendChatList(const std::string& clientId)
 {
-    if (!m_systems) return;
-    auto* store = m_systems->Get<ChatStore>();
-    if (!store) return;
+    spdlog::info("[TRACE] WebSocketServer::SendChatList: entered");
+    try {
+        if (!m_systems) return;
+        auto* store = m_systems->Get<ChatStore>();
+        if (!store) return;
 
-    nlohmann::json arr = nlohmann::json::array();
-    for (auto& c : store->List()) {
-        arr.push_back({
-            {"id",            c.id},
-            {"title",         c.title},
-            {"updated_at",    c.updated_at},
-            {"message_count", c.message_count}
-        });
+        nlohmann::json arr = nlohmann::json::array();
+        for (auto& c : store->List()) {
+            arr.push_back({
+                {"id",            c.id},
+                {"title",         c.title},
+                {"updated_at",    c.updated_at},
+                {"message_count", c.message_count}
+            });
+        }
+        nlohmann::json j = {{"type", "chat_list"}, {"payload", {{"chats", arr}}}};
+        Enqueue(clientId, SafeDump(j));
+        spdlog::info("[TRACE] WebSocketServer::SendChatList: sent {} messages", arr.size());
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::SendChatList threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::SendChatList threw unknown exception");
+        Core::Log::Flush();
     }
-    nlohmann::json j = {{"type", "chat_list"}, {"payload", {{"chats", arr}}}};
-    Enqueue(clientId, SafeDump(j));
 }
 
 void WebSocketServer::SendChatHistory(const std::string& clientId, const std::string& chatId)
 {
-    if (!m_systems) return;
-    auto* store = m_systems->Get<ChatStore>();
-    if (!store) return;
-    auto chat = store->Get(chatId);
-    if (!chat) return;
+    spdlog::info("[TRACE] WebSocketServer::SendChatHistory: entered");
+    try {
+        if (!m_systems) return;
+        auto* store = m_systems->Get<ChatStore>();
+        if (!store) return;
+        auto chat = store->Get(chatId);
+        if (!chat) return;
 
     // Последние 50 сообщений — не тащим всю историю на диалог. Старые грузим
     // по мере прокрутки вверх через HTTP /api/chats/:id/messages?before=&limit=.
@@ -493,28 +582,46 @@ void WebSocketServer::SendChatHistory(const std::string& clientId, const std::st
         {"payload", {{"chatId", chatId}, {"messages", msgsJson}}}
     };
     Enqueue(clientId, SafeDump(j));
+    spdlog::info("[TRACE] WebSocketServer::SendChatHistory: sent {} messages", msgsJson.size());
+} catch (const std::exception& e) {
+    spdlog::critical("[TRACE] WebSocketServer::SendChatHistory threw: {}", e.what());
+    Core::Log::Flush();
+} catch (...) {
+    spdlog::critical("[TRACE] WebSocketServer::SendChatHistory threw unknown exception");
+    Core::Log::Flush();
+}
 }
 
 void WebSocketServer::SendToolsList(const std::string& clientId)
 {
-    if (!m_systems) return;
-    auto* agent = m_systems->Get<SHam::Systems::AgentSystem>();
-    if (!agent) return;
-    auto* engine = agent->Engine();
-    if (!engine) return;
+    spdlog::info("[TRACE] WebSocketServer::SendToolsList: entered");
+    try {
+        if (!m_systems) return;
+        auto* agent = m_systems->Get<SHam::Systems::AgentSystem>();
+        if (!agent) return;
+        auto* engine = agent->Engine();
+        if (!engine) return;
 
-    auto entries = engine->AllToolEntries();
-    nlohmann::json arr = nlohmann::json::array();
-    for (const auto& e : entries) {
-        arr.push_back({
-            {"name",        e.name},
-            {"description", e.description},
-            {"enabled",     e.enabled},
-            {"kind",        e.kind}
-        });
+        auto entries = engine->AllToolEntries();
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& e : entries) {
+            arr.push_back({
+                {"name",        e.name},
+                {"description", e.description},
+                {"enabled",     e.enabled},
+                {"kind",        e.kind}
+            });
+        }
+        nlohmann::json j = {{"type", "tools_list"}, {"payload", {{"tools", arr}}}};
+        Enqueue(clientId, SafeDump(j));
+        spdlog::info("[TRACE] WebSocketServer::SendToolsList: sent {} messages", arr.size());
+    } catch (const std::exception& e) {
+        spdlog::critical("[TRACE] WebSocketServer::SendToolsList threw: {}", e.what());
+        Core::Log::Flush();
+    } catch (...) {
+        spdlog::critical("[TRACE] WebSocketServer::SendToolsList threw unknown exception");
+        Core::Log::Flush();
     }
-    nlohmann::json j = {{"type", "tools_list"}, {"payload", {{"tools", arr}}}};
-    Enqueue(clientId, SafeDump(j));
 }
 
 void WebSocketServer::HandleToolToggle(const std::string& clientId,

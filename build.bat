@@ -8,6 +8,7 @@ rem --- C++ backend build ---
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -A %ARCH%
 cmake --build build --config Release --verbose
 
+exit
 rem --- Frontend build (Vue/Vite) ---
 cd frontend
 call npm run build
