@@ -12,6 +12,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.5",
     "pinia": "^2.1.0",
     "vue": "^3.4.0"
   },

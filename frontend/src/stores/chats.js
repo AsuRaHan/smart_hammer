@@ -1,263 +1,313 @@
 /**
- * Store: chats.
+ * Store: chats — список чатов, история и «живые» ходы диалога.
  *
- * Управление списком чатов и выбранным чатом, а также деревом папок чатов.
- * Синхронизация с бэкендом:
- *   GET    /api/chats              -> список (каждый чат несёт folderId)
- *   POST   /api/chats              -> создать
- *   DELETE /api/chats/:id          -> удалить
- *   GET    /api/chats/:id          -> полный чат (маркер)
- *   GET    /api/chats/:id/messages?before=&limit= -> пагинированная история
- *   GET    /api/folders[?parentId=]  -> дерево папок
- *   POST   /api/folders            -> создать папку
- *   PATCH  /api/folders/:id        -> переименовать
- *   DELETE /api/folders/:id        -> удалить папку
- *   POST   /api/folders/:id/moves  body={chatId} -> перенести чат в папку
- * WS-канал (WebSocketServer): chat_list / chat_history / assistant / assistant_delta / usage / tool_* / error
+ * HTTP (HttpServer.cpp):
+ *   GET    /api/chats                         → { chats: ChatSummary[] }
+ *   POST   /api/chats { title?, folderId? }   → 201 { id, title }
+ *   DELETE /api/chats/:id                     → { ok }
+ *   GET    /api/chats/:id/messages?before=&limit= → MessagesPage (пагинация «наверх»)
+ * WebSocket (WebSocketServer.cpp):
+ *   chat_list, chat_history, assistant_delta, tool_call, tool_result,
+ *   tool_approval_request, assistant, error, usage, status
+ *
+ * Сообщения хранятся по chatId, поэтому стрим не теряется, если переключиться
+ * на другой чат, и продолжается «в фоне».
  */
-import { debug } from '../debug.js';
+import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
-import { useApiClient } from '../composables/useApiClient.js';
+import { ApiClient } from '../api/client.js';
+import { debug } from '../debug.js';
 import { useConfigStore } from './config.js';
-import { loadFolders, createFolder, renameFolder, deleteFolder, moveChat } from '../api/folders.js';
+import {
+  userTurn, systemTurn, fromBackendMessages, findStreamingTurn,
+  appendDelta, addToolCall, completeToolCall, requestApproval, resolveApproval,
+  finalizeTurn, pushError, abortStreaming,
+} from '../utils/chatStream.js';
+
+const HISTORY_PAGE = 50;
+const ACTIVE_CHAT_KEY = 'sham.activeChat';
+
+const api = new ApiClient();
+
+function byUpdatedDesc(a, b) {
+  return String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''));
+}
 
 export const useChatStore = defineStore('chats', () => {
   const configStore = useConfigStore();
+
+  // --- Состояние ---
   const chats = ref([]);
-  const activeChatId = ref(null);
-  const activeMessages = ref([]);
-  const loading = ref(false);
+  const activeChatId = ref(readActiveChat());
+  const messagesByChat = reactive({});     // chatId → Turn[]
+  const metaByChat = reactive({});         // chatId → { loaded, hasMore, loadingOlder }
+  const usageByChat = reactive({});        // chatId → UsageInfo
+  const listLoading = ref(false);
+  const historyLoading = ref(false);
   const error = ref(null);
+  const clientId = ref('');
 
-  // --- Папки ---
-  const folders = ref([]);
-  const selectedFolderId = ref('root');
-  const loadingFolders = ref(false);
-  const folderError = ref(null);
+  let sender = null;          // функция отправки в WebSocket (устанавливается из App)
+  let listReloadTimer = null; // debounce для chat_list из WS
 
-  debug('ChatStore', 'created');
+  // --- Геттеры ---
+  const activeChat = computed(() => chats.value.find((c) => c.id === activeChatId.value) ?? null);
+  const activeMessages = computed(() => messagesByChat[activeChatId.value] ?? []);
+  const activeMeta = computed(() => metaByChat[activeChatId.value] ?? {});
+  const usage = computed(() => usageByChat[activeChatId.value] ?? null);
+  const streaming = computed(() => Boolean(findStreamingTurn(activeMessages.value)));
+  const anyStreaming = computed(() =>
+    Object.values(messagesByChat).some((turns) => Boolean(findStreamingTurn(turns))));
 
-  async function load() {
-    debug('ChatStore.load', 'start');
+  function readActiveChat() {
+    try { return localStorage.getItem(ACTIVE_CHAT_KEY) || null; } catch (_) { return null; }
+  }
+
+  function turnsFor(chatId) {
+    if (!messagesByChat[chatId]) messagesByChat[chatId] = [];
+    return messagesByChat[chatId];
+  }
+
+  // --- Список чатов ---
+  async function loadChats() {
+    listLoading.value = true;
     try {
-      const api = useApiClient({ configStore });
-      const data = await api.get('/api/chats');
-      debug('ChatStore.load', 'raw=', data);
-      const arr = Array.isArray(data) ? data : (data?.chats ?? []);
-      chats.value = Array.isArray(arr) ? arr : [];
-      debug('ChatStore.load', 'ok', chats.value.length);
+      const data = await api.get('/chats');
+      const list = Array.isArray(data) ? data : (data?.chats ?? []);
+      chats.value = [...list].sort(byUpdatedDesc);
+      error.value = null;
     } catch (e) {
-      debug('ChatStore.load', 'error', e);
-      throw e;
+      error.value = e;
+      debug('ChatStore', 'loadChats failed', e?.message);
+    } finally {
+      listLoading.value = false;
     }
+    return chats.value;
   }
 
-  /**
-   * Перезагрузить список чатов для текущей выбранной папки.
-   * GET /api/chats не поддерживает фильтр по папке, поэтому — полный сброс.
-   */
-  async function loadChatsForFolder() {
-    debug('ChatStore.loadChatsForFolder', 'folderId=', selectedFolderId.value);
-    await load();
-    syncChatsToFolders();
+  function scheduleListReload() {
+    if (listReloadTimer) return;
+    listReloadTimer = setTimeout(() => {
+      listReloadTimer = null;
+      loadChats();
+    }, 200);
   }
 
-  /**
-   * Создать чат в выбранной папке (или в корне, если папка не выбрана).
-   * folderId передаётся бэкенду в теле POST /api/chats.
-   */
-  async function createChatInFolder() {
-    debug('ChatStore.createChatInFolder', 'folderId=', selectedFolderId.value);
-    try {
-      const api = useApiClient({ configStore });
-      const data = await api.post('/api/chats', { folderId: selectedFolderId.value });
-      debug('ChatStore.createChatInFolder', 'raw=', data);
-      const arr = Array.isArray(data) ? data : (data?.chats ?? []);
-      if (Array.isArray(arr) && arr.length) setChats(arr);
-      return chats.value[0]?.id ?? null;
-    } catch (e) {
-      debug('ChatStore.createChatInFolder', 'error', e);
-      throw e;
+  async function createChat({ title, folderId } = {}) {
+    const data = await api.post('/chats', { title, folderId });
+    await loadChats();
+    if (data?.id) {
+      // Новый чат пустой — историю запрашивать не нужно.
+      metaByChat[data.id] = { loaded: true, hasMore: false };
+      selectChat(data.id);
     }
-  }
-
-  async function loadMessages(chatId) {
-    debug('ChatStore.loadMessages', 'chatId=', chatId);
-    try {
-      const api = useApiClient({ configStore });
-      const data = await api.get('/api/chats/' + chatId + '/messages');
-      debug('ChatStore.loadMessages', 'raw=', data);
-      if (data && data.messages) {
-        activeMessages.value = data.messages;
-      }
-    } catch (e) {
-      debug('ChatStore.loadMessages', 'error', e);
-      throw e;
-    }
-  }
-
-  function setActiveChatId(id) {
-    debug('ChatStore.setActiveChatId', 'id=', id);
-    activeChatId.value = id;
-    if (id) loadMessages(id);
-  }
-
-  function setActiveMessages(messages) {
-    debug('ChatStore.setActiveMessages', 'count=', messages?.length);
-    activeMessages.value = messages;
-  }
-
-  function appendMessage(msg) {
-    debug('ChatStore.appendMessage', msg);
-    activeMessages.value = [...activeMessages.value, msg];
-  }
-
-  function upsertMessage(msg) {
-    debug('ChatStore.upsertMessage', msg);
-    const idx = activeMessages.value.findIndex(m => m.id === msg.id);
-    if (idx >= 0) activeMessages.value[idx] = msg;
-    else activeMessages.value.push(msg);
-  }
-
-  function clearMessages() {
-    debug('ChatStore.clearMessages');
-    activeMessages.value = [];
-  }
-
-  function setChats(list) {
-    debug('ChatStore.setChats', 'count=', list.length);
-    chats.value = list;
-  }
-
-  /**
-   * Обновить у каждого чата поле folderId из актуального списка папок.
-   * Используется после изменения дерева папок, чтобы чаты корректно
-   * отображались в выбранной папке без отдельного API-запроса.
-   */
-  function syncChatsToFolders() {
-    const folderIds = new Set(folders.value.map(f => f.id));
-    chats.value.forEach(c => {
-      if (!folderIds.has(c.folderId)) c.folderId = 'root';
-    });
-  }
-
-  function getActiveChat() {
-    const c = chats.value.find(c => c.id === activeChatId.value);
-    debug('ChatStore.getActiveChat', 'found=', !!c, 'id=', activeChatId.value);
-    return c;
+    return data?.id ?? null;
   }
 
   async function deleteChat(id) {
-    debug('ChatStore.deleteChat', 'id=', id);
-    try {
-      const api = useApiClient({ configStore });
-      const data = await api.del('/api/chats/' + id);
-      debug('ChatStore.deleteChat', 'raw=', data);
-      if (data && data.ok === false) {
-        throw new Error(data.error || 'delete failed');
-      }
-      chats.value = chats.value.filter(c => c.id !== id);
-      return true;
-    } catch (e) {
-      debug('ChatStore.deleteChat', 'error', e);
-      throw e;
+    await api.del('/chats/' + encodeURIComponent(id));
+    chats.value = chats.value.filter((c) => c.id !== id);
+    delete messagesByChat[id];
+    delete metaByChat[id];
+    delete usageByChat[id];
+    if (activeChatId.value === id) {
+      const next = chats.value[0]?.id ?? null;
+      selectChat(next);
     }
+    return true;
   }
 
-  // --- Папки: загрузка дерева ---
-  async function loadFoldersAction() {
-    debug('ChatStore.loadFolders', 'start');
-    loadingFolders.value = true;
-    folderError.value = null;
+  // --- Выбор чата и история ---
+  function selectChat(id) {
+    activeChatId.value = id || null;
     try {
-      const api = useApiClient({ configStore });
-      const data = await loadFolders(api, 'root');
-      debug('ChatStore.loadFolders', 'ok', data.length);
-      // data — плоский список; берём только узлы уровня 1 (у них нет parentId).
-      folders.value = data.filter(f => !f.parentId);
-      syncChatsToFolders();
-    } catch (e) {
-      debug('ChatStore.loadFolders', 'error', e);
-      folderError.value = e;
-    } finally {
-      loadingFolders.value = false;
-    }
-  }
-
-  // --- Папки: CRUD ---
-  async function createFolderAction(name, parentId = 'root') {
-    debug('ChatStore.createFolder', 'parentId=', parentId);
-    try {
-      const api = useApiClient({ configStore });
-      const folder = await createFolder(api, name, parentId);
-      debug('ChatStore.createFolder', 'ok', folder.id);
-      await loadFoldersAction();
-      return folder;
-    } catch (e) {
-      debug('ChatStore.createFolder', 'error', e);
-      throw e;
-    }
-  }
-
-  async function renameFolderAction(id, name) {
-    debug('ChatStore.renameFolder', 'id=', id);
-    try {
-      const api = useApiClient({ configStore });
-      await renameFolder(api, id, name);
-      debug('ChatStore.renameFolder', 'ok');
-      await loadFoldersAction();
-      return true;
-    } catch (e) {
-      debug('ChatStore.renameFolder', 'error', e);
-      throw e;
-    }
-  }
-
-  async function deleteFolderAction(id) {
-    debug('ChatStore.deleteFolder', 'id=', id);
-    try {
-      const api = useApiClient({ configStore });
-      await deleteFolder(api, id);
-      debug('ChatStore.deleteFolder', 'ok');
-      await loadFoldersAction();
-      if (selectedFolderId.value === id) selectedFolderId.value = 'root';
-      return true;
-    } catch (e) {
-      debug('ChatStore.deleteFolder', 'error', e);
-      throw e;
-    }
+      if (id) localStorage.setItem(ACTIVE_CHAT_KEY, id);
+      else localStorage.removeItem(ACTIVE_CHAT_KEY);
+    } catch (_) { /* приватный режим — не критично */ }
+    if (id && !metaByChat[id]?.loaded && !metaByChat[id]?.loading) loadHistory(id);
   }
 
   /**
-   * Перенести выбранный чат в папку. folderId 'root' означает перенос в корень.
-   * @param {string} chatId
-   * @param {string} folderId
+   * Загружает историю: последние HISTORY_PAGE сообщений или более старые
+   * (older=true — курсор before = ts первого уже показанного сообщения).
    */
-  async function moveChatToFolder(chatId, folderId) {
-    debug('ChatStore.moveChatToFolder', 'chatId=', chatId, 'folderId=', folderId);
+  async function loadHistory(id, { older = false } = {}) {
+    const meta = (metaByChat[id] = metaByChat[id] ?? { loaded: false, hasMore: false, loadingOlder: false });
+    if (older && (meta.loadingOlder || !meta.hasMore)) return;
+
+    const turns = turnsFor(id);
+    const before = older ? (turns[0]?.ts || '') : '';
+
+    if (older) meta.loadingOlder = true;
+    else { historyLoading.value = true; meta.loading = true; }
+
     try {
-      const api = useApiClient({ configStore });
-      await moveChat(api, chatId, folderId);
-      debug('ChatStore.moveChatToFolder', 'ok');
-      // Обновляем локально и перезагружаем список чатов для выбранной папки.
-      chats.value.forEach(c => { if (c.id === chatId) c.folderId = folderId; });
-      syncChatsToFolders();
-      return true;
+      const data = await api.get(`/chats/${encodeURIComponent(id)}/messages`, { before, limit: HISTORY_PAGE });
+      const mapped = fromBackendMessages(data?.messages);
+      if (older) {
+        // Сервер отдаёт строго старше курсора — дубликатов на стыке не бывает,
+        // но на всякий случай отбрасываем уже показанные по ts+role+content.
+        const seen = new Set(turns.filter((t) => t.role === 'user').map((t) => `${t.ts}|${t.text}`));
+        const fresh = mapped.filter((t) => !(t.role === 'user' && seen.has(`${t.ts}|${t.text}`)));
+        messagesByChat[id] = [...fresh, ...turns];
+      } else {
+        // Если в этом чате прямо сейчас идёт стрим — не теряем живой ход и всё после него.
+        const live = findStreamingTurn(turns);
+        messagesByChat[id] = live ? [...mapped, ...turns.slice(turns.indexOf(live))] : mapped;
+      }
+      meta.hasMore = Boolean(data?.has_more);
+      meta.loaded = true;
+      meta.error = null;
     } catch (e) {
-      debug('ChatStore.moveChatToFolder', 'error', e);
-      throw e;
+      meta.error = e;
+      error.value = e;
+      debug('ChatStore', 'loadHistory failed', e?.message);
+      if (!older) {
+        const turns2 = turnsFor(id);
+        if (!turns2.some((t) => t.role === 'system' && t.text?.includes('не удалось'))) {
+          turns2.unshift(systemTurn('Не удалось загрузить историю чата. Проверьте соединение с сервером.'));
+        }
+      }
+    } finally {
+      meta.loading = false;
+      if (older) meta.loadingOlder = false;
+      historyLoading.value = false;
     }
   }
 
+  // --- WebSocket ---
+  function setSender(fn) { sender = typeof fn === 'function' ? fn : null; }
+
+  function send(payload) {
+    if (!sender) return false;
+    try {
+      return Boolean(sender(payload));
+    } catch (e) {
+      debug('ChatStore', 'send failed', e?.message);
+      return false;
+    }
+  }
+
+  /** Маршрутизирует входящее событие WebSocket. */
+  function handleWsMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const type = msg.type;
+    const p = msg.payload ?? {};
+    debug('ChatStore', 'ws', type, p.chatId ?? '');
+
+    switch (type) {
+      case 'status':
+        clientId.value = p.clientId ?? '';
+        break;
+
+      case 'chat_list':
+        // В WS-списке нет folderId и message_count — берём полный список из HTTP.
+        scheduleListReload();
+        break;
+
+      case 'chat_history': {
+        if (!p.chatId) break;
+        messagesByChat[p.chatId] = fromBackendMessages(p.messages);
+        const meta = (metaByChat[p.chatId] = metaByChat[p.chatId] ?? {});
+        meta.loaded = true;
+        meta.hasMore = true;
+        break;
+      }
+
+      case 'assistant_delta':
+        if (p.chatId) appendDelta(turnsFor(p.chatId), p);
+        break;
+
+      case 'tool_call':
+        if (p.chatId) addToolCall(turnsFor(p.chatId), p);
+        break;
+
+      case 'tool_result':
+        // Этот же тип использует подтверждение переключения инструментов
+        // ({ success, action, tools }) — у него нет chatId, пропускаем.
+        if (p.chatId && p.callId) completeToolCall(turnsFor(p.chatId), p);
+        break;
+
+      case 'tool_approval_request':
+        if (p.chatId) requestApproval(turnsFor(p.chatId), p);
+        break;
+
+      case 'assistant':
+        if (p.chatId) finalizeTurn(turnsFor(p.chatId), { text: p.text ?? '', reasoning: p.reasoning ?? '' });
+        break;
+
+      case 'error':
+        if (p.chatId) pushError(turnsFor(p.chatId), p.text || p.message || 'Ошибка сервера');
+        break;
+
+      case 'usage':
+        if (p.chatId) usageByChat[p.chatId] = { n_ctx: p.n_ctx ?? 0, used: p.used ?? 0, pct: p.pct ?? 0, ok: Boolean(p.ok) };
+        break;
+
+      case 'tools_list':
+      case 'tool_error':
+      case 'pong':
+      default:
+        break;
+    }
+  }
+
+  /** Соединение потеряно — снимаем «стрим» со всех чатов. */
+  function handleWsClose() {
+    for (const id of Object.keys(messagesByChat)) abortStreaming(messagesByChat[id]);
+  }
+
+  // --- Действия пользователя ---
+  /**
+   * Отправляет сообщение. Если активного чата нет — создаёт новый.
+   * @param {{ text: string, images: { dataUrl: string }[] }} param0
+   */
+  async function sendMessage({ text = '', images = [] } = {}) {
+    const clean = String(text ?? '').trim();
+    const imgs = images.map((i) => i.dataUrl).filter(Boolean);
+    if (!clean && !imgs.length) return false;
+
+    let chatId = activeChatId.value;
+    if (!chatId) chatId = await createChat();
+    if (!chatId) {
+      error.value = new Error('Не удалось создать чат');
+      return false;
+    }
+
+    const meta = metaByChat[chatId];
+    if (!meta?.loaded && !meta?.loading) await loadHistory(chatId);
+
+    const turns = turnsFor(chatId);
+    turns.push(userTurn({ text: clean, images: imgs }));
+
+    const ok = send({ type: 'chat', payload: { chatId, text: clean, images: imgs } });
+    if (!ok) pushError(turns, 'Нет соединения с сервером. Сообщение не отправлено.');
+    return ok;
+  }
+
+  function stopGeneration() {
+    const chatId = activeChatId.value;
+    if (chatId) send({ type: 'stop', payload: { chatId } });
+  }
+
+  /** Ответ на запрос подтверждения инструмента (HITL). */
+  function decideApproval(chatId, callId, decision) {
+    if (!chatId || !callId) return;
+    resolveApproval(turnsFor(chatId), { callId, decision });
+    send({ type: 'tool_approval', payload: { chatId, callId, decision } });
+  }
+
+  function loadOlder() {
+    const id = activeChatId.value;
+    if (id) loadHistory(id, { older: true });
+  }
+
   return {
-    chats, activeMessages, loading, error,
-    folders, selectedFolderId, loadingFolders, folderError,
-    load, createChatInFolder, loadMessages,
-    setActiveChatId, setActiveMessages, appendMessage, clearMessages,
-    setChats, getActiveChat, deleteChat,
-    loadChatsForFolder, createChatInFolder, syncChatsToFolders,
-    loadFoldersAction, createFolderAction, renameFolderAction, deleteFolderAction,
-    moveChatToFolder,
+    chats, activeChatId, messagesByChat, metaByChat, usageByChat,
+    listLoading, historyLoading, error, clientId,
+    activeChat, activeMessages, activeMeta, usage, streaming, anyStreaming,
+    loadChats, createChat, deleteChat, selectChat, loadHistory, loadOlder,
+    setSender, handleWsMessage, handleWsClose,
+    sendMessage, stopGeneration, decideApproval,
   };
 });

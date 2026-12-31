@@ -1,17 +1,17 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Smart Hammer — Фронтенд</title>
+    <meta name="color-scheme" content="dark light" />
+    <title>Smart Hammer — AI-агент</title>
+    <link rel="icon" href="/favicon.ico" />
     <script>
+      // Тема применяем до первого рендера, чтобы не было «вспышки» светлой темы.
       (function () {
         try {
           var t = localStorage.getItem('sham.theme');
-          if (t !== 'light' && t !== 'dark') {
-            t = window.matchMedia('(prefers-color-scheme: light)').matches
-              ? 'light' : 'dark';
-          }
+          if (t !== 'light' && t !== 'dark') t = 'dark';
           document.documentElement.dataset.theme = t;
         } catch (_) {}
       })();

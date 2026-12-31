@@ -1,14 +1,27 @@
 /**
- * Debug logger with runtime toggle.
+ * Отладочный логгер фронтенда с переключением на лету.
  *
- * All debug output in the frontend goes through this module.
- * Set DEBUG_ENABLED = false to completely silence debug output.
- * Toggle at runtime: window.__SHamDebug = true|false
+ * По умолчанию вывод выключен. Включить:
+ *   - window.__SHamDebug = true  (в консоли до или после загрузки)
+ *   - localStorage.setItem('sham.debug', '1')
+ *   - в URL: ?debug=1
  */
 
 const state = {
-  enabled: typeof window !== 'undefined' ? (window.__SHamDebug !== false) : true,
+  enabled: detectEnabled(),
 };
+
+function detectEnabled() {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.__SHamDebug === true) return true;
+    if (window.__SHamDebug === false) return false;
+    if (localStorage.getItem('sham.debug') === '1') return true;
+    return new URLSearchParams(window.location.search).get('debug') === '1';
+  } catch (_) {
+    return false;
+  }
+}
 
 export function setDebugEnabled(val) {
   state.enabled = Boolean(val);
@@ -39,13 +52,12 @@ function fmt(value) {
 
 export function debug(tag, ...args) {
   if (!state.enabled) return;
-  const msg = '[DEBUG][' + tag + '] ' + args.map(fmt).join(' ');
-  console.debug(msg);
+  console.debug(`[${timestamp()}][${tag}] ` + args.map(fmt).join(' '));
 }
 
 export function debugObj(tag, obj) {
   if (!state.enabled) return;
-  console.debug('[DEBUG][' + tag + ']', fmt(obj));
+  console.debug(`[${timestamp()}][${tag}]`, fmt(obj));
 }
 
 export function enableDebug() {

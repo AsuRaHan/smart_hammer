@@ -1,57 +1,86 @@
 /**
- * Store: tools.
+ * Store: tools — список инструментов агента и их включение/выключение.
  *
- * Список инструментов и их состояния.
+ *   GET  /api/tools                      → { ok, payload: { tools: [{name, description, enabled, kind}] } }
+ *   POST /api/tools/enable  {tools:[..]} → { ok, payload: { success, action, tools: [изменённые] } }
+ *   POST /api/tools/disable {tools:[..]}
+ *
+ * Бэкенд при переключении сам сохраняет tools.default_enabled в config.json
+ * (только локальные инструменты; kind === 'mcp' управляется MCP-сервером).
  */
+import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ApiClient } from '../api/client.js';
+import { debug } from '../debug.js';
+
+const api = new ApiClient();
+
+function normalize(list) {
+  return (Array.isArray(list) ? list : []).map((t) => ({
+    name: String(t?.name ?? ''),
+    description: String(t?.description ?? ''),
+    enabled: Boolean(t?.enabled),
+    kind: t?.kind === 'mcp' ? 'mcp' : 'local',
+  }));
+}
 
 export const useToolsStore = defineStore('tools', () => {
   const tools = ref([]);
-  const enabledTools = ref([]);
+  const loading = ref(false);
+  const saving = ref(false);
+  const error = ref(null);
 
-  function setTools(list) {
-    tools.value = list;
+  const local = computed(() => tools.value.filter((t) => t.kind === 'local'));
+  const mcp = computed(() => tools.value.filter((t) => t.kind === 'mcp'));
+  const enabledCount = computed(() => tools.value.filter((t) => t.enabled).length);
+
+  async function load() {
+    loading.value = true;
+    try {
+      const data = await api.get('/tools');
+      tools.value = normalize(data?.payload?.tools);
+      error.value = null;
+    } catch (e) {
+      error.value = e;
+      debug('ToolsStore', 'load failed', e?.message);
+    } finally {
+      loading.value = false;
+    }
+    return tools.value;
   }
 
-  function setEnabled(list) {
-    enabledTools.value = list;
-  }
-
-  function toggle(name, enabled) {
-    const tool = tools.value.find(t => t.name === name);
-    if (!tool) return;
-    tool.enabled = enabled;
-    if (enabled) {
-      if (!enabledTools.value.includes(name)) enabledTools.value.push(name);
-    } else {
-      enabledTools.value = enabledTools.value.filter(n => n !== name);
+  /**
+   * Включает или выключает инструменты по именам.
+   * @returns {boolean} успех
+   */
+  async function setEnabled(names, enabled) {
+    const list = (Array.isArray(names) ? names : [names]).filter(Boolean);
+    if (!list.length) return true;
+    saving.value = true;
+    try {
+      const data = await api.post(`/tools/${enabled ? 'enable' : 'disable'}`, { tools: list });
+      const ok = Boolean(data?.payload?.success);
+      if (ok) {
+        // Бэкенд возвращает список реально изменённых имён.
+        const changed = new Set(data?.payload?.tools ?? list);
+        for (const t of tools.value) {
+          if (changed.has(t.name)) t.enabled = Boolean(enabled);
+        }
+      }
+      return ok;
+    } catch (e) {
+      error.value = e;
+      debug('ToolsStore', 'setEnabled failed', e?.message);
+      return false;
+    } finally {
+      saving.value = false;
     }
   }
 
-  function getTool(name) {
-    return tools.value.find(t => t.name === name) ?? null;
+  async function setAllLocal(enabled) {
+    const names = local.value.filter((t) => t.enabled !== enabled).map((t) => t.name);
+    return setEnabled(names, enabled);
   }
 
-  function appendToolCall(p) {
-    debug('ToolsStore.appendToolCall', p);
-    if (!p || !p.tool_call_id) return;
-    const existing = tools.value.find(t => t.name === p.tool_call_id);
-    if (existing) {
-      existing.last_call = p;
-    } else {
-      tools.value.push({ name: p.tool_call_id, last_call: p });
-    }
-  }
-
-  function appendToolResult(p) {
-    debug('ToolsStore.appendToolResult', p);
-    if (!p || !p.tool_call_id) return;
-    const existing = tools.value.find(t => t.name === p.tool_call_id);
-    if (existing && existing.last_call) {
-      existing.last_call.result = p;
-    }
-  }
-
-  return { tools, enabledTools, setTools, setEnabled, toggle, getTool };
+  return { tools, loading, saving, error, local, mcp, enabledCount, load, setEnabled, setAllLocal };
 });

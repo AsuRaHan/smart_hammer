@@ -1,214 +1,158 @@
-<script>
+<script setup>
 /**
- * App.vue — корневой компонент SHam.
+ * App.vue — корневой компонент: сайдбар, экраны (чат / инструменты / настройки).
  *
- * Собирает sidebar, chat list, messages, composer и WS-слой.
+ * Связывает хранилища с WebSocket: адрес берётся из конфига (stores/config.js),
+ * входящие события уходят в chatStore.handleWsMessage, исходящие — через ws.send.
  */
-import { ref, onMounted, computed } from 'vue';
-import { debug } from './debug.js';
-import { useChatStore } from './stores/chats.js';
-import { useToolsStore } from './stores/tools.js';
+import { computed, onMounted, ref } from 'vue';
 import { useConfigStore } from './stores/config.js';
-import { useMemoryStore } from './stores/memory.js';
-import { useUsageStore } from './stores/usage.js';
+import { useChatStore } from './stores/chats.js';
+import { useFoldersStore } from './stores/folders.js';
 import { useWebSocket } from './composables/useWebSocket.js';
-import { useApiClient } from './composables/useApiClient.js';
-import ChatList from './components/ChatList.vue';
-import Messages from './components/Messages.vue';
-import Composer from './components/Composer.vue';
-import ToolPanel from './components/ToolPanel.vue';
-import MemoryPanel from './components/MemoryPanel.vue';
+import { useTheme } from './composables/useTheme.js';
+import { debug } from './debug.js';
+import AppSidebar from './components/AppSidebar.vue';
+import MessageList from './components/MessageList.vue';
+import ComposerInput from './components/ComposerInput.vue';
 import UsageMeter from './components/UsageMeter.vue';
+import ConnectionPill from './components/ConnectionPill.vue';
+import ToolsView from './components/ToolsView.vue';
+import SettingsView from './components/SettingsView.vue';
+import Icon from './components/Icon.vue';
 
-export default {
-  name: 'App',
-  components: { ChatList, Messages, Composer, ToolPanel, MemoryPanel, UsageMeter },
-  setup() {
-    const chatStore = useChatStore();
-    const toolsStore = useToolsStore();
-    const configStore = useConfigStore();
-    const memoryStore = useMemoryStore();
-    const usageStore = useUsageStore();
-    const ws = useWebSocket(null, { configStore, onMessage: onWsMessage });
-    const api = useApiClient({ configStore });
+const configStore = useConfigStore();
+const chatStore = useChatStore();
+const foldersStore = useFoldersStore();
+const { theme, toggleTheme } = useTheme();
 
-    const sending = ref(false);
-    const search = ref('');
-    const temperature = ref(16);
+const sidebarOpen = ref(typeof window === 'undefined' ? true : window.innerWidth > 900);
+const booting = ref(true);
+const composer = ref(null);
+/** Текущий экран: 'chat' | 'tools' | 'settings'. */
+const view = ref('chat');
 
-    async function createChat() {
-      debug('App', 'createChat');
-      await chatStore.createChatInFolder();
-      if (chatStore.chats.length) {
-        chatStore.setActiveChatId(chatStore.chats[0].id);
-      }
-    }
-
-    async function sendMessage(payload) {
-      debug('App', 'sendMessage', payload);
-      sending.value = true;
-      try {
-        // payload = { text, images } от Composer; добавляем chatId у бэкенда.
-        const msg = { chatId: chatStore.activeChatId, ...payload };
-        if (!configStore.vision) msg.images = [];
-        ws.send({ type: 'chat', payload: msg });
-      } finally {
-        sending.value = false;
-      }
-    }
-
-    function stop() {
-      debug('App', 'stop', chatStore.activeChatId);
-      ws.send({ type: 'stop', payload: { chatId: chatStore.activeChatId } });
-    }
-
-    function clicked(payload) {
-      console.log('[App] send clicked:', payload);
-    }
-
-    // WebSocket-обработчик: синхронизация с UI.
-    function onWsMessage(data) {
-      debug('App', 'ws message', data?.type);
-      if (!data) return;
-      const p = data.payload || {};
-      switch (data.type) {
-        case 'chat_list': {
-          // Заменить на полную перезагрузку через store.load().
-          debug('App', 'chat_list', p.chats?.length);
-          chatStore.load();
-          break;
-        }
-        case 'chat_history': {
-          chatStore.setActiveChatId(p.chatId);
-          chatStore.setActiveMessages(payloadMsg(p.chatId, p));
-          break;
-        }
-        case 'assistant':
-          chatStore.upsertMessage(payloadMsg(p.chatId, p));
-          break;
-        case 'assistant_delta':
-          chatStore.upsertMessage(payloadMsg(p.chatId, p));
-          break;
-        case 'usage': {
-          debug('App', 'usage', p);
-          usageStore.appendUsage(p);
-          break;
-        }
-        case 'tool_call':
-        case 'tool_result': {
-          debug('App', data.type, p);
-          // Если в toolsStore есть методы — используем их; иначе игнорируем.
-          if (typeof toolsStore.appendToolCall === 'function') {
-            toolsStore.appendToolCall(p);
-          }
-          if (typeof toolsStore.appendToolResult === 'function') {
-            toolsStore.appendToolResult(p);
-          }
-          break;
-        }
-        case 'error':
-          debug('App', 'error', p);
-          break;
-        default:
-          debug('App', 'unknown ws type', data.type);
-      }
-    }
-
-    function payloadMsg(chatId, p) {
-      return {
-        id: p.id || chatId,
-        role: p.role || 'assistant',
-        content: p.text ?? '',
-        ts: p.ts || '',
-        reasoning: p.reasoning || '',
-        images: p.images || [],
-      };
-    }
-
-    onMounted(async () => {
-      debug('App', 'mounted, loading config and chats');
-      await configStore.load();
-      await chatStore.load();
-      await usageStore.load();
-      debug('App', 'config and chats loaded', JSON.stringify({
-        loading: configStore.loading,
-        error: configStore.error?.message ?? configStore.error,
-        chatCount: chatStore.chats.length,
-        keys: Object.keys(configStore.config.value || {}),
-      }));
-    });
-
-    const activeChatTitle = computed(() => chatStore.getActiveChat?.()?.title ?? 'Чат');
-
-    return {
-      chatStore, toolsStore, configStore, memoryStore, usageStore, ws, sending, search, temperature,
-      createChat, sendMessage, stop,
-      onWsMessage,
-      activeChatTitle,
-    };
+const ws = useWebSocket({
+  getUrl: () => (configStore.loaded ? configStore.wsUrl : null),
+  autoConnect: false,
+  onMessage: (msg) => chatStore.handleWsMessage(msg),
+  onClose: () => chatStore.handleWsClose(),
+  // После обрыва стрим уже не продолжится (события шли старому clientId) —
+  // перечитываем историю активного чата, чтобы увидеть сохранённый ответ.
+  onReconnect: () => {
+    if (chatStore.activeChatId) chatStore.loadHistory(chatStore.activeChatId);
   },
-};
+});
+chatStore.setSender(ws.send);
+
+const wsStatus = ws.status;            // ref верхнего уровня — в шаблоне раскрывается автоматически
+const connected = computed(() => wsStatus.value === 'open');
+const bootError = computed(() => configStore.error?.message || (chatStore.chats.length === 0 && chatStore.error?.message) || '');
+
+const isChat = computed(() => view.value === 'chat');
+const title = computed(() => {
+  if (view.value === 'tools') return 'Инструменты';
+  if (view.value === 'settings') return 'Настройки';
+  return chatStore.activeChat?.title || 'Новый чат';
+});
+const messageCount = computed(() => chatStore.activeChat?.message_count ?? 0);
+
+async function boot() {
+  booting.value = true;
+  debug('App', 'boot');
+  await Promise.all([configStore.load(), configStore.loadCwd()]);
+  ws.connect();
+  await chatStore.loadChats();
+
+  // Восстанавливаем последний открытый чат, если он ещё существует.
+  const remembered = chatStore.activeChatId;
+  if (remembered && chatStore.chats.some((c) => c.id === remembered)) {
+    chatStore.selectChat(remembered);
+  } else {
+    chatStore.selectChat(chatStore.chats[0]?.id ?? null);
+  }
+  booting.value = false;
+  composer.value?.focus();
+}
+
+function navigate(target) {
+  view.value = target;
+  if (window.innerWidth <= 900) sidebarOpen.value = false;
+  if (target === 'chat') composer.value?.focus();
+}
+
+async function newChat() {
+  // Не плодим пустые чаты: если текущий пуст — просто фокусируем ввод.
+  const active = chatStore.activeChat;
+  if (active && !active.message_count && !chatStore.activeMessages.length && !chatStore.streaming) {
+    navigate('chat');
+    return;
+  }
+  // Новый чат попадает в выбранную папку (или в корень).
+  const folderId = foldersStore.selectedId === foldersStore.ALL_ID ? foldersStore.ROOT_ID : foldersStore.selectedId;
+  await chatStore.createChat({ folderId });
+  navigate('chat');
+}
+
+function onSuggest(text) {
+  composer.value?.setText(text);
+}
+
+onMounted(boot);
 </script>
 
 <template>
-  <div class="app">
-    <aside class="sidebar">
-      <div class="sidebar__header">
-        <div class="brand">
-          <div class="brand__logo">S</div>
-          <div class="brand__name">Smart Hammer</div>
-        </div>
-        <button class="icon-btn" @click="createChat" title="Новый чат">+</button>
-      </div>
-      <div class="sidebar__search">
-        <input type="text" v-model="search" placeholder="Поиск чатов…" />
-      </div>
-      <div class="sidebar__content">
-        <ChatList :filter="search" />
-        <ToolPanel />
-        <MemoryPanel />
-      </div>
-    </aside>
-    <main class="main">
-      <header class="topbar">
-        <button class="icon-btn" title="Свернуть">‹</button>
-        <span class="topbar__title">{{ activeChatTitle }}</span>
-        <div class="conn" :class="ws.status">
-          <span class="conn__dot"></span>
-          <span class="conn__text">{{ ws.status === 'open' ? 'Онлайн' : 'Подключение…' }}</span>
-        </div>
+  <div class="app" :class="{ 'app--sidebar-open': sidebarOpen }">
+    <AppSidebar :open="sidebarOpen" :view="view" @close="sidebarOpen = false" @new-chat="newChat" @navigate="navigate" />
+    <div v-if="sidebarOpen" class="app__backdrop" @click="sidebarOpen = false"></div>
 
-        <button class="icon-btn theme-toggle" id="btn-theme" title="Сменить тему" aria-label="Сменить тему">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <g class="theme-toggle__sun">
-              <circle cx="12" cy="12" r="4"/>
-              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
-            </g>
-            <g class="theme-toggle__moon">
-              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
-            </g>
-          </svg>
+    <main class="main" :class="{ 'main--page': !isChat }">
+      <header class="topbar">
+        <button class="icon-btn topbar__menu" type="button" title="Панель чатов" @click="sidebarOpen = !sidebarOpen">
+          <Icon name="menu" :size="18" />
         </button>
-        <div class="toolbar">
-          <span class="toolbar__model">client:495 [vite] connecting…</span>
-          <UsageMeter />
-          <input type="range" class="toolbar__slider" v-model.number="temperature" min="1" max="128" />
-          <button class="toolbar__icon-btn" title="Удалить">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-            </svg>
-          </button>
-          <button class="toolbar__icon-btn" title="Скачать">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3v12m0 0l-4-4m4 4l4-4"/>
-            </svg>
-          </button>
-          <div class="toolbar__divider"></div>
-          <button class="toolbar__stop" @click="stop">Стоп</button>
+        <button v-if="!isChat" class="icon-btn" type="button" title="Назад к чату" @click="navigate('chat')">
+          <Icon name="arrowLeft" :size="18" />
+        </button>
+        <div class="topbar__title">
+          <span class="topbar__name">{{ title }}</span>
+          <span v-if="isChat && messageCount" class="topbar__meta">{{ messageCount }} сообщ.</span>
         </div>
+        <div class="topbar__spacer"></div>
+        <UsageMeter v-if="isChat && chatStore.usage" :usage="chatStore.usage" />
+        <ConnectionPill :status="wsStatus" @retry="ws.reconnect" />
+        <button class="icon-btn" type="button" :title="theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'" @click="toggleTheme">
+          <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" />
+        </button>
       </header>
-      <Messages />
-      <Composer :disabled="sending" @send="sendMessage" @stop="stop" @clicked="clicked" />
+
+      <template v-if="!isChat">
+        <ToolsView v-if="view === 'tools'" />
+        <SettingsView v-else-if="view === 'settings'" />
+      </template>
+
+      <div v-else-if="booting" class="boot">
+        <span class="spinner"></span> Подключение к SHam…
+      </div>
+      <div v-else-if="bootError && !chatStore.chats.length" class="boot boot--error">
+        <Icon name="alert" :size="18" />
+        <div>
+          <div class="boot__title">Не удалось подключиться к серверу</div>
+          <div class="boot__text">{{ bootError }}</div>
+          <button class="btn btn--primary btn--sm" type="button" @click="boot">Повторить</button>
+        </div>
+      </div>
+
+      <template v-else>
+        <MessageList @suggest="onSuggest" />
+        <ComposerInput
+          ref="composer"
+          :connected="connected"
+          :streaming="chatStore.streaming"
+          @send="chatStore.sendMessage"
+          @stop="chatStore.stopGeneration"
+        />
+      </template>
     </main>
   </div>
 </template>

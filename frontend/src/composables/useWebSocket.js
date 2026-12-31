@@ -1,150 +1,174 @@
 /**
- * Composable: useWebSocket.
+ * Composable: useWebSocket — соединение с бэкендом SHam.
  *
- * Управление соединением с бэкендом по WebSocket.
- * Подключается к бэкенду по умолчанию на ws://<hostname>:8091/ws.
+ * Адрес вычисляется функцией getUrl() (см. stores/config.js → resolveWsUrl):
+ * на dev-сервере Vite это тот же хост с путём /ws (прокси), в production —
+ * отдельный порт из config.json (ws.port, по умолчанию 8091).
  *
- * Соответствует принципам:
- * - Single Responsibility: управление соединением.
- * - Dependency Inversion: внешний код зависит от this API, а не от internals.
+ * Переподключение с экспоненциальной паузой (1 с → 15 с), ping каждые 25 с
+ * (сервер отвечает pong); если 60 с нет ни одного кадра — пересоединяемся.
  */
-import { ref, onUnmounted, readonly } from 'vue';
+import { onUnmounted, readonly, ref } from 'vue';
 import { debug } from '../debug.js';
 
-const DEFAULT_PORT = 8091;
-const DEFAULT_PATH = '/ws';
+const PING_INTERVAL_MS = 25000;
+const DEAD_AFTER_MS = 60000;
+const MIN_DELAY_MS = 1000;
+const MAX_DELAY_MS = 15000;
 
 /**
- * @param {string} [url] - полный URL WebSocket. Если не указан, строится по hostname.
- * @param {Object} [options]
- * @param {number} [options.reconnectDelay=1000] - начальная задержка переподключения.
- * @param {number} [options.maxReconnectDelay=15000] - максимальная задержка.
- * @param {Function} [options.onOpen] - callback при открытии.
- * @param {Function} [options.onMessage] - callback при получении JSON.
- * @param {Function} [options.onError] - callback при ошибке.
- * @param {Function} [options.onClose] - callback при закрытии.
- * @returns {Object} { ws, status, send, reconnect, close }
+ * @param {Object} options
+ * @param {() => (string|null)} options.getUrl
+ * @param {(msg: object) => void} [options.onMessage]
+ * @param {() => void} [options.onOpen]
+ * @param {() => void} [options.onClose]
+ * @param {() => void} [options.onReconnect]  — перед повторным подключением
+ * @param {boolean} [options.autoConnect=true]
  */
-export function useWebSocket(url, options = {}) {
-  const reconnectDelay = options.reconnectDelay ?? 1000;
-  const maxReconnectDelay = options.maxReconnectDelay ?? 15000;
-  const onOpen = options.onOpen;
-  const onMessage = options.onMessage;
-  const onError = options.onError;
-  const onClose = options.onClose;
+export function useWebSocket(options) {
+  const {
+    getUrl,
+    onMessage,
+    onOpen,
+    onClose,
+    onReconnect,
+    autoConnect = true,
+  } = options ?? {};
 
-  const wsConfig = options.configStore ?? (options.configStore);
-  const ws = ref(null);
-  const status = ref('disconnected'); // 'connecting' | 'open' | 'closed' | 'error'
+  const status = ref('disconnected'); // 'connecting' | 'open' | 'closed' | 'disconnected'
+  const url = ref('');
+  let socket = null;
   let reconnectTimer = null;
-  let currentUrl = null;
+  let pingTimer = null;
+  let delay = MIN_DELAY_MS;
+  let lastFrameAt = 0;
+  let manualClose = false;
 
-  function buildUrl() {
-    if (url) {
-      currentUrl = url;
-      return url;
-    }
-    if (wsConfig?.wsUrl?.value) {
-      currentUrl = wsConfig.wsUrl.value;
-      return currentUrl;
-    }
-    currentUrl = `ws://${window.location.hostname}:${DEFAULT_PORT}${DEFAULT_PATH}`;
-    return currentUrl;
+  function clearTimers() {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
 
   function scheduleReconnect() {
-    if (reconnectTimer) return;
-    status.value = 'connecting';
-    debug('useWebSocket', 'scheduleReconnect delay=', reconnectDelay);
+    if (reconnectTimer || manualClose) return;
+    status.value = 'closed';
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
+      onReconnect?.();
       connect();
-    }, reconnectDelay);
+    }, delay);
+    delay = Math.min(Math.round(delay * 1.7), MAX_DELAY_MS);
   }
 
   function connect() {
-    if (status.value === 'open') return;
-    const u = buildUrl();
-    if (!u) {
-      debug('useWebSocket', 'no url, cannot connect');
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+    const target = getUrl?.() ?? null;
+    if (!target) {
+      debug('useWebSocket', 'no url — waiting for config');
+      scheduleReconnect();
       return;
     }
-    currentUrl = u;
-    debug('useWebSocket', 'connecting to', u);
+    url.value = target;
+    status.value = 'connecting';
+    let ws;
     try {
-      const socket = new WebSocket(u);
-      ws.value = socket;
-
-      socket.onopen = () => {
-        status.value = 'open';
-        reconnectTimer = null;
-        debug('useWebSocket', 'opened', u);
-        onOpen?.();
-      };
-      socket.onmessage = (event) => {
-        let data;
-        try {
-          data = JSON.parse(event.data);
-        } catch {
-          data = { type: 'raw', payload: event.data };
-        }
-        debug('useWebSocket', 'message', data);
-        onMessage?.(data);
-      };
-      socket.onerror = (event) => {
-        status.value = 'error';
-        debug('useWebSocket', 'error', event);
-        onError?.(event);
-      };
-      socket.onclose = (event) => {
-        status.value = 'closed';
-        ws.value = null;
-        debug('useWebSocket', 'closed', event);
-        onClose?.(event);
-        scheduleReconnect();
-      };
+      ws = new WebSocket(target);
     } catch (err) {
-      status.value = 'error';
-      debug('useWebSocket', 'connect throw', err);
-      onError?.(err);
+      debug('useWebSocket', 'constructor failed', err?.message);
       scheduleReconnect();
+      return;
     }
+    socket = ws;
+    lastFrameAt = Date.now();
+
+    ws.onopen = () => {
+      status.value = 'open';
+      delay = MIN_DELAY_MS;
+      debug('useWebSocket', 'open', target);
+      startPing();
+      onOpen?.();
+    };
+
+    ws.onmessage = (event) => {
+      lastFrameAt = Date.now();
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch (_) {
+        data = { type: 'raw', payload: { text: event.data } };
+      }
+      if (data?.type === 'pong') return;
+      onMessage?.(data);
+    };
+
+    ws.onerror = (event) => {
+      debug('useWebSocket', 'error', event?.type);
+    };
+
+    ws.onclose = () => {
+      if (socket === ws) socket = null;
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      debug('useWebSocket', 'closed', target);
+      if (!manualClose) status.value = 'closed';
+      onClose?.();
+      scheduleReconnect();
+    };
   }
 
+  function startPing() {
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if (Date.now() - lastFrameAt > DEAD_AFTER_MS) {
+        debug('useWebSocket', 'no frames for', DEAD_AFTER_MS, 'ms — reconnecting');
+        socket?.close();
+        return;
+      }
+      send({ type: 'ping', payload: {} });
+    }, PING_INTERVAL_MS);
+  }
+
+  /** Отправляет JSON. Возвращает false, если соединение не установлено. */
   function send(payload) {
-    if (status.value !== 'open' || !ws.value) {
-      debug('useWebSocket', 'send failed: not connected', payload);
-      console.warn('[useWebSocket] send failed: not connected');
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    try {
+      socket.send(JSON.stringify(payload));
+      return true;
+    } catch (err) {
+      debug('useWebSocket', 'send failed', err?.message);
       return false;
     }
-    const sent = JSON.stringify(payload);
-    debug('useWebSocket', 'send', sent);
-    ws.value.send(sent);
-    return true;
   }
 
   function close() {
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    ws.value?.close();
-    ws.value = null;
-    status.value = 'closed';
+    manualClose = true;
+    clearTimers();
+    socket?.close();
+    socket = null;
+    status.value = 'disconnected';
   }
 
-  // Автоматическое подключение при создании composable.
-  connect();
+  function reconnect() {
+    manualClose = false;
+    delay = MIN_DELAY_MS;
+    socket?.close();
+    clearTimers();
+    connect();
+  }
 
-  onUnmounted(() => {
-    close();
-  });
+  if (autoConnect && typeof window !== 'undefined') {
+    // Адрес мог ещё не быть известен (конфиг грузится асинхронно) — connect()
+    // при отсутствии url сам запланирует повторную попытку.
+    connect();
+  }
+
+  onUnmounted(() => close());
 
   return {
-    ws: readonly(ws),
     status: readonly(status),
+    url: readonly(url),
     send,
-    reconnect: connect,
+    connect,
+    reconnect,
     close,
   };
 }
